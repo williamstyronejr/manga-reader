@@ -1,0 +1,41 @@
+name: build
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libwayland-dev wayland-protocols \
+            libxkbcommon-dev libegl-dev xorg-dev
+
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel
+
+      # Opens a real window, draws one frame and exits; fails if any step fails.
+      - name: Open a window (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ./build/manga-reader --bench-startup
+      - name: Open a window (Windows)
+        if: runner.os == 'Windows'
+        run: ./build/Release/manga-reader.exe --bench-startup | tee out.txt && grep "first frame" out.txt
+      - name: Open a window (macOS)
+        if: runner.os == 'macOS'
+        run: ./build/manga-reader --bench-startup

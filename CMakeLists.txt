@@ -1,0 +1,115 @@
+cmake_minimum_required(VERSION 3.24)
+project(manga_reader VERSION 0.1.0 LANGUAGES C)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+# Static CRT on Windows: one self-contained exe, fewer DLLs to load at startup.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# GLFW is temporary: only src/platform_glfw.c and src/present_*.c use it, plus
+# the OpenGL function loader (glad) that ships with it.
+include(FetchContent)
+set(BUILD_SHARED_LIBS OFF)
+set(USE_MSVC_RUNTIME_LIBRARY_DLL OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(glfw
+  URL https://github.com/glfw/glfw/releases/download/3.5.1/glfw-3.5.1.zip
+  URL_HASH SHA256=ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0)
+FetchContent_MakeAvailable(glfw)
+
+add_executable(manga-reader
+  src/main.c
+  src/draw.c
+  src/platform.c
+  src/platform_glfw.c
+  src/render_cpu.c
+  src/render_gl.c)
+target_link_libraries(manga-reader PRIVATE glfw)
+target_compile_definitions(manga-reader PRIVATE GLFW_INCLUDE_NONE)
+target_include_directories(manga-reader SYSTEM PRIVATE ${glfw_SOURCE_DIR}/deps)
+
+if(WIN32)
+  target_sources(manga-reader PRIVATE src/present_win32.c)
+  target_link_libraries(manga-reader PRIVATE gdi32)
+  # GUI subsystem (no console window) while keeping a standard main().
+  set_target_properties(manga-reader PROPERTIES WIN32_EXECUTABLE ON)
+  if(MSVC)
+    target_link_options(manga-reader PRIVATE /ENTRY:mainCRTStartup)
+  endif()
+elseif(APPLE)
+  target_sources(manga-reader PRIVATE src/present_macos.c)
+  target_link_libraries(manga-reader PRIVATE
+    "-framework CoreGraphics" "-framework QuartzCore" objc)
+else()
+  find_package(PkgConfig REQUIRED)
+  # EGL is only needed for its headers; the library is loaded at runtime.
+  pkg_check_modules(EGL REQUIRED egl)
+  pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client wayland-egl)
+  pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
+  pkg_get_variable(WAYLAND_SCANNER wayland-scanner wayland_scanner)
+  if(NOT WAYLAND_PROTOCOLS OR NOT WAYLAND_SCANNER)
+    message(FATAL_ERROR "wayland-protocols and wayland-scanner are required")
+  endif()
+
+  # Wayland extensions are described in XML and compiled to C.
+  set(protocol_dir ${CMAKE_CURRENT_BINARY_DIR}/protocols)
+  file(MAKE_DIRECTORY ${protocol_dir})
+  foreach(protocol
+      stable/xdg-shell/xdg-shell
+      stable/viewporter/viewporter
+      staging/fractional-scale/fractional-scale-v1
+      staging/cursor-shape/cursor-shape-v1
+      unstable/tablet/tablet-unstable-v2 # cursor-shape refers to it
+      unstable/xdg-decoration/xdg-decoration-unstable-v1)
+    get_filename_component(name ${protocol} NAME)
+    set(xml ${WAYLAND_PROTOCOLS}/${protocol}.xml)
+    add_custom_command(
+      OUTPUT ${protocol_dir}/${name}.c ${protocol_dir}/${name}.h
+      COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${protocol_dir}/${name}.c
+      COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${protocol_dir}/${name}.h
+      DEPENDS ${xml} VERBATIM)
+    target_sources(manga-reader PRIVATE ${protocol_dir}/${name}.c ${protocol_dir}/${name}.h)
+  endforeach()
+
+  target_sources(manga-reader PRIVATE
+    src/platform_wayland.c src/present_unix.c src/wayland_shm.c)
+  target_compile_definitions(manga-reader PRIVATE HAVE_WAYLAND_BACKEND
+    # GLFW 3.5 exports a symbol of this name too; rename ours.
+    wp_fractional_scale_manager_v1_interface=app_fractional_scale_manager_v1_interface)
+  target_include_directories(manga-reader PRIVATE ${protocol_dir} ${EGL_INCLUDE_DIRS})
+  target_link_libraries(manga-reader PRIVATE PkgConfig::WAYLAND ${CMAKE_DL_LIBS})
+endif()
+if(UNIX)
+  target_link_libraries(manga-reader PRIVATE m)
+endif()
+
+if(MSVC)
+  target_compile_options(manga-reader PRIVATE /W4)
+  target_compile_definitions(manga-reader PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+  target_compile_options(manga-reader PRIVATE -Wall -Wextra -Wshadow)
+endif()
+
+option(MANGA_EXPERIMENTS "Build the prototypes in experiments/" OFF)
+if(MANGA_EXPERIMENTS)
+  get_target_property(present_sources manga-reader SOURCES)
+  list(FILTER present_sources INCLUDE REGEX "present_|wayland_shm")
+  get_target_property(present_libraries manga-reader LINK_LIBRARIES)
+  add_executable(gpu_ui experiments/gpu_ui.c ${present_sources})
+  target_compile_definitions(gpu_ui PRIVATE GLFW_INCLUDE_NONE)
+  target_include_directories(gpu_ui SYSTEM PRIVATE ${glfw_SOURCE_DIR}/deps)
+  target_link_libraries(gpu_ui PRIVATE ${present_libraries})
+  if(UNIX)
+    target_link_libraries(gpu_ui PRIVATE m)
+  endif()
+  if(NOT MSVC)
+    target_compile_options(gpu_ui PRIVATE -Wall -Wextra)
+  endif()
+endif()

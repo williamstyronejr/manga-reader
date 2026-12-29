@@ -1,0 +1,18 @@
+// Draws a DrawList with OpenGL 3.3. The only file that knows about OpenGL;
+// Vulkan, Metal or Direct3D renderers would sit next to it.
+#ifndef RENDER_GL_H
+#define RENDER_GL_H
+
+#include <stdbool.h>
+
+#include "draw.h"
+
+typedef void (*GlFunction)(void);
+typedef GlFunction (*GlLoader)(const char *name);
+
+// Needs a current context, but not a window: safe to call on a loading thread
+// as long as the context is then moved to the drawing thread.
+bool gl_init(GlLoader load);
+void gl_render(const DrawList *list);
+
+#endif

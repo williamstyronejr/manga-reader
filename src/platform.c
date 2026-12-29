@@ -1,0 +1,58 @@
+#include "platform_internal.h"
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
+Platform plat;
+
+uint64_t plat_now_ns(void)
+{
+#ifdef _WIN32
+    LARGE_INTEGER freq, now;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    uint64_t f = (uint64_t)freq.QuadPart, t = (uint64_t)now.QuadPart;
+    return t / f * 1000000000u + t % f * 1000000000u / f;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+#endif
+}
+
+void plat_request_redraw(void)
+{
+    plat.dirty = true;
+}
+
+void plat_quit(void)
+{
+    plat.quit = true;
+}
+
+void plat_build_frame(int width, int height, float scale)
+{
+    plat.dirty = false;
+    plat.list.width = width;
+    plat.list.height = height;
+    plat.list.scale = scale;
+    plat.list.background = 0;
+    plat.list.count = 0;
+    plat.app->draw(&plat.list);
+}
+
+int plat_run(const AppDesc *app)
+{
+    plat = (Platform){.app = app};
+    int exit_code = 0;
+#ifdef HAVE_WAYLAND_BACKEND
+    if (!wayland_run(&exit_code))
+#endif
+        exit_code = glfw_run();
+    draw_list_free(&plat.list);
+    return exit_code;
+}
