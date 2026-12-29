@@ -5,11 +5,35 @@
 
 #include <stdint.h>
 
-// A rounded rectangle in physical pixels, origin top left.
+// A picture. Belongs to the app; all of this is for the main thread only.
+typedef struct {
+    int width, height;
+    uint32_t *pixels; // 0x00RRGGBB; NULL once the GPU has its own copy
+    uint32_t texture; // renderer's copy, 0 if there is none
+} Image;
+
+void image_free(Image *image);
+// For renderers: the next texture that nobody uses any more, or 0.
+uint32_t image_next_dead_texture(void);
+
+// Letters drawn so far, packed into one square picture of 8-bit coverage.
+typedef struct {
+    uint8_t *pixels;
+    int size;
+    int dirty_top, dirty_bottom; // rows changed since the renderer last looked
+} GlyphAtlas;
+
+typedef enum { QUAD_SOLID, QUAD_IMAGE, QUAD_GLYPH } QuadKind;
+
+// A rounded rectangle in physical pixels, origin top left. Filled with a color,
+// a picture (color gives only the opacity), or a letter from the atlas.
 typedef struct {
     float x, y, w, h;
     float radius;
     uint32_t color; // 0xAARRGGBB
+    int32_t kind;
+    float u, v; // letters: position in the atlas; w and h are the same there
+    Image *image;
 } Quad;
 
 typedef struct {
@@ -18,9 +42,10 @@ typedef struct {
     uint32_t background; // 0x00RRGGBB
     Quad *quads;         // drawn in order, later ones on top
     int count, capacity;
+    GlyphAtlas *glyphs; // set if there are letters
 } DrawList;
 
-void draw_rect(DrawList *list, Quad quad);
+void draw_quad(DrawList *list, Quad quad);
 void draw_list_free(DrawList *list);
 
 #endif

@@ -26,14 +26,34 @@ FetchContent_MakeAvailable(glfw)
 
 add_executable(manga-reader
   src/main.c
+  src/cover.c
   src/draw.c
+  src/fs.c
+  src/library.c
+  src/library_view.c
   src/platform.c
   src/platform_glfw.c
   src/render_cpu.c
-  src/render_gl.c)
+  src/render_gl.c
+  src/text.c
+  ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 target_link_libraries(manga-reader PRIVATE glfw)
 target_compile_definitions(manga-reader PRIVATE GLFW_INCLUDE_NONE)
-target_include_directories(manga-reader SYSTEM PRIVATE ${glfw_SOURCE_DIR}/deps)
+target_include_directories(manga-reader SYSTEM PRIVATE
+  third_party/stb
+  ${glfw_SOURCE_DIR}/deps)
+
+# The font becomes part of the program: no file to find and open at startup.
+set(font ${CMAKE_CURRENT_SOURCE_DIR}/third_party/inter/Inter-Medium.ttf)
+add_custom_command(
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/font.c
+  COMMAND ${CMAKE_COMMAND} -DINPUT=${font} -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/font.c
+          -DNAME=font_data -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS ${font} cmake/embed.cmake VERBATIM)
+
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+target_link_libraries(manga-reader PRIVATE Threads::Threads)
 
 if(WIN32)
   target_sources(manga-reader PRIVATE src/present_win32.c)
@@ -113,3 +133,20 @@ if(MANGA_EXPERIMENTS)
     target_compile_options(gpu_ui PRIVATE -Wall -Wextra)
   endif()
 endif()
+
+enable_testing()
+add_executable(library_test tests/library_test.c
+  src/cover.c src/draw.c src/fs.c src/library.c src/library_view.c src/render_cpu.c src/text.c
+  ${CMAKE_CURRENT_BINARY_DIR}/font.c)
+target_include_directories(library_test SYSTEM PRIVATE third_party/stb)
+target_link_libraries(library_test PRIVATE Threads::Threads)
+if(UNIX)
+  target_link_libraries(library_test PRIVATE m)
+endif()
+if(MSVC)
+  target_compile_options(library_test PRIVATE /W4)
+  target_compile_definitions(library_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+  target_compile_options(library_test PRIVATE -Wall -Wextra -Wshadow)
+endif()
+add_test(NAME library COMMAND library_test)

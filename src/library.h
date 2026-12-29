@@ -1,0 +1,44 @@
+// The manga on disk: one folder per manga inside the library folder, each with
+// chapter folders or pages. Everything slow happens on background threads, which
+// call plat_wake() when there is news; these functions are for the main thread
+// and never wait for the disk.
+#ifndef LIBRARY_H
+#define LIBRARY_H
+
+#include <stdbool.h>
+
+#include "draw.h"
+
+typedef enum { MANGA_UNLOADED, MANGA_LOADING, MANGA_LOADED } MangaState;
+
+typedef struct {
+    char *title;
+    MangaState state;
+    int chapters; // known once loaded
+    Image cover;  // empty if there is none
+    float fade;   // for the view: 0 when a cover arrives, 1 once it is fully shown
+    float grow;   // for the view: 1 while the pointer is on the card
+} Manga;
+
+typedef enum { LIBRARY_SCANNING, LIBRARY_READY, LIBRARY_MISSING } LibraryState;
+
+typedef struct {
+    LibraryState state;
+    Manga *manga; // sorted by title
+    int count;
+    const char *path;
+} Library;
+
+void library_start(const char *path); // begins scanning
+void library_stop(void);
+void library_rescan(void);
+
+// Takes in what the background threads have finished. The result is valid until
+// the next call.
+Library *library_update(void);
+
+// Says which part of the list matters now: [first, last) is loaded, nearest to
+// the start first, and covers outside [keep_first, keep_last) are dropped.
+void library_want(int first, int last, int keep_first, int keep_last);
+
+#endif

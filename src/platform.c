@@ -1,4 +1,5 @@
 #include "platform_internal.h"
+#include "thread.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -8,6 +9,12 @@
 #endif
 
 Platform plat;
+
+static struct {
+    Mutex lock;
+    bool pending;
+    void (*poke)(void);
+} wake = {.lock = MUTEX_INIT};
 
 uint64_t plat_now_ns(void)
 {
@@ -29,6 +36,38 @@ void plat_request_redraw(void)
     plat.dirty = true;
 }
 
+void plat_wake(void)
+{
+    mutex_lock(&wake.lock);
+    wake.pending = true;
+    if (wake.poke)
+        wake.poke();
+    mutex_unlock(&wake.lock);
+}
+
+void plat_set_poke(void (*poke)(void))
+{
+    mutex_lock(&wake.lock);
+    wake.poke = poke;
+    mutex_unlock(&wake.lock);
+}
+
+void plat_check_wake(void)
+{
+    mutex_lock(&wake.lock);
+    plat.dirty = plat.dirty || wake.pending;
+    wake.pending = false;
+    mutex_unlock(&wake.lock);
+}
+
+void plat_event(Event event)
+{
+    if (plat.app->event) {
+        plat.app->event(&event);
+        plat.dirty = true;
+    }
+}
+
 void plat_quit(void)
 {
     plat.quit = true;
@@ -42,6 +81,7 @@ void plat_build_frame(int width, int height, float scale)
     plat.list.scale = scale;
     plat.list.background = 0;
     plat.list.count = 0;
+    plat.list.glyphs = NULL;
     plat.app->draw(&plat.list);
 }
 

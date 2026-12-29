@@ -13,6 +13,8 @@ typedef GlFunction (*GlLoader)(const char *name);
 // Needs a current context, but not a window: safe to call on a loading thread
 // as long as the context is then moved to the drawing thread.
 bool gl_init(GlLoader load);
-void gl_render(const DrawList *list);
+// Copies new pictures to the GPU, a few per frame so that scrolling stays smooth.
+// Returns false if some had to wait and another frame should follow.
+bool gl_render(const DrawList *list);
 
 #endif

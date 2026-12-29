@@ -1,0 +1,36 @@
+// Files and folders. Paths are UTF-8 with '/' separators on every system.
+#ifndef FS_H
+#define FS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    char *name;
+    bool is_dir;
+} FsEntry;
+
+typedef struct {
+    FsEntry *entries; // sorted the way people count: "2" before "10"
+    int count;
+} FsList;
+
+// Leaves out hidden entries. Returns false if the folder cannot be read.
+bool fs_list(const char *path, FsList *list);
+void fs_list_free(FsList *list);
+
+bool fs_stat(const char *path, uint64_t *size, uint64_t *modified);
+// Whole file as a malloc'ed buffer, or NULL (also if larger than limit).
+unsigned char *fs_read(const char *path, size_t limit, size_t *size);
+// Readers see either the old file or the complete new one.
+bool fs_write(const char *path, const void *data, size_t size);
+void fs_make_dirs(const char *path);
+
+char *fs_join(const char *folder, const char *name); // malloc'ed
+char *fs_default_library(void);                      // malloc'ed; may not exist
+char *fs_cache_dir(void);                            // malloc'ed, or NULL
+
+int fs_natural_compare(const char *a, const char *b);
+
+#endif
