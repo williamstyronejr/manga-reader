@@ -11,6 +11,7 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -29,7 +30,15 @@
 #include "xdg-decoration-unstable-v1.h"
 #include "xdg-shell.h"
 
-enum { SCALE_ONE = 120 }; // wp_fractional_scale_v1 counts in 120ths
+enum {
+    SCALE_ONE = 120,    // wp_fractional_scale_v1 counts in 120ths
+    SEAT_VERSION = 5,   // the first that groups pointer events into frames
+    WHEEL_STEP = 120,   // logical units per wheel click, which reports 10 to 15
+    MAIN_BUTTON = 0x110 // BTN_LEFT in linux/input-event-codes.h
+};
+// How often to redraw while the GPU is loading. Drawing with the CPU takes time
+// away from the loading, so only the size of the window has to be right at once.
+#define LOADING_FRAME_NS 150000000u
 
 static struct {
     struct wl_display *display;
@@ -38,6 +47,7 @@ static struct {
     struct wl_shm *shm;
     struct wl_seat *seat;
     struct wl_pointer *pointer;
+    struct wl_keyboard *keyboard;
     struct xdg_wm_base *wm_base;
     struct zxdg_decoration_manager_v1 *decorations;
     struct wp_fractional_scale_manager_v1 *scales;
@@ -55,7 +65,23 @@ static struct {
     int width, height; // logical units
     int scale;         // in 120ths
     bool configured;
+    bool resized;        // the frame on screen has the wrong size or scale
+    uint64_t next_frame; // while the GPU is loading, ns
     bool failed;
+
+    float x, y; // pointer, in logical units
+    struct {
+        bool moved, left, clicked, wheel;
+        float scroll;
+        int steps;
+    } pending; // what the current pointer frame has brought so far
+
+    Key held; // key to repeat, or KEY_NONE
+    uint32_t held_code;
+    uint64_t repeat_at;                  // ns
+    uint64_t repeat_delay, repeat_every; // ns; every is 0 if switched off
+
+    int wake[2]; // written to by other threads to interrupt poll()
 } w;
 
 // ---------------------------------------------------------------- GPU loading
@@ -220,12 +246,21 @@ static void fail(const char *message)
     plat_quit();
 }
 
+static bool should_draw(void)
+{
+    if (!plat.dirty || !w.configured || w.frame)
+        return false;
+    return gpu.state != GPU_LOADING || w.resized || plat_now_ns() >= w.next_frame;
+}
+
 static void draw_frame(void)
 {
     // Rounds halfway up, as the fractional-scale protocol asks.
     int width = (w.width * w.scale + SCALE_ONE / 2) / SCALE_ONE;
     int height = (w.height * w.scale + SCALE_ONE / 2) / SCALE_ONE;
     plat_build_frame(width, height, (float)w.scale / SCALE_ONE);
+    w.resized = false;
+    w.next_frame = plat_now_ns() + LOADING_FRAME_NS;
 
     bool take_over = gpu.state == GPU_LOADED;
     if (take_over)
@@ -242,7 +277,8 @@ static void draw_frame(void)
             gpu.width = width;
             gpu.height = height;
         }
-        gl_render(&plat.list);
+        if (!gl_render(&plat.list))
+            plat.dirty = true;
         if (!gpu.egl.eglSwapBuffers(gpu.display, gpu.surface)) {
             fail("the GPU stopped responding");
             return;
@@ -279,10 +315,11 @@ static void on_toplevel_configure(void *data, struct xdg_toplevel *toplevel, int
 {
     (void)data, (void)toplevel, (void)states;
     // Zero means the size is ours to pick.
-    if (width > 0)
-        w.width = width;
-    if (height > 0)
-        w.height = height;
+    width = width > 0 ? width : w.width;
+    height = height > 0 ? height : w.height;
+    w.resized = w.resized || width != w.width || height != w.height;
+    w.width = width;
+    w.height = height;
 }
 
 static void on_toplevel_close(void *data, struct xdg_toplevel *toplevel)
@@ -312,6 +349,7 @@ static void on_scale(void *data, struct wp_fractional_scale_v1 *object, uint32_t
     (void)data, (void)object;
     if ((int)scale != w.scale) {
         w.scale = (int)scale;
+        w.resized = true;
         plat.dirty = true;
     }
 }
@@ -321,7 +359,10 @@ static const struct wp_fractional_scale_v1_listener scale_listener = {.preferred
 static void on_pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
                              struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
 {
-    (void)data, (void)surface, (void)x, (void)y;
+    (void)data, (void)surface;
+    w.x = (float)wl_fixed_to_double(x);
+    w.y = (float)wl_fixed_to_double(y);
+    w.pending.moved = true;
     // The compositor draws the cursor, so no cursor theme has to be loaded.
     struct wp_cursor_shape_device_v1 *device =
         wp_cursor_shape_manager_v1_get_pointer(w.cursors, pointer);
@@ -333,24 +374,71 @@ static void on_pointer_leave(void *data, struct wl_pointer *pointer, uint32_t se
                              struct wl_surface *surface)
 {
     (void)data, (void)pointer, (void)serial, (void)surface;
+    w.pending.left = true;
 }
 
 static void on_pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x,
                               wl_fixed_t y)
 {
-    (void)data, (void)pointer, (void)time, (void)x, (void)y;
+    (void)data, (void)pointer, (void)time;
+    w.x = (float)wl_fixed_to_double(x);
+    w.y = (float)wl_fixed_to_double(y);
+    w.pending.moved = true;
 }
 
 static void on_pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial,
                               uint32_t time, uint32_t button, uint32_t state)
 {
-    (void)data, (void)pointer, (void)serial, (void)time, (void)button, (void)state;
+    (void)data, (void)pointer, (void)serial, (void)time;
+    if (button == MAIN_BUTTON && state == WL_POINTER_BUTTON_STATE_PRESSED)
+        w.pending.clicked = true;
 }
 
 static void on_pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis,
                             wl_fixed_t value)
 {
-    (void)data, (void)pointer, (void)time, (void)axis, (void)value;
+    (void)data, (void)pointer, (void)time;
+    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
+        w.pending.scroll += (float)wl_fixed_to_double(value);
+}
+
+static void on_pointer_axis_source(void *data, struct wl_pointer *pointer, uint32_t source)
+{
+    (void)data, (void)pointer;
+    w.pending.wheel = source == WL_POINTER_AXIS_SOURCE_WHEEL;
+}
+
+static void on_pointer_axis_stop(void *data, struct wl_pointer *pointer, uint32_t time,
+                                 uint32_t axis)
+{
+    (void)data, (void)pointer, (void)time, (void)axis;
+}
+
+static void on_pointer_axis_discrete(void *data, struct wl_pointer *pointer, uint32_t axis,
+                                     int32_t steps)
+{
+    (void)data, (void)pointer;
+    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
+        w.pending.steps += steps;
+}
+
+// Everything since the last frame belongs together.
+static void on_pointer_frame(void *data, struct wl_pointer *pointer)
+{
+    (void)data, (void)pointer;
+    float scale = (float)w.scale / SCALE_ONE;
+    __typeof__(w.pending) p = w.pending;
+    memset(&w.pending, 0, sizeof w.pending);
+    if (p.left)
+        plat_event((Event){.type = EVENT_POINTER_LEFT});
+    if (p.moved)
+        plat_event((Event){.type = EVENT_POINTER, .x = w.x * scale, .y = w.y * scale});
+    if (p.clicked)
+        plat_event((Event){.type = EVENT_CLICK, .x = w.x * scale, .y = w.y * scale});
+    if (p.wheel && p.steps)
+        plat_event((Event){.type = EVENT_SCROLL, .amount = (float)(p.steps * WHEEL_STEP)});
+    else if (p.scroll != 0)
+        plat_event((Event){.type = EVENT_SCROLL, .amount = p.scroll, .smooth = !p.wheel});
 }
 
 static const struct wl_pointer_listener pointer_listener = {
@@ -359,7 +447,106 @@ static const struct wl_pointer_listener pointer_listener = {
     .motion = on_pointer_motion,
     .button = on_pointer_button,
     .axis = on_pointer_axis,
+    .frame = on_pointer_frame,
+    .axis_source = on_pointer_axis_source,
+    .axis_stop = on_pointer_axis_stop,
+    .axis_discrete = on_pointer_axis_discrete,
 };
+
+// Codes from linux/input-event-codes.h. These keys mean the same in every
+// keyboard layout, so the layout does not have to be loaded.
+static Key translate_key(uint32_t code)
+{
+    switch (code) {
+    case 105: return KEY_LEFT;
+    case 106: return KEY_RIGHT;
+    case 103: return KEY_UP;
+    case 108: return KEY_DOWN;
+    case 104: return KEY_PAGE_UP;
+    case 57: // space
+    case 109: return KEY_PAGE_DOWN;
+    case 102: return KEY_HOME;
+    case 107: return KEY_END;
+    case 28: return KEY_ENTER;
+    case 1: return KEY_ESCAPE;
+    case 63: return KEY_F5;
+    default: return KEY_NONE;
+    }
+}
+
+static void on_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int32_t fd,
+                      uint32_t size)
+{
+    (void)data, (void)keyboard, (void)format, (void)size;
+    close(fd);
+}
+
+static void on_keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                              struct wl_surface *surface, struct wl_array *keys)
+{
+    (void)data, (void)keyboard, (void)serial, (void)surface, (void)keys;
+}
+
+static void on_keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                              struct wl_surface *surface)
+{
+    (void)data, (void)keyboard, (void)serial, (void)surface;
+    w.held = KEY_NONE;
+}
+
+static void on_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time,
+                   uint32_t code, uint32_t state)
+{
+    (void)data, (void)keyboard, (void)serial, (void)time;
+    if (state != WL_KEYBOARD_KEY_STATE_PRESSED) {
+        if (code == w.held_code)
+            w.held = KEY_NONE;
+        return;
+    }
+    w.held = translate_key(code);
+    w.held_code = code;
+    w.repeat_at = plat_now_ns() + w.repeat_delay;
+    if (w.held)
+        plat_event((Event){.type = EVENT_KEY, .key = w.held});
+}
+
+static void on_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                         uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
+{
+    (void)data, (void)keyboard, (void)serial;
+    (void)depressed, (void)latched, (void)locked, (void)group;
+}
+
+static void on_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay)
+{
+    (void)data, (void)keyboard;
+    w.repeat_every = rate > 0 ? 1000000000u / (uint32_t)rate : 0;
+    w.repeat_delay = (uint64_t)delay * 1000000u;
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+    .keymap = on_keymap,
+    .enter = on_keyboard_enter,
+    .leave = on_keyboard_leave,
+    .key = on_key,
+    .modifiers = on_modifiers,
+    .repeat_info = on_repeat_info,
+};
+
+// Wayland leaves repeating held keys to us. Returns how many ms poll() may
+// sleep, or -1 for as long as it likes.
+static int repeat_key(void)
+{
+    if (!w.held || !w.repeat_every)
+        return -1;
+    uint64_t now = plat_now_ns();
+    if (now >= w.repeat_at) {
+        plat_event((Event){.type = EVENT_KEY, .key = w.held});
+        // After a hiccup, carry on from now instead of catching up.
+        w.repeat_at = now + w.repeat_every;
+    }
+    return (int)((w.repeat_at - now + 999999) / 1000000);
+}
 
 static void on_seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
 {
@@ -369,30 +556,48 @@ static void on_seat_capabilities(void *data, struct wl_seat *seat, uint32_t capa
         w.pointer = wl_seat_get_pointer(seat);
         wl_pointer_add_listener(w.pointer, &pointer_listener, NULL);
     } else if (!has_pointer && w.pointer) {
-        wl_pointer_destroy(w.pointer);
+        wl_pointer_release(w.pointer);
         w.pointer = NULL;
+    }
+
+    bool has_keyboard = capabilities & WL_SEAT_CAPABILITY_KEYBOARD;
+    if (has_keyboard && !w.keyboard) {
+        w.keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(w.keyboard, &keyboard_listener, NULL);
+    } else if (!has_keyboard && w.keyboard) {
+        wl_keyboard_release(w.keyboard);
+        w.keyboard = NULL;
+        w.held = KEY_NONE;
     }
 }
 
-static const struct wl_seat_listener seat_listener = {.capabilities = on_seat_capabilities};
+static void on_seat_name(void *data, struct wl_seat *seat, const char *name)
+{
+    (void)data, (void)seat, (void)name;
+}
+
+static const struct wl_seat_listener seat_listener = {
+    .capabilities = on_seat_capabilities,
+    .name = on_seat_name,
+};
 
 static void on_global(void *data, struct wl_registry *registry, uint32_t name,
                       const char *interface, uint32_t version)
 {
-    (void)data, (void)version;
-#define BIND(field, type)                                                                 \
-    if (!w.field && strcmp(interface, type##_interface.name) == 0) {                      \
-        w.field = wl_registry_bind(registry, name, &type##_interface, 1);                 \
+    (void)data;
+#define BIND(field, type, needed)                                                         \
+    if (!w.field && version >= needed && strcmp(interface, type##_interface.name) == 0) { \
+        w.field = wl_registry_bind(registry, name, &type##_interface, needed);            \
         return;                                                                           \
     }
-    BIND(compositor, wl_compositor)
-    BIND(shm, wl_shm)
-    BIND(seat, wl_seat)
-    BIND(wm_base, xdg_wm_base)
-    BIND(decorations, zxdg_decoration_manager_v1)
-    BIND(scales, wp_fractional_scale_manager_v1)
-    BIND(viewporter, wp_viewporter)
-    BIND(cursors, wp_cursor_shape_manager_v1)
+    BIND(compositor, wl_compositor, 1)
+    BIND(shm, wl_shm, 1)
+    BIND(wm_base, xdg_wm_base, 1)
+    BIND(decorations, zxdg_decoration_manager_v1, 1)
+    BIND(scales, wp_fractional_scale_manager_v1, 1)
+    BIND(viewporter, wp_viewporter, 1)
+    BIND(cursors, wp_cursor_shape_manager_v1, 1)
+    BIND(seat, wl_seat, SEAT_VERSION)
 }
 
 static void on_global_remove(void *data, struct wl_registry *registry, uint32_t name)
@@ -431,8 +636,7 @@ static void create_window(void)
     zxdg_toplevel_decoration_v1_set_mode(w.decoration,
                                          ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 
-    if (w.seat)
-        wl_seat_add_listener(w.seat, &seat_listener, NULL);
+    wl_seat_add_listener(w.seat, &seat_listener, NULL);
 
     // Asks for the first configure; nothing may be drawn before it arrives.
     wl_surface_commit(w.surface);
@@ -445,14 +649,26 @@ static bool wait_events(void)
     if (wl_display_prepare_read(w.display) != 0)
         return wl_display_dispatch_pending(w.display) >= 0; // already had some
 
-    struct pollfd fds[2] = {
+    int timeout = repeat_key();
+    if (plat.dirty && gpu.state == GPU_LOADING && !w.frame) {
+        uint64_t now = plat_now_ns();
+        int left = now < w.next_frame ? (int)((w.next_frame - now) / 1000000) + 1 : 0;
+        timeout = timeout < 0 || left < timeout ? left : timeout;
+    }
+    if (should_draw()) {
+        wl_display_cancel_read(w.display);
+        return true; // the repeated key needs a new frame
+    }
+
+    struct pollfd fds[3] = {
         {.fd = wl_display_get_fd(w.display), .events = POLLIN},
         {.fd = gpu.state == GPU_LOADING ? gpu.wake[0] : -1, .events = POLLIN},
+        {.fd = w.wake[0], .events = POLLIN},
     };
     if (wl_display_flush(w.display) < 0 && errno == EAGAIN)
         fds[0].events |= POLLOUT; // the rest is flushed next time around
 
-    int ready = poll(fds, 2, -1);
+    int ready = poll(fds, 3, timeout);
     if (ready > 0 && fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
         if (wl_display_read_events(w.display) < 0)
             return false;
@@ -463,7 +679,19 @@ static bool wait_events(void)
     }
     if (ready > 0 && fds[1].revents)
         gpu_finish_loading();
+    if (ready > 0 && fds[2].revents) {
+        char drain[64];
+        while (read(w.wake[0], drain, sizeof drain) > 0)
+            ;
+    }
     return wl_display_dispatch_pending(w.display) >= 0;
+}
+
+static void poke(void)
+{
+    // If the pipe is full, poll() is going to wake up anyway.
+    if (write(w.wake[1], "", 1) < 0)
+        return;
 }
 
 static void destroy_globals(void)
@@ -471,7 +699,8 @@ static void destroy_globals(void)
 #define DESTROY(object, destroy)                                                          \
     if (object)                                                                           \
         destroy(object);
-    DESTROY(w.pointer, wl_pointer_destroy)
+    DESTROY(w.pointer, wl_pointer_release)
+    DESTROY(w.keyboard, wl_keyboard_release)
     DESTROY(w.cursors, wp_cursor_shape_manager_v1_destroy)
     DESTROY(w.viewporter, wp_viewporter_destroy)
     DESTROY(w.scales, wp_fractional_scale_manager_v1_destroy)
@@ -491,11 +720,16 @@ bool wayland_run(int *exit_code)
     w.registry = wl_display_get_registry(w.display);
     wl_registry_add_listener(w.registry, &registry_listener, NULL);
     if (wl_display_roundtrip(w.display) < 0 || !w.compositor || !w.shm || !w.wm_base ||
-        !w.decorations || !w.scales || !w.viewporter || !w.cursors) {
+        !w.decorations || !w.scales || !w.viewporter || !w.cursors || !w.seat ||
+        pipe(w.wake) != 0) {
         destroy_globals();
         wl_display_disconnect(w.display);
         return false;
     }
+
+    for (int i = 0; i < 2; i++)
+        fcntl(w.wake[i], F_SETFL, O_NONBLOCK);
+    plat_set_poke(poke);
 
     create_window();
     wl_display_flush(w.display); // let the compositor work while we continue
@@ -505,12 +739,17 @@ bool wayland_run(int *exit_code)
         fail("could not set up window buffers");
 
     while (!plat.quit) {
-        if (plat.dirty && w.configured && !w.frame) {
+        plat_check_wake();
+        if (should_draw()) {
             draw_frame();
         } else if (!wait_events()) {
             fail("lost the connection to the compositor");
         }
     }
+
+    plat_set_poke(NULL);
+    close(w.wake[0]);
+    close(w.wake[1]);
 
     // Take the window away first: if the GPU is still loading, we have to wait.
     if (w.frame)

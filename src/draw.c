@@ -2,12 +2,39 @@
 
 #include <stdlib.h>
 
-void draw_rect(DrawList *list, Quad quad)
+static uint32_t *dead;
+static int dead_count, dead_capacity;
+
+void image_free(Image *image)
 {
-    if (quad.w <= 0 || quad.h <= 0)
+    if (image->texture) {
+        if (dead_count == dead_capacity) {
+            int capacity = dead_capacity ? dead_capacity * 2 : 64;
+            uint32_t *grown = realloc(dead, (size_t)capacity * sizeof *grown);
+            if (grown) {
+                dead = grown;
+                dead_capacity = capacity;
+            }
+        }
+        if (dead_count < dead_capacity)
+            dead[dead_count++] = image->texture;
+    }
+    free(image->pixels);
+    *image = (Image){0};
+}
+
+uint32_t image_next_dead_texture(void)
+{
+    return dead_count ? dead[--dead_count] : 0;
+}
+
+void draw_quad(DrawList *list, Quad quad)
+{
+    if (quad.w <= 0 || quad.h <= 0 || quad.x > (float)list->width || quad.x + quad.w < 0 ||
+        quad.y > (float)list->height || quad.y + quad.h < 0)
         return;
     if (list->count == list->capacity) {
-        int capacity = list->capacity ? list->capacity * 2 : 256;
+        int capacity = list->capacity ? list->capacity * 2 : 1024;
         Quad *quads = realloc(list->quads, (size_t)capacity * sizeof *quads);
         if (!quads)
             return; // out of memory: skip the shape rather than crash

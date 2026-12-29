@@ -28,6 +28,7 @@ jobs:
 
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure
 
       # Opens a real window, draws one frame and exits; fails if any step fails.
       - name: Open a window (Linux)

@@ -13,6 +13,7 @@ static struct {
     GLFWwindow *window;
     bool gpu;
     bool failed;
+    float x, y; // pointer, in pixels
 } g;
 
 static void draw_frame(void)
@@ -27,7 +28,8 @@ static void draw_frame(void)
 
     if (g.gpu) {
         plat_build_frame(width, height, scale);
-        gl_render(&plat.list);
+        if (!gl_render(&plat.list))
+            plat.dirty = true;
         glfwSwapBuffers(g.window);
     } else {
         int stride;
@@ -63,6 +65,64 @@ static void on_framebuffer_size(GLFWwindow *window, int width, int height)
 {
     (void)window, (void)width, (void)height;
     plat.dirty = true;
+}
+
+static void on_cursor(GLFWwindow *window, double x, double y)
+{
+    // The cursor position counts in window units, which are not always pixels.
+    int window_width, window_height, width, height;
+    glfwGetWindowSize(window, &window_width, &window_height);
+    glfwGetFramebufferSize(window, &width, &height);
+    if (window_width <= 0 || window_height <= 0)
+        return;
+    g.x = (float)(x * width / window_width);
+    g.y = (float)(y * height / window_height);
+    plat_event((Event){.type = EVENT_POINTER, .x = g.x, .y = g.y});
+}
+
+static void on_cursor_enter(GLFWwindow *window, int entered)
+{
+    (void)window;
+    if (!entered)
+        plat_event((Event){.type = EVENT_POINTER_LEFT});
+}
+
+static void on_button(GLFWwindow *window, int button, int action, int mods)
+{
+    (void)window, (void)mods;
+    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
+        plat_event((Event){.type = EVENT_CLICK, .x = g.x, .y = g.y});
+}
+
+static void on_scroll(GLFWwindow *window, double dx, double dy)
+{
+    (void)window, (void)dx;
+    // GLFW does not say what the numbers mean: on macOS and Wayland a touchpad
+    // gives tenths of a unit moved, otherwise 1 is one step of the wheel.
+    int platform = glfwGetPlatform();
+    bool smooth = platform == GLFW_PLATFORM_COCOA ||
+                  (platform == GLFW_PLATFORM_WAYLAND && dy != (double)(int)dy);
+    plat_event((Event){.type = EVENT_SCROLL, .amount = (float)-dy * (smooth ? 10 : 120),
+                       .smooth = smooth});
+}
+
+static void on_key(GLFWwindow *window, int code, int scancode, int action, int mods)
+{
+    (void)window, (void)scancode, (void)mods;
+    Key key = code == GLFW_KEY_LEFT                                  ? KEY_LEFT
+              : code == GLFW_KEY_RIGHT                               ? KEY_RIGHT
+              : code == GLFW_KEY_UP                                  ? KEY_UP
+              : code == GLFW_KEY_DOWN                                ? KEY_DOWN
+              : code == GLFW_KEY_PAGE_UP                             ? KEY_PAGE_UP
+              : code == GLFW_KEY_PAGE_DOWN || code == GLFW_KEY_SPACE ? KEY_PAGE_DOWN
+              : code == GLFW_KEY_HOME                                ? KEY_HOME
+              : code == GLFW_KEY_END                                 ? KEY_END
+              : code == GLFW_KEY_ENTER                               ? KEY_ENTER
+              : code == GLFW_KEY_ESCAPE                              ? KEY_ESCAPE
+              : code == GLFW_KEY_F5                                  ? KEY_F5
+                                                                     : KEY_NONE;
+    if (key && action != GLFW_RELEASE)
+        plat_event((Event){.type = EVENT_KEY, .key = key});
 }
 
 static GLFWwindow *create_window(bool gpu)
@@ -122,20 +182,33 @@ int glfw_run(void)
 
     glfwSetWindowRefreshCallback(g.window, on_refresh);
     glfwSetFramebufferSizeCallback(g.window, on_framebuffer_size);
+    glfwSetCursorPosCallback(g.window, on_cursor);
+    glfwSetCursorEnterCallback(g.window, on_cursor_enter);
+    glfwSetMouseButtonCallback(g.window, on_button);
+    glfwSetScrollCallback(g.window, on_scroll);
+    glfwSetKeyCallback(g.window, on_key);
+    plat_set_poke(glfwPostEmptyEvent);
     plat.dirty = true;
     glfwShowWindow(g.window);
 
     while (!plat.quit && !glfwWindowShouldClose(g.window)) {
         // Wayland forbids drawing until the compositor has configured the window,
         // which GLFW reports as visible (followed by a refresh).
+        plat_check_wake();
         if (plat.dirty && glfwGetWindowAttrib(g.window, GLFW_VISIBLE)) {
+            uint64_t start = plat_now_ns();
             draw_frame();
-            glfwPollEvents();
+            double rest = 1 / 60.0 - (double)(plat_now_ns() - start) / 1e9;
+            if (!g.gpu && plat.dirty && rest > 0)
+                glfwWaitEventsTimeout(rest); // nothing else limits the frame rate
+            else
+                glfwPollEvents();
         } else {
             glfwWaitEvents(); // sleeps: no CPU use while idle
         }
     }
 
+    plat_set_poke(NULL);
     if (!g.gpu)
         present_shutdown();
     glfwDestroyWindow(g.window);

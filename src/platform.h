@@ -8,11 +8,43 @@
 
 #include "draw.h"
 
+typedef enum {
+    KEY_NONE,
+    KEY_LEFT,
+    KEY_RIGHT,
+    KEY_UP,
+    KEY_DOWN,
+    KEY_PAGE_UP,
+    KEY_PAGE_DOWN,
+    KEY_HOME,
+    KEY_END,
+    KEY_ENTER,
+    KEY_ESCAPE,
+    KEY_F5,
+} Key;
+
+typedef enum {
+    EVENT_POINTER,       // the pointer is now at x, y
+    EVENT_POINTER_LEFT,  // the pointer has left the window
+    EVENT_CLICK,         // main button pressed at x, y
+    EVENT_SCROLL,        // by amount, positive is down
+    EVENT_KEY,           // key pressed, or repeated while held
+} EventType;
+
+typedef struct {
+    EventType type;
+    float x, y;   // physical pixels
+    float amount; // logical units
+    bool smooth;  // the amount follows a finger, so apply it without animation
+    Key key;
+} Event;
+
 typedef struct {
     const char *title;
     int width, height;             // initial size in logical units
     bool cpu_only;                 // never use the GPU
     void (*draw)(DrawList *list);  // called only when the window needs a new frame
+    void (*event)(const Event *event); // causes a new frame
     // Optional, called after each frame goes to the OS. The first frames may be
     // drawn by the CPU while the GPU loads; settled means that is over.
     void (*presented)(bool gpu, bool settled);
@@ -21,9 +53,13 @@ typedef struct {
 // Opens the window and blocks until it is closed. Returns a process exit code.
 int plat_run(const AppDesc *app);
 
-// Call these only from inside the callbacks above.
+// Call these only from inside the callbacks above. A redraw requested while
+// drawing gives another frame after this one, for animation.
 void plat_request_redraw(void);
 void plat_quit(void);
+
+// Causes a new frame. Callable from any thread, also before plat_run().
+void plat_wake(void);
 
 uint64_t plat_now_ns(void); // monotonic; usable before plat_run()
 

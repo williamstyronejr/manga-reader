@@ -1,0 +1,355 @@
+#include "fs.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+static char *copy(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *out = malloc(n);
+    return out ? memcpy(out, s, n) : NULL;
+}
+
+char *fs_join(const char *folder, const char *name)
+{
+    size_t a = strlen(folder), b = strlen(name);
+    bool slash = a > 0 && folder[a - 1] != '/';
+    char *out = malloc(a + b + 2);
+    if (!out)
+        return NULL;
+    memcpy(out, folder, a);
+    if (slash)
+        out[a] = '/';
+    memcpy(out + a + slash, name, b + 1);
+    return out;
+}
+
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static bool digit(int c) { return c >= '0' && c <= '9'; }
+
+int fs_natural_compare(const char *sa, const char *sb)
+{
+    const unsigned char *a = (const unsigned char *)sa, *b = (const unsigned char *)sb;
+    while (*a && *b) {
+        if (digit(*a) && digit(*b)) {
+            while (*a == '0')
+                a++;
+            while (*b == '0')
+                b++;
+            size_t na = 0, nb = 0;
+            while (digit(a[na]))
+                na++;
+            while (digit(b[nb]))
+                nb++;
+            if (na != nb)
+                return na < nb ? -1 : 1;
+            int order = memcmp(a, b, na);
+            if (order)
+                return order;
+            a += na;
+            b += nb;
+        } else {
+            int order = lower(*a) - lower(*b);
+            if (order)
+                return order;
+            a++;
+            b++;
+        }
+    }
+    if (*a || *b)
+        return *a ? 1 : -1;
+    return strcmp(sa, sb); // "a" and "A" still need a fixed order
+}
+
+static int compare_entries(const void *a, const void *b)
+{
+    return fs_natural_compare(((const FsEntry *)a)->name, ((const FsEntry *)b)->name);
+}
+
+static bool list_add(FsList *list, int *capacity, const char *name, bool is_dir)
+{
+    if (list->count == *capacity) {
+        int next = *capacity ? *capacity * 2 : 64;
+        FsEntry *entries = realloc(list->entries, (size_t)next * sizeof *entries);
+        if (!entries)
+            return false;
+        list->entries = entries;
+        *capacity = next;
+    }
+    char *name_copy = copy(name);
+    if (!name_copy)
+        return false;
+    list->entries[list->count++] = (FsEntry){name_copy, is_dir};
+    return true;
+}
+
+void fs_list_free(FsList *list)
+{
+    for (int i = 0; i < list->count; i++)
+        free(list->entries[i].name);
+    free(list->entries);
+    *list = (FsList){0};
+}
+
+#ifdef _WIN32
+
+static wchar_t *widen(const char *s)
+{
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    wchar_t *out = n > 0 ? malloc((size_t)n * sizeof *out) : NULL;
+    if (out)
+        MultiByteToWideChar(CP_UTF8, 0, s, -1, out, n);
+    return out;
+}
+
+static char *narrow(const wchar_t *s)
+{
+    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, NULL, 0, NULL, NULL);
+    char *out = n > 0 ? malloc((size_t)n) : NULL;
+    if (out)
+        WideCharToMultiByte(CP_UTF8, 0, s, -1, out, n, NULL, NULL);
+    return out;
+}
+
+bool fs_list(const char *path, FsList *list)
+{
+    *list = (FsList){0};
+    int capacity = 0;
+    char *pattern = fs_join(path, "*");
+    wchar_t *wide = pattern ? widen(pattern) : NULL;
+    free(pattern);
+    if (!wide)
+        return false;
+    WIN32_FIND_DATAW data;
+    HANDLE find = FindFirstFileExW(wide, FindExInfoBasic, &data, FindExSearchNameMatch, NULL,
+                                   FIND_FIRST_EX_LARGE_FETCH);
+    free(wide);
+    if (find == INVALID_HANDLE_VALUE)
+        return false;
+    do {
+        if (data.cFileName[0] == L'.' || data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)
+            continue;
+        char *name = narrow(data.cFileName);
+        if (name)
+            list_add(list, &capacity, name, data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+        free(name);
+    } while (FindNextFileW(find, &data));
+    FindClose(find);
+    if (list->count)
+        qsort(list->entries, (size_t)list->count, sizeof *list->entries, compare_entries);
+    return true;
+}
+
+bool fs_stat(const char *path, uint64_t *size, uint64_t *modified)
+{
+    wchar_t *wide = widen(path);
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    bool ok = wide && GetFileAttributesExW(wide, GetFileExInfoStandard, &data);
+    free(wide);
+    if (!ok)
+        return false;
+    *size = (uint64_t)data.nFileSizeHigh << 32 | data.nFileSizeLow;
+    *modified = (uint64_t)data.ftLastWriteTime.dwHighDateTime << 32 |
+                data.ftLastWriteTime.dwLowDateTime;
+    return true;
+}
+
+static FILE *open_file(const char *path, const wchar_t *mode)
+{
+    wchar_t *wide = widen(path);
+    FILE *file = wide ? _wfopen(wide, mode) : NULL;
+    free(wide);
+    return file;
+}
+#define OPEN(path, mode) open_file(path, L##mode)
+
+static void make_dir(const char *path)
+{
+    wchar_t *wide = widen(path);
+    if (wide)
+        CreateDirectoryW(wide, NULL);
+    free(wide);
+}
+
+static bool replace_file(const char *from, const char *to)
+{
+    wchar_t *a = widen(from), *b = widen(to);
+    bool ok = a && b && MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING);
+    if (!ok && a)
+        DeleteFileW(a);
+    free(a);
+    free(b);
+    return ok;
+}
+
+static unsigned long unique_id(void) { return GetCurrentThreadId(); }
+
+static char *env_path(const wchar_t *variable)
+{
+    const wchar_t *value = _wgetenv(variable);
+    char *path = value && *value ? narrow(value) : NULL;
+    for (char *p = path; p && *p; p++)
+        if (*p == '\\')
+            *p = '/';
+    return path;
+}
+#define ENV_PATH(name) env_path(L##name)
+
+#else
+
+bool fs_list(const char *path, FsList *list)
+{
+    *list = (FsList){0};
+    int capacity = 0;
+    DIR *dir = opendir(path);
+    if (!dir)
+        return false;
+    for (struct dirent *e; (e = readdir(dir));) {
+        if (e->d_name[0] == '.')
+            continue;
+        bool is_dir = e->d_type == DT_DIR;
+        if (e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) {
+            struct stat info;
+            is_dir = fstatat(dirfd(dir), e->d_name, &info, 0) == 0 && S_ISDIR(info.st_mode);
+        }
+        if (!list_add(list, &capacity, e->d_name, is_dir))
+            break;
+    }
+    closedir(dir);
+    if (list->count)
+        qsort(list->entries, (size_t)list->count, sizeof *list->entries, compare_entries);
+    return true;
+}
+
+bool fs_stat(const char *path, uint64_t *size, uint64_t *modified)
+{
+    struct stat info;
+    if (stat(path, &info) != 0)
+        return false;
+    *size = (uint64_t)info.st_size;
+#ifdef __APPLE__
+    struct timespec t = info.st_mtimespec;
+#else
+    struct timespec t = info.st_mtim;
+#endif
+    *modified = (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+    return true;
+}
+
+#define OPEN(path, mode) fopen(path, mode)
+
+static void make_dir(const char *path) { mkdir(path, 0755); }
+
+static bool replace_file(const char *from, const char *to)
+{
+    if (rename(from, to) == 0)
+        return true;
+    unlink(from);
+    return false;
+}
+
+// Unique among running threads, as every thread has its own stack.
+static unsigned long unique_id(void)
+{
+    char here;
+    return (unsigned long)getpid() ^ (unsigned long)(uintptr_t)&here;
+}
+
+static char *env_path(const char *variable)
+{
+    const char *value = getenv(variable);
+    return value && *value ? copy(value) : NULL;
+}
+#define ENV_PATH(name) env_path(name)
+
+#endif
+
+unsigned char *fs_read(const char *path, size_t limit, size_t *size)
+{
+    uint64_t length, modified;
+    if (!fs_stat(path, &length, &modified) || length == 0 || length > limit)
+        return NULL;
+    FILE *file = OPEN(path, "rb");
+    if (!file)
+        return NULL;
+    unsigned char *data = malloc((size_t)length);
+    if (data && fread(data, 1, (size_t)length, file) != length) {
+        free(data);
+        data = NULL;
+    }
+    fclose(file);
+    *size = (size_t)length;
+    return data;
+}
+
+bool fs_write(const char *path, const void *data, size_t size)
+{
+    size_t length = strlen(path) + 32;
+    char *temporary = malloc(length);
+    if (!temporary)
+        return false;
+    snprintf(temporary, length, "%s.%lx.tmp", path, unique_id());
+    FILE *file = OPEN(temporary, "wb");
+    bool ok = false;
+    if (file) {
+        ok = fwrite(data, 1, size, file) == size;
+        ok = fclose(file) == 0 && ok;
+        ok = replace_file(temporary, path) && ok;
+    }
+    free(temporary);
+    return ok;
+}
+
+void fs_make_dirs(const char *path)
+{
+    char *partial = copy(path);
+    if (!partial)
+        return;
+    for (char *p = partial + 1; *p; p++)
+        if (*p == '/') {
+            *p = 0;
+            make_dir(partial);
+            *p = '/';
+        }
+    make_dir(partial);
+    free(partial);
+}
+
+static char *join_and_free(char *folder, const char *name)
+{
+    char *out = folder ? fs_join(folder, name) : NULL;
+    free(folder);
+    return out;
+}
+
+char *fs_default_library(void)
+{
+#ifdef _WIN32
+    return join_and_free(ENV_PATH("USERPROFILE"), "Manga");
+#else
+    return join_and_free(ENV_PATH("HOME"), "Manga");
+#endif
+}
+
+char *fs_cache_dir(void)
+{
+#if defined(_WIN32)
+    return join_and_free(ENV_PATH("LOCALAPPDATA"), "manga-reader/cache");
+#elif defined(__APPLE__)
+    return join_and_free(ENV_PATH("HOME"), "Library/Caches/manga-reader");
+#else
+    char *base = ENV_PATH("XDG_CACHE_HOME");
+    return base ? join_and_free(base, "manga-reader")
+                : join_and_free(ENV_PATH("HOME"), ".cache/manga-reader");
+#endif
+}

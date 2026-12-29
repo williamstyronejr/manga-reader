@@ -16,6 +16,14 @@ extern Platform plat;
 // Has the app describe a frame of this size in plat.list.
 void plat_build_frame(int width, int height, float scale);
 
+// Passes an event on to the app.
+void plat_event(Event event);
+
+// While a backend waits for events, poke must interrupt it from any thread.
+void plat_set_poke(void (*poke)(void));
+// Turns plat_wake() calls into plat.dirty. Call before deciding to wait.
+void plat_check_wake(void);
+
 int glfw_run(void);
 
 // Native Wayland backend. Returns false, with nothing opened, if this is not a
