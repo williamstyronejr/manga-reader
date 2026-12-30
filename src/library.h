@@ -14,6 +14,7 @@ typedef enum { MANGA_UNLOADED, MANGA_LOADING, MANGA_LOADED } MangaState;
 typedef struct {
     char *title;
     MangaState state;
+    bool outdated; // has changed while loading, so it has to be loaded again
     int chapters; // known once loaded
     Image cover;  // empty if there is none
     float fade;   // for the view: 0 when a cover arrives, 1 once it is fully shown
