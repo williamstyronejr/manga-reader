@@ -20,6 +20,8 @@ void download_stop(void);
 // Returns false if there is no extractor for the link.
 bool download_look_up(const char *link, const char *manga, const char *language);
 
+bool download_is_asking(const char *link); // whether it is still at that
+
 // One after the other. `chapter` is the name of the folder it will get.
 bool download_chapter(const char *manga, const char *chapter, const char *site, const char *url,
                       int64_t offer);

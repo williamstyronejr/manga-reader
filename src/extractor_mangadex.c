@@ -10,7 +10,7 @@
 #define NAME "MangaDex"
 #define API "https://api.mangadex.org"
 
-enum { ID = 36, PAGE = 500, MAX_OFFSET = 10000 };
+enum { ID = 36, PAGE = 500, FOUND = 20, MAX_OFFSET = 10000 };
 
 static Pace api_pace = PACE(250);
 static Pace server_pace = PACE(1600); // /at-home/server allows 40 per minute
@@ -67,14 +67,20 @@ static const char *translate_language(const char *code)
     return code;
 }
 
-// Out of texts in several languages: the one the user wants, English, or any.
-static const char *pick(const Json *texts, const char *language)
+// Out of texts in several languages: the one the user wants, or English, or "".
+static const char *pick_readable(const Json *texts, const char *language)
 {
-    const char *english = json_text(json_get(texts, "en"));
     for (const Json *t = texts ? texts->first : NULL; t; t = t->next)
         if (t->name && strcmp(translate_language(t->name), language) == 0)
             return json_text(t);
-    return english[0] ? english : json_text(texts ? texts->first : NULL);
+    return json_text(json_get(texts, "en"));
+}
+
+// The same, but rather in any language than none.
+static const char *pick(const Json *texts, const char *language)
+{
+    const char *text = pick_readable(texts, language);
+    return text[0] ? text : json_text(texts ? texts->first : NULL);
 }
 
 static const Json *related(const Json *item, const char *type, const Json *after)
@@ -164,6 +170,16 @@ static const char *find_chapters(Session *session, const char *id, bool restarts
     return NULL;
 }
 
+// There are two sizes besides the original: 256 and 512 pixels wide.
+static const char *cover_url(Pool **texts, const Json *manga, const char *id, int size)
+{
+    const char *name = json_text(
+        json_get(json_get(related(manga, "cover_art", NULL), "attributes"), "fileName"));
+    if (!name[0] || strpbrk(name, "/\\?#%"))
+        return NULL;
+    return pool_print(texts, "https://uploads.mangadex.org/covers/%s/%s.%d.jpg", id, name, size);
+}
+
 static const char *read_manga(const Json *data, const char *id, const char *language,
                               FoundManga *found)
 {
@@ -186,11 +202,7 @@ static const char *read_manga(const Json *data, const char *id, const char *lang
             return out_of_memory;
         ((const char **)manga->tags)[manga->tag_count++] = name;
     }
-    const char *cover = json_text(
-        json_get(json_get(related(data, "cover_art", NULL), "attributes"), "fileName"));
-    if (cover[0] && !strpbrk(cover, "/\\?#%"))
-        found->cover = pool_print(texts, "https://uploads.mangadex.org/covers/%s/%s.512.jpg", id,
-                                  cover);
+    found->cover = cover_url(texts, data, id, 512);
     return found->title && found->manga.url ? NULL : out_of_memory;
 }
 
@@ -212,6 +224,112 @@ static const char *find_manga(Session *session, const char *link, const char *la
         json_get(json_get(data, "attributes"), "chapterNumbersResetOnNewVolume"));
     json_answer_free(&answer);
     return error ? error : find_chapters(session, id, restarts, found);
+}
+
+// A title to show next to the main one, where that is not what the user has typed or
+// not in their language.
+static const char *other_title(const Json *attributes, const char *title, const char *words,
+                               const char *language)
+{
+    bool typed = contains_words(title, words), readable = false;
+    const Json *titles = json_get(attributes, "title"), *all = json_get(attributes, "altTitles");
+    for (const Json *t = titles ? titles->first : NULL; t; t = t->next)
+        readable = readable || (t->name && strcmp(translate_language(t->name), language) == 0);
+    const char *best = "";
+    for (const Json *item = all ? all->first : NULL; item; item = item->next) {
+        const Json *t = item->first;
+        const char *other = json_text(t);
+        if (!t || !t->name || !other[0] || strcmp(other, title) == 0)
+            continue;
+        if (!typed && contains_words(other, words))
+            return other;
+        if (!readable && !best[0] && strcmp(translate_language(t->name), language) == 0)
+            best = other;
+    }
+    return best;
+}
+
+static bool add_entry(FoundList *found, const Json *item, const char *words, const char *language)
+{
+    const Json *a = json_get(item, "attributes");
+    const char *title = pick(json_get(a, "title"), language);
+    char id[ID + 1];
+    if (!title[0] || !read_id(json_text(json_get(item, "id")), id))
+        return true;
+    Pool **texts = &found->texts;
+    const char *authors = "";
+    for (const Json *r = NULL; authors && (r = related(item, "author", r));) {
+        const char *name = json_text(json_get(json_get(r, "attributes"), "name"));
+        // Many have the name in Japanese after it, in brackets.
+        const char *bracket = strstr(name, " (");
+        int length = bracket && (unsigned char)bracket[2] >= 0xE0 ? (int)(bracket - name)
+                                                                  : (int)strlen(name);
+        if (length)
+            authors = pool_print(texts, "%s%s%.*s", authors, authors[0] ? ", " : "", length, name);
+    }
+    char *about = NULL;
+    const char *text = pick_readable(json_get(a, "description"), language);
+    if (text[0] && (about = malloc(strlen(text) + 4))) {
+        strcpy(about, text);
+        make_paragraph(about, 1200);
+    }
+    static const char *const statuses[][2] = {{"ongoing", "Ongoing"},
+                                              {"completed", "Completed"},
+                                              {"hiatus", "On hiatus"},
+                                              {"cancelled", "Cancelled"}};
+    const char *status = "";
+    for (int i = 0; i < 4; i++)
+        if (strcmp(json_text(json_get(a, "status")), statuses[i][0]) == 0)
+            status = statuses[i][1];
+    FoundEntry entry = {
+        .title = pool_text(texts, title),
+        .other_title = pool_text(texts, other_title(a, title, words, language)),
+        .url = pool_print(texts, "https://mangadex.org/title/%s", id),
+        .cover = cover_url(texts, item, id, 256),
+        .authors = authors,
+        .status = status,
+        .about = pool_text(texts, about ? about : ""),
+        .year = (int)json_number(json_get(a, "year")),
+    };
+    free(about);
+    const Json *languages = json_get(a, "availableTranslatedLanguages");
+    for (const Json *l = languages ? languages->first : NULL; l; l = l->next)
+        entry.in_language = entry.in_language ||
+                            strcmp(translate_language(json_text(l)), language) == 0;
+    if (!entry.title || !entry.other_title || !entry.url || !authors || !entry.about ||
+        !array_grow(&found->entries, found->count, sizeof *found->entries))
+        return false;
+    found->entries[found->count++] = entry;
+    return true;
+}
+
+static const char *search(Session *session, const char *words, int skip, const char *language,
+                          FoundList *found)
+{
+    const char *encoded = encode_words(&found->texts, words);
+    const char *url = !encoded ? NULL
+                               : pool_print(&found->texts,
+                                            API "/manga?limit=%d&offset=%d&title=%s"
+                                                "&includes%%5B%%5D=cover_art"
+                                                "&includes%%5B%%5D=author"
+                                                "&order%%5Brelevance%%5D=desc",
+                                            FOUND, skip, encoded);
+    if (!url)
+        return out_of_memory;
+    JsonAnswer answer;
+    const char *error = session_json(session, &api_pace, url, &answer);
+    if (error)
+        return error;
+    const Json *data = json_get(answer.doc.root, "data");
+    double total = json_number(json_get(answer.doc.root, "total"));
+    found->more = skip + FOUND < total && skip + 2 * FOUND <= MAX_OFFSET;
+    if (!data)
+        error = "The site gave an answer that makes no sense";
+    for (const Json *item = data ? data->first : NULL; !error && item; item = item->next)
+        if (!add_entry(found, item, words, language))
+            error = out_of_memory;
+    json_answer_free(&answer);
+    return error;
 }
 
 static const char *find_pages(Session *session, const char *chapter, FoundPages *found)
@@ -267,5 +385,6 @@ const Extractor mangadex = {
     .matches = matches,
     .find_manga = find_manga,
     .find_pages = find_pages,
+    .search = search,
     .report = report,
 };

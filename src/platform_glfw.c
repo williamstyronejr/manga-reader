@@ -14,6 +14,7 @@ static struct {
     bool gpu;
     bool failed;
     float x, y; // pointer, in pixels
+    uint64_t ignore_text; // until then, unless another key comes first: see on_char
 } g;
 
 static void draw_frame(void)
@@ -107,8 +108,8 @@ static void on_scroll(GLFWwindow *window, double dx, double dy)
                   (platform == GLFW_PLATFORM_WAYLAND && dy != (double)(int)dy);
     plat_event((Event){.type = EVENT_SCROLL, .amount = (float)-dy * (smooth ? 10 : 120),
                        .smooth = smooth,
-                       .zoom = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
-                               glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS});
+                       .control = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
+                                  glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS});
 }
 
 static Key translate_key(int code)
@@ -123,8 +124,10 @@ static Key translate_key(int code)
     case GLFW_KEY_PAGE_DOWN: return KEY_PAGE_DOWN;
     case GLFW_KEY_HOME: return KEY_HOME;
     case GLFW_KEY_END: return KEY_END;
+    case GLFW_KEY_KP_ENTER:
     case GLFW_KEY_ENTER: return KEY_ENTER;
-    case GLFW_KEY_BACKSPACE:
+    case GLFW_KEY_BACKSPACE: return KEY_BACKSPACE;
+    case GLFW_KEY_DELETE: return KEY_DELETE;
     case GLFW_KEY_ESCAPE: return KEY_BACK;
     case GLFW_KEY_F5: return KEY_F5;
     case GLFW_KEY_EQUAL:
@@ -136,7 +139,9 @@ static Key translate_key(int code)
     case GLFW_KEY_1: return KEY_1;
     case GLFW_KEY_2: return KEY_2;
     case GLFW_KEY_3: return KEY_3;
+    case GLFW_KEY_A: return KEY_A;
     case GLFW_KEY_D: return KEY_D;
+    case GLFW_KEY_F: return KEY_F;
     case GLFW_KEY_L: return KEY_L;
     case GLFW_KEY_R: return KEY_R;
     case GLFW_KEY_S: return KEY_S;
@@ -144,14 +149,55 @@ static Key translate_key(int code)
     }
 }
 
+static bool types_something(int code)
+{
+    return (code >= GLFW_KEY_SPACE && code <= GLFW_KEY_WORLD_2) ||
+           (code >= GLFW_KEY_KP_0 && code <= GLFW_KEY_KP_EQUAL && code != GLFW_KEY_KP_ENTER);
+}
+
 static void on_key(GLFWwindow *window, int code, int scancode, int action, int mods)
 {
-    (void)window, (void)scancode;
-    if (code == GLFW_KEY_V && action == GLFW_PRESS && mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER))
+    (void)window;
+    if (action == GLFW_RELEASE)
+        return;
+    g.ignore_text = 0;
+    // Windows reports the right Alt key, which many layouts need to type, as both.
+    bool control = mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER) && !(mods & GLFW_MOD_ALT);
+    if (control && types_something(code)) {
+        // Codes are places on the keyboard. This goes by the letter that is there.
+        const char *name = glfwGetKeyName(code, scancode);
+        if (name && !name[1] && name[0] >= 'a' && name[0] <= 'z')
+            code = GLFW_KEY_A + name[0] - 'a';
+    }
+    if (code == GLFW_KEY_V && control && action == GLFW_PRESS)
         plat_paste();
     Key key = translate_key(code);
-    if (key && action != GLFW_RELEASE)
-        plat_event((Event){.type = EVENT_KEY, .key = key});
+    if (!key || (plat.text_input && !control && types_something(code)))
+        return;
+    bool before = plat.text_input;
+    plat_event((Event){.type = EVENT_KEY, .key = key, .control = control});
+    if (plat.text_input && !before)
+        g.ignore_text = plat_now_ns() + 500000000u;
+}
+
+static void on_char(GLFWwindow *window, unsigned c)
+{
+    (void)window;
+    if (!plat.text_input || c < 0x20 || c == 0x7F || c > 0x10FFFF)
+        return;
+    // The key that has opened the text box is not meant to type something into it.
+    // With the input methods of X11 its letter only comes a little later.
+    if (plat_now_ns() < g.ignore_text) {
+        g.ignore_text = 0;
+        return;
+    }
+    char text[5] = {0};
+    int extra = c < 0x80 ? 0 : c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+    static const unsigned char first[] = {0, 0xC0, 0xE0, 0xF0};
+    text[0] = (char)(first[extra] | c >> 6 * extra);
+    for (int i = 1; i <= extra; i++)
+        text[i] = (char)(0x80 | (c >> 6 * (extra - i) & 0x3F));
+    plat_event((Event){.type = EVENT_TEXT, .text = text});
 }
 
 static GLFWwindow *create_window(bool gpu)
@@ -216,6 +262,7 @@ int glfw_run(void)
     glfwSetMouseButtonCallback(g.window, on_button);
     glfwSetScrollCallback(g.window, on_scroll);
     glfwSetKeyCallback(g.window, on_key);
+    glfwSetCharCallback(g.window, on_char);
     plat_set_poke(glfwPostEmptyEvent);
     plat.dirty = true;
     glfwShowWindow(g.window);

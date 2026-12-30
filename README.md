@@ -19,11 +19,14 @@ manga is a folder with chapter folders, or just pages, inside:
         Chapter 1/001.jpg
         Chapter 2/001.jpg
 
-Or download some: copy the address of a manga on [MangaDex](https://mangadex.org)
-in your browser and press Ctrl+V in the library, or "Add from copied link". Then click
-a chapter to download it, and again to read it. "Download all" gets all of them, one
-after the other. A download that was stopped goes on where it was when you start it
-again.
+Or download some: press `F` in the library, or "Search", and type a name. What you have
+shows at once, and what [MangaDex](https://mangadex.org) has when you stop typing. Click
+a manga to read all about it, and "Add to library" to do that. An address copied from
+your browser works too: press Ctrl+V.
+
+Then click a chapter to download it, and again to read it. "Download all" gets all of
+them, one after the other. A download that was stopped goes on where it was when you
+start it again.
 
 Click a manga to see its chapters, and a chapter to read it. Escape, Backspace or
 the back button of the mouse go back.
@@ -38,7 +41,8 @@ the back button of the mouse go back.
 | Ctrl + wheel, `+` `-` `0` | | zoom; drag to move around |
 | `1` `2` `3` | | single page, dual pages, or one long strip |
 | `D` | | direction: left to right, or right to left |
-| `S` | chapters: choose the source | dual pages: move on by one, if the wrong two are together |
+| `F`, Ctrl+F | library: search | |
+| `S` | chapters: choose the source, or find one | dual pages: move on by one, if the wrong two are together |
 | `L` | choose the language | |
 | F5 | look for changes; for a manga, also on its websites | |
 | Ctrl+V | add the manga whose address was copied | |
@@ -57,8 +61,9 @@ fill the width and scroll in every view.
 
 ### Languages and sources
 
-A manga can be linked to several websites, its sources. To add one to a manga, copy
-the address, open the manga, and choose "Add from copied link" from its Source menu.
+A manga can be linked to several websites, its sources. To add one, open the manga and
+choose "Search for another" from its Source menu, or "Add from copied link". If all it
+has is on disk, there is "Find more chapters" instead.
 
 - The language to read in is chosen in the library. A manga can have its own, which
   is chosen above its chapters.
@@ -80,8 +85,9 @@ To try it with made-up websites, build with `-DMANGA_EXPERIMENTS=ON` and run
 Pages can be JPEG, PNG, WebP, BMP or GIF; of moving pictures only the first image of
 a GIF is shown.
 
-Not supported yet: moving WebP pictures, CBZ/ZIP files, and titles in scripts the
-built-in font lacks, such as Japanese.
+Not supported yet: moving WebP pictures, CBZ/ZIP files, titles in scripts the built-in
+font lacks, such as Japanese, and input methods for those on Wayland. Pasting them into
+the search works.
 
 ## Build
 
@@ -119,10 +125,13 @@ CPU. `--cpu` forces that.
 | `src/library_view.c` | The library screen |
 | `src/detail_view.c` | The screen with the chapters of a manga |
 | `src/reader_view.c` | The screen that shows pages |
+| `src/search_view.c` | The search screen |
+| `src/textbox.c` | One line of text to type in |
 | `src/ui.c` | What the screens share: colors, animation, scrolling, menus |
 | `src/library.c` | Finds manga and loads covers on background threads |
 | `src/store.c` | The database: progress, sources, tags, choices. Extractors hand over what they find with `store_sync` |
 | `src/download.c` | Looks up manga and downloads chapters on background threads |
+| `src/search.c` | Searches a website and loads the covers of what it finds, on background threads |
 | `src/extractor.h` | What every website needs; `src/extractor.c` has the list of them |
 | `src/extractor_mangadex.c` | MangaDex |
 | `src/http_curl.c`, `src/http_win32.c` | Gets things from the web, on Linux and macOS, and on Windows |
@@ -137,6 +146,7 @@ CPU. `--cpu` forces that.
 | `src/draw.h` | The list of shapes |
 | `src/platform.h` | The only OS interface the app sees |
 | `src/platform_wayland.c` | Native Wayland window |
+| `src/wayland_text.c` | What the keys type, for that |
 | `src/platform_glfw.c` | Window everywhere else, until each gets a native one |
 | `src/render_gl.c` | OpenGL renderer, the only file that uses OpenGL |
 | `src/render_cpu.c` | CPU renderer; must give the same picture |
@@ -162,8 +172,9 @@ the rules for changing it.
 
 ## Adding a website
 
-An extractor is one file with three functions: is this a link to a manga here, what is
-there of this manga, and where are the pages of this chapter. `src/extractor.h`
+An extractor is one file with four functions: is this a link to a manga here, what is
+there of this manga, where are the pages of this chapter, and which manga have these
+words in their title. `src/extractor.h`
 describes them, `src/extractor_mangadex.c` is an example. Requests, retries, limits,
 files and the database are taken care of. Then add it to the list in
 `src/extractor.c`.

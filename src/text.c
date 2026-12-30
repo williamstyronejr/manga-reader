@@ -64,6 +64,24 @@ static uint32_t next_codepoint(const char **text)
     return extra < 0 ? 0xFFFD : c;
 }
 
+// Which picture of the font shows this letter; 0 is the one for unknown letters.
+// Titles often have Japanese punctuation, for which something similar will do.
+static int find_letter(uint32_t c)
+{
+    static const uint32_t similar[][2] = {
+        {0x3000, ' '}, {0x3001, ','}, {0x3002, '.'}, {0x300C, '"'}, {0x300D, '"'}, {0x300E, '"'},
+        {0x300F, '"'}, {0x3010, '['}, {0x3011, ']'}, {0x301C, '~'}, {0x30FB, 0xB7}};
+    int index = stbtt_FindGlyphIndex(&t.font, (int)c);
+    if (index)
+        return index;
+    if (c >= 0xFF01 && c <= 0xFF5E) // the same as ASCII, but wider
+        return stbtt_FindGlyphIndex(&t.font, (int)(c - 0xFF01 + '!'));
+    for (size_t i = 0; i < sizeof similar / sizeof *similar; i++)
+        if (similar[i][0] == c)
+            return stbtt_FindGlyphIndex(&t.font, (int)similar[i][1]);
+    return 0;
+}
+
 // Finds a glyph, drawing it into the atlas the first time.
 static const Glyph *glyph(uint32_t codepoint, int size)
 {
@@ -75,7 +93,7 @@ static const Glyph *glyph(uint32_t codepoint, int size)
     }
 
     float scale = stbtt_ScaleForMappingEmToPixels(&t.font, (float)size);
-    int index = stbtt_FindGlyphIndex(&t.font, (int)codepoint);
+    int index = find_letter(codepoint);
     int advance, bearing, x0, y0, x1, y1;
     stbtt_GetGlyphHMetrics(&t.font, index, &advance, &bearing);
     stbtt_GetGlyphBitmapBox(&t.font, index, scale, scale, &x0, &y0, &x1, &y1);
@@ -125,6 +143,34 @@ float text_width(const char *utf8, float size)
         width += g ? g->advance : 0;
     }
     return width;
+}
+
+bool text_is_known(const char *utf8)
+{
+    while (setup() && *utf8)
+        if (!find_letter(next_codepoint(&utf8)))
+            return false;
+    return true;
+}
+
+size_t text_fit(const char *utf8, float size, float width, bool words)
+{
+    if (!setup())
+        return strlen(utf8);
+    float used = 0;
+    const char *s = utf8, *word = NULL; // where the last whole word ends
+    while (*s && !(words && *s == '\n')) {
+        const char *next = s;
+        uint32_t c = next_codepoint(&next);
+        const Glyph *g = glyph(c, pixel_size(size));
+        if (words && c == ' ' && s > utf8 && s[-1] != ' ')
+            word = s;
+        used += g ? g->advance : 0;
+        if (used > width && !(words && c == ' '))
+            return (size_t)((word ? word : s) - utf8);
+        s = next;
+    }
+    return (size_t)(s - utf8);
 }
 
 void text_draw(DrawList *list, const char *utf8, float x, float y, float size, uint32_t color,

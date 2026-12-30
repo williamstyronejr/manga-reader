@@ -31,7 +31,7 @@ static struct {
 } v = {.selected = -1, .columns = 1};
 
 // In the top right corner, up to x: the language to read in, for every manga that
-// has none of its own, and a way to add one. Returns their width.
+// has none of its own, and ways to find one. Returns their width.
 static float draw_buttons(DrawList *list, float x, float offset)
 {
     float s = list->scale;
@@ -41,13 +41,18 @@ static float draw_buttons(DrawList *list, float x, float offset)
                         .h = roundf(MENU_BUTTON * s)};
     if (ui_menu_button(list, "Language", name, v.language.x, v.language.y))
         ui_menu_open(v.language.x, v.language.y, w, v.language.h);
-    const char *add = "Add from copied link";
-    float add_w = ui_button_width(add, s), left = v.language.x - roundf(8 * s) - add_w;
+    float gap = roundf(8 * s), left = v.language.x - gap - ui_button_width("Search", s);
     if (left < MARGIN * s)
-        return w; // Ctrl+V does the same
-    if (ui_button(list, add, left, v.language.y))
+        return w; // F does the same
+    if (ui_button(list, "Search", left, v.language.y))
+        app_show_search(NULL, false);
+    const char *add = "Add from copied link";
+    float add_x = left - gap - ui_button_width(add, s);
+    if (add_x < 200 * s)
+        return x - left; // Ctrl+V does the same
+    if (ui_button(list, add, add_x, v.language.y))
         app_paste(false);
-    return x - left;
+    return x - add_x;
 }
 
 static void draw_menu(DrawList *list)
@@ -79,8 +84,7 @@ static void draw_message(DrawList *list, const Library *library)
     snprintf(where, sizeof where, "Put each manga in its own folder inside %s", library->path);
     ui_centered(list, where, y + 10 * s, 14 * s, TEXT_NORMAL);
     ui_centered(list, "Then press F5", y + 34 * s, 14 * s, TEXT_DIM);
-    ui_centered(list, "Or copy the address of a manga on mangadex.org and press Ctrl+V here",
-                y + 72 * s, 14 * s, TEXT_NORMAL);
+    ui_centered(list, "Or press F to search MangaDex", y + 72 * s, 14 * s, TEXT_NORMAL);
 }
 
 static void draw_card(DrawList *list, Manga *manga, int index, float x, float y, float w, float h,
@@ -247,6 +251,9 @@ static void on_key(Key key)
         break;
     case KEY_BACK:
         v.selected = -1;
+        break;
+    case KEY_F:
+        app_show_search(NULL, false);
         break;
     case KEY_L:
         if (v.scroll.position < HEADER)

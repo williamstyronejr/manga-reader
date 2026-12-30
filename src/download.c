@@ -482,6 +482,16 @@ bool download_look_up(const char *link, const char *manga, const char *language)
     return true;
 }
 
+bool download_is_asking(const char *link)
+{
+    bool asking = false;
+    mutex_lock(&d.lock);
+    for (const Item *item = d.items; item && !asking; item = item->next)
+        asking = !item->result.chapter && strcmp(item->link, link) == 0;
+    mutex_unlock(&d.lock);
+    return asking;
+}
+
 // Also finds a chapter that is complete but not taken yet. Until then nobody
 // else knows, and it must not be loaded once more.
 static Item *find(const char *manga, const char *chapter) // with the lock held

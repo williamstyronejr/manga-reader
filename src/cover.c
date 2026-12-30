@@ -19,24 +19,25 @@
 #endif
 
 // Cuts the picture to the shape of a cover and averages it down to size.
-static void shrink(const unsigned char *source, int w, int h, unsigned char *out)
+static void shrink(const unsigned char *source, int w, int h, unsigned char *out,
+                   int out_w, int out_h)
 {
     int crop_w = w, crop_h = h;
-    if ((int64_t)w * COVER_H > (int64_t)h * COVER_W)
-        crop_w = (int)((int64_t)h * COVER_W / COVER_H);
+    if ((int64_t)w * out_h > (int64_t)h * out_w)
+        crop_w = (int)((int64_t)h * out_w / out_h);
     else
-        crop_h = (int)((int64_t)w * COVER_H / COVER_W);
+        crop_h = (int)((int64_t)w * out_h / out_w);
     crop_w = crop_w < 1 ? 1 : crop_w;
     crop_h = crop_h < 1 ? 1 : crop_h;
     int left = (w - crop_w) / 2; // tall strips keep their top, where the title is
 
-    for (int y = 0; y < COVER_H; y++) {
-        int y0 = (int)((int64_t)y * crop_h / COVER_H);
-        int y1 = (int)((int64_t)(y + 1) * crop_h / COVER_H);
+    for (int y = 0; y < out_h; y++) {
+        int y0 = (int)((int64_t)y * crop_h / out_h);
+        int y1 = (int)((int64_t)(y + 1) * crop_h / out_h);
         y1 = y1 > y0 ? y1 : y0 + 1;
-        for (int x = 0; x < COVER_W; x++) {
-            int x0 = left + (int)((int64_t)x * crop_w / COVER_W);
-            int x1 = left + (int)((int64_t)(x + 1) * crop_w / COVER_W);
+        for (int x = 0; x < out_w; x++) {
+            int x0 = left + (int)((int64_t)x * crop_w / out_w);
+            int x1 = left + (int)((int64_t)(x + 1) * crop_w / out_w);
             x1 = x1 > x0 ? x1 : x0 + 1;
             uint64_t sum[3] = {0};
             for (int sy = y0; sy < y1; sy++) {
@@ -91,6 +92,16 @@ static char *cache_path(const char *path, const char *cache_dir)
     return fs_join(cache_dir, name);
 }
 
+// Frees its input, which may be NULL.
+static uint32_t *pack(unsigned char *rgb, int count)
+{
+    uint32_t *pixels = rgb ? malloc((size_t)count * sizeof *pixels) : NULL;
+    for (int i = 0; pixels && i < count; i++)
+        pixels[i] = (uint32_t)rgb[i * 3] << 16 | (uint32_t)rgb[i * 3 + 1] << 8 | rgb[i * 3 + 2];
+    free(rgb);
+    return pixels;
+}
+
 uint32_t *cover_load(const char *path, const char *cache_dir)
 {
     char *cached = cache_path(path, cache_dir);
@@ -105,7 +116,7 @@ uint32_t *cover_load(const char *path, const char *cache_dir)
     if (full) {
         rgb = malloc(COVER_W * COVER_H * 3);
         if (rgb) {
-            shrink(full, w, h, rgb);
+            shrink(full, w, h, rgb, COVER_W, COVER_H);
             Buffer jpeg = {0};
             if (cached && stbi_write_jpg_to_func(append, &jpeg, COVER_W, COVER_H, 3, rgb, 90))
                 fs_write(cached, jpeg.data, jpeg.size);
@@ -115,9 +126,16 @@ uint32_t *cover_load(const char *path, const char *cache_dir)
     }
     free(cached);
 
-    uint32_t *pixels = rgb ? malloc(COVER_W * COVER_H * sizeof *pixels) : NULL;
-    for (int i = 0; pixels && i < COVER_W * COVER_H; i++)
-        pixels[i] = (uint32_t)rgb[i * 3] << 16 | (uint32_t)rgb[i * 3 + 1] << 8 | rgb[i * 3 + 2];
-    free(rgb);
-    return pixels;
+    return pack(rgb, COVER_W * COVER_H);
+}
+
+uint32_t *cover_decode(const unsigned char *file, size_t size, int width, int height)
+{
+    int w, h;
+    unsigned char *full = picture_decode(file, size, &w, &h);
+    unsigned char *rgb = full ? malloc((size_t)width * (size_t)height * 3) : NULL;
+    if (rgb)
+        shrink(full, w, h, rgb, width, height);
+    free(full);
+    return pack(rgb, width * height);
 }
