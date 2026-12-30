@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 static uint64_t start_ns;
 
@@ -28,6 +31,11 @@ static void report_startup(bool gpu, bool settled)
 int main(int argc, char **argv)
 {
     start_ns = plat_now_ns();
+#ifdef __GLIBC__
+    // Give the memory of pictures back as soon as it is freed. Otherwise the C library
+    // comes to keep it for later, which can be hundreds of megabytes.
+    mallopt(M_MMAP_THRESHOLD, 1 << 20);
+#endif
 
     AppDesc app = {
         .title = "Manga Reader",

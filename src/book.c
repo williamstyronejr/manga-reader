@@ -12,6 +12,9 @@
 enum { WORKERS = 2, MAX_QUEUE = 64 };
 // Larger pages are halved. Few screens can show more, and memory is limited.
 enum { MAX_WIDTH = 4096, MAX_AREA = 16 << 20 };
+// Bytes for the pages in memory, on the GPU or not. Enough for usual pages; tall strips
+// can take 200 MB each. See book_want for what is loaded even if it is too much.
+#define MAX_MEMORY ((size_t)256 << 20)
 
 typedef enum { LIST_CHAPTERS, LIST_PAGES, LOAD_PAGE, COUNT_PAGES } JobKind;
 
@@ -409,8 +412,11 @@ static void take_page(Job *job)
 {
     Page *page = &b.view.pages[job->index];
     page->state = PAGE_UNLOADED;
-    if (!worth_keeping(job->index))
+    if (!worth_keeping(job->index)) {
+        page->width = job->page.width;
+        page->height = job->page.height;
         return;
+    }
     job->page.name = page->name;
     *page = job->page;
     job->page = (Page){0}; // now ours
@@ -736,11 +742,50 @@ static void load(int index) // with the lock held
     b.queue[b.queued++] = job;
 }
 
+// How many bytes a page takes once loaded. The largest one so far stands in for those
+// that are not known yet, because pages of a chapter tend to be alike.
+static size_t page_memory(int index, size_t largest)
+{
+    const Page *page = &b.view.pages[index];
+    if (page->state == PAGE_BROKEN)
+        return 0;
+    size_t size = (size_t)page->width * (size_t)page->height * sizeof(uint32_t);
+    return size ? size : largest;
+}
+
+// Is there room for this page too? The one closest to the screen always gets it.
+static bool make_room(int index, size_t largest, bool closest, size_t *used)
+{
+    if (index < 0 || index >= b.view.page_count)
+        return false;
+    size_t size = page_memory(index, largest);
+    if (!closest && *used + size > MAX_MEMORY)
+        return false;
+    *used += size;
+    return true;
+}
+
 void book_want(int first, int last, int before, int after)
 {
-    // One more on either side, so that going back and forth loads nothing.
-    b.keep_first = first - before - 1;
-    b.keep_last = last + after + 1;
+    size_t largest = 0, used = 0;
+    for (int i = 0; i < b.view.page_count; i++) {
+        size_t size = page_memory(i, 0);
+        largest = size > largest ? size : largest;
+    }
+    for (int i = first; i <= last; i++)
+        used += page_memory(i, largest);
+
+    // Go outwards from there until the memory is used up. Pages that are only kept
+    // are one more on either side, so that going back and forth loads nothing.
+    b.keep_first = first;
+    b.keep_last = last;
+    bool down = true, up = true;
+    for (int i = 1; down || up; i++) {
+        down = down && i <= after + 1 && make_room(last + i, largest, i == 1 && after, &used);
+        b.keep_last += down;
+        up = up && i <= before + 1 && make_room(first - i, largest, i == 1 && before, &used);
+        b.keep_first -= up;
+    }
     for (int i = 0; i < b.view.page_count; i++)
         if (b.view.pages[i].state == PAGE_LOADED && !worth_keeping(i))
             free_page(&b.view.pages[i]);
@@ -749,10 +794,13 @@ void book_want(int first, int last, int before, int after)
     clear_queue();
     for (int i = first; i <= last; i++)
         load(i);
-    for (int i = 1; i <= before || i <= after; i++) {
-        if (i <= after)
+    // As long as no size is known, wait for the first page to tell.
+    bool blind = !largest && first < b.view.page_count &&
+                 b.view.pages[first].state != PAGE_BROKEN;
+    for (int i = 1; !blind && (i <= before || i <= after); i++) {
+        if (i <= after && last + i <= b.keep_last)
             load(last + i);
-        if (i <= before)
+        if (i <= before && first - i >= b.keep_first)
             load(first - i);
     }
     bool work = b.queued > 0;

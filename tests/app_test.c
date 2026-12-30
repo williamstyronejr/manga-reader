@@ -2366,6 +2366,142 @@ static void test_deleting(const char *root)
     app_stop();
 }
 
+// A page of one color that takes little space on disk, however large it is: a lossless
+// WebP picture in which every pixel is the only one there is, so that none takes any bits.
+static void write_plain_page(const char *folder, const char *name, int w, int h, uint32_t color)
+{
+    unsigned char file[48] = "RIFF\x28\0\0\0WEBPVP8L\x1C\0\0\0\x2F";
+    const struct {
+        uint32_t value;
+        int bits;
+    } fields[] = {
+        {(uint32_t)w - 1, 14}, {(uint32_t)h - 1, 14}, {0, 1}, {0, 3}, // no opacity, version
+        {0, 3}, // nothing special
+        // Five codes with one symbol of 8 bits: green, red, blue, opacity, distance.
+        {5, 3}, {color >> 8 & 255, 8}, {5, 3}, {color >> 16 & 255, 8}, {5, 3}, {color & 255, 8},
+        {5, 3}, {255, 8}, {5, 3}, {0, 8}};
+    int at = 21 * 8;
+    for (size_t i = 0; i < sizeof fields / sizeof *fields; i++)
+        for (int bit = 0; bit < fields[i].bits; bit++, at++)
+            file[at / 8] |= (unsigned char)((fields[i].value >> bit & 1) << at % 8);
+    fs_make_dirs(folder);
+    char *path = fs_join(folder, name);
+    CHECK(fs_write(path, file, sizeof file));
+    free(path);
+}
+
+// Which pages are in memory, such as "-##---".
+static const char *pages_loaded(void)
+{
+    static char text[16];
+    const Book *book = book_update();
+    CHECK(book->page_count < (int)sizeof text);
+    for (int i = 0; i < book->page_count; i++) {
+        text[i] = book->pages[i].state == PAGE_LOADED ? '#' : '-';
+        CHECK((text[i] == '#') == (book->pages[i].part_count > 0));
+    }
+    text[book->page_count] = 0;
+    return text;
+}
+
+// Pages take only so much memory.
+static void test_memory(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/memory", root);
+    const int x = WIDTH / 2, y = HEIGHT / 2;
+    static const uint32_t colors[] = {RED, GREEN, BLUE, YELLOW, PINK, RED, GREEN, BLUE};
+    char path[200], name[16];
+    for (int i = 0; i < 8; i++) {
+        snprintf(name, sizeof name, "%d.webp", i + 1);
+        snprintf(path, sizeof path, "%s/Long/Chapter 1", books); // 73 MB each, so 3 fit
+        write_plain_page(path, name, 1600, 12000, colors[i]);
+        snprintf(path, sizeof path, "%s/Long/Chapter 2", books); // 98 MB each, so 2 fit
+        write_plain_page(path, name, 1600, 16000, colors[i]);
+        snprintf(path, sizeof path, "%s/Long/Chapter 3", books);
+        write_plain_page(path, name, 400, 600, colors[i]);
+    }
+    app_start(books);
+    settle();
+    open_manga("Long");
+    Book *book = book_update();
+    CHECK(book->chapter_count == 3);
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    press(KEY_1);
+    press(KEY_HOME);
+    settle();
+    CHECK(book->reading == 0 && color_at(x, y, RED));
+    CHECK(strcmp(pages_loaded(), "###-----") == 0);
+    for (int i = 1; i < 4; i++) {
+        press(KEY_RIGHT);
+        settle();
+        CHECK(color_at(x, y, colors[i]));
+    }
+    CHECK(strcmp(pages_loaded(), "--###---") == 0);
+    CHECK(book->pages[0].height == 12000); // still known
+    // Standing still, nothing is loaded only to be dropped again.
+    for (int i = 0; i < 20; i++) {
+        draw();
+        for (int k = 0; k < book->page_count; k++)
+            CHECK(book->pages[k].state != PAGE_LOADING);
+    }
+
+    // The closest pages are there even if that is too much.
+    for (int i = 0; i < 5; i++) {
+        press(KEY_RIGHT);
+        settle();
+    }
+    // That was the last page and the next chapter.
+    CHECK(book->reading == 1 && color_at(x, y, RED) && strcmp(pages_loaded(), "##------") == 0);
+    press(KEY_RIGHT);
+    settle();
+    CHECK(color_at(x, y, GREEN) && strcmp(pages_loaded(), "###-----") == 0);
+    // A strip knows how far away they are. Here, a page is 8000 high.
+    press(KEY_BACK);
+    settle();
+    press(KEY_ENTER);
+    press(KEY_3);
+    press(KEY_HOME);
+    settle();
+    CHECK(book->reading == 1 && color_at(x, y, RED) && strcmp(pages_loaded(), "#-------") == 0);
+    scroll(3000, false, false);
+    settle();
+    CHECK(color_at(x, y, RED) && strcmp(pages_loaded(), "##------") == 0);
+    scroll(5500, false, false); // over the edge and back
+    settle();
+    CHECK(color_at(x, y, GREEN) && strcmp(pages_loaded(), "##------") == 0);
+    scroll(-1000, false, false);
+    settle();
+    CHECK(color_at(x, y, RED));
+    scroll(5000, false, false); // too far from the first page now
+    settle();
+    CHECK(color_at(x, y, GREEN) && strcmp(pages_loaded(), "-##-----") == 0);
+    // Back up again, to pages that were dropped: they still have the same height.
+    scroll(16000, false, false); // the target moves at once, and the pages on the way load
+    settle();
+    CHECK(color_at(x, y, YELLOW) && pages_loaded()[0] == '-');
+    scroll(-28500, false, false);
+    settle();
+    CHECK(color_at(x, y, RED) && pages_loaded()[0] == '#');
+    press(KEY_BACK);
+    settle();
+
+    // Usual pages are not affected.
+    press(KEY_END);
+    press(KEY_ENTER);
+    press(KEY_1);
+    press(KEY_HOME);
+    settle();
+    CHECK(book->reading == 2 && strcmp(pages_loaded(), "###-----") == 0);
+    for (int i = 0; i < 3; i++) {
+        press(KEY_RIGHT);
+        settle();
+    }
+    CHECK(color_at(x, y, YELLOW) && strcmp(pages_loaded(), "-#####--") == 0);
+    app_stop();
+}
+
 static void remove_downloads(const char *root, const char *books)
 {
     static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
@@ -2515,6 +2651,7 @@ int main(void)
     test_restart(books);
     test_library_folder(root);
     test_deleting(root);
+    test_memory(root);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;
