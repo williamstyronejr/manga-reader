@@ -95,6 +95,28 @@ void store_sync(const char *manga, const SiteManga *found);
 // The pages of the chapter now come from this offer.
 void store_downloaded(const char *manga, const char *chapter, int64_t offer);
 
+// Chapters that are still to be downloaded, for the next time the program runs. One that
+// is there already moves to the end. store_downloaded takes it away.
+void store_add_download(const char *manga, const char *chapter, int64_t offer);
+void store_remove_download(const char *manga, const char *chapter); // NULL: all of this manga
+
+typedef struct {
+    const char *manga, *chapter, *site, *url;
+    int64_t offer;
+} StoredDownload;
+
+typedef struct {
+    StoredDownload *items; // in the order they were added
+    int count;
+    Pool *texts;
+} StoredDownloads;
+
+// Asks for those of last time. If there are any, they go to store_take_downloads, after a
+// call to plat_wake. Only one window gets them, because two must not load the same.
+void store_load_downloads(void);
+bool store_take_downloads(StoredDownloads *downloads); // free it with store_free_downloads
+void store_free_downloads(StoredDownloads *downloads);
+
 int64_t store_now(void); // ms since 1970
 
 #endif

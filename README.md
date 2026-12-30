@@ -28,6 +28,10 @@ Then click a chapter to download it, and again to read it. "Download all" gets a
 them, one after the other. A download that was stopped goes on where it was when you
 start it again.
 
+Close the app whenever you like: what is still to be downloaded goes on the next time it
+runs. So do chapters that failed because the site could not be reached. With two windows
+open, only the first does that.
+
 Manga that MangaDex rates as erotica are left out of the results. The button at the top
 right of the search shows them, and the app remembers that.
 
@@ -136,7 +140,7 @@ CPU. `--cpu` forces that.
 | `src/textbox.c` | One line of text to type in |
 | `src/ui.c` | What the screens share: colors, animation, scrolling, menus |
 | `src/library.c` | Finds manga and loads covers on background threads |
-| `src/store.c` | The database: progress, sources, tags, choices. Extractors hand over what they find with `store_sync` |
+| `src/store.c` | The database: progress, sources, tags, choices, downloads to come. Extractors hand over what they find with `store_sync` |
 | `src/download.c` | Looks up manga and downloads chapters on background threads |
 | `src/search.c` | Searches a website and loads the covers of what it finds, on background threads |
 | `src/extractor.h` | What every website needs; `src/extractor.c` has the list of them |
@@ -170,7 +174,7 @@ To move a system to Vulkan, Metal or Direct3D, add a renderer next to
 
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Reading progress, sources, tags (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
+| Reading progress, sources, tags, downloads to come (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
 | Settings (`settings.txt`) | `~/.config/manga-reader` | the same | `%APPDATA%\manga-reader` |
 | Covers, safe to delete | `~/.cache/manga-reader` | `~/Library/Caches/manga-reader` | `%LOCALAPPDATA%\manga-reader\cache` |
 

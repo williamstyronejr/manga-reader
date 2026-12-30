@@ -137,7 +137,7 @@ static struct {
     int busy;        // so many times: come back later
     int broken_page; // the server does not have this one; -1: it has them all
     bool more;       // one more chapter than before
-    bool slow;       // pages never come
+    bool slow;       // pages do not come until it is over
     int pages, asked, reports, searches; // counted
     int erotica;     // whether the last search asked for it
 } web = {.lock = MUTEX_INIT, .broken_page = -1};
@@ -270,10 +270,14 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
         return page_picture(1);
     const char *file = strstr(url, "node.example/data/hash/");
     if (file) {
-        while (slow && !stop(context))
+        while (slow && !stop(context)) {
             SLEEP_MS(1);
+            WEB(slow = web.slow);
+        }
         int page = atoi(file + 23) - 1;
-        if (page == broken || slow)
+        if (stop(context))
+            return (HttpAnswer){0};
+        if (page == broken)
             return answer(page % 2 ? 404 : 200, "not a picture", 13);
         mutex_lock(&web.lock);
         web.pages++;
@@ -782,6 +786,7 @@ static int ask(const char *sql)
     sqlite3 *db;
     sqlite3_stmt *query;
     CHECK(sqlite3_open(path, &db) == SQLITE_OK);
+    sqlite3_busy_timeout(db, 10000); // the app may be busy with it
     CHECK(sqlite3_prepare_v2(db, sql, -1, &query, NULL) == SQLITE_OK);
     int answer = sqlite3_step(query) == SQLITE_ROW ? sqlite3_column_int(query, 0) : -1;
     sqlite3_finalize(query);
@@ -1020,7 +1025,7 @@ static void test_sources(void)
 
     CHECK(ask("SELECT count(*) FROM pragma_foreign_key_check") == 0);
     CHECK(ask("SELECT count(*) FROM offer") == 12);
-    CHECK(ask("PRAGMA user_version") == 3);
+    CHECK(ask("PRAGMA user_version") == 4);
 }
 
 static void test_json(void)
@@ -1569,6 +1574,7 @@ static void test_downloads(const char *books)
     WEB(web.slow = false);
     press(KEY_ENTER);
     download_cancel("New Adventure", NULL);
+    store_remove_download("New Adventure", NULL); // the screen does both
     settle();
     CHECK(!book->chapters[3].path);
 
@@ -1851,6 +1857,130 @@ static void test_reading(const char *folder)
     settle();
 }
 
+// Downloads that were not over when the program ended.
+static void test_remembering(const char *books)
+{
+    static const char manga[] = "New Adventure", odd[] = "Chapter 10a_ Odd";
+    Book *book = book_update();
+    char folder[200], other[200];
+    snprintf(folder, sizeof folder, "%s/New Adventure", books);
+    snprintf(other, sizeof other, "%s/../away", books);
+    CHECK(ask("SELECT count(*) FROM download") == 0); // all of those before are over
+    CHECK(ask("PRAGMA user_version") == 4);
+
+    app_show_manga(manga);
+    settle();
+    CHECK(book->chapter_count == 8 && !book->chapters[6].path && !book->chapters[7].path);
+    WEB(web.slow = true);
+    press(KEY_HOME);
+    press(KEY_END);
+    press(KEY_ENTER); // 10a
+    press(KEY_UP);
+    press(KEY_ENTER); // 6
+    WAIT_FOR(download_info(manga, odd).total == 3)
+    app_stop();
+    CHECK(ask("SELECT count(*) FROM download") == 2);
+
+    // It goes on without being asked, in the same order, and nothing else was forgotten.
+    app_start(books);
+    WAIT_FOR(download_info(manga, odd).total == 3)
+    CHECK(download_info(manga, "Chapter 6").state != DOWNLOAD_NONE && !book->title);
+    app_show_manga(manga);
+    settle();
+    WEB(web.slow = false);
+    WAIT_FOR(book->chapters[6].path && book->chapters[7].path)
+    CHECK(exists(folder, "Chapter 10a_ Odd/003.bmp") && exists(folder, "Chapter 6/003.bmp"));
+    press(KEY_BACK);
+    settle();
+    app_stop();
+    CHECK(ask("SELECT count(*) FROM download") == 0);
+    CHECK(ask("SELECT count(*) FROM chapter WHERE name LIKE 'Chapter 10a%' AND origin") == 1);
+
+    // Once more, but the site is down. That is worth another attempt the next time.
+    CHECK(fs_rename(inside(books, "New Adventure/Chapter 10a_ Odd"), other));
+    app_start(books);
+    app_show_manga(manga);
+    settle();
+    CHECK(!book->chapters[7].path);
+    WEB(web.down = true);
+    press(KEY_END);
+    press(KEY_ENTER);
+    WAIT_FOR(download_info(manga, odd).state == DOWNLOAD_FAILED)
+    settle();
+    app_stop();
+    CHECK(ask("SELECT count(*) FROM download") == 1);
+    // Other failures would only happen again.
+    WEB(web.down = false; web.broken_page = 1);
+    app_start(books);
+    WAIT_FOR(download_info(manga, odd).state == DOWNLOAD_FAILED)
+    settle();
+    CHECK(download_info(manga, odd).state == DOWNLOAD_FAILED); // still shown
+    app_stop();
+    CHECK(ask("SELECT count(*) FROM download") == 0);
+    WEB(web.broken_page = -1);
+
+    // What was stopped does not come back, be it one or all of them.
+    app_start(books);
+    app_show_manga(manga);
+    settle();
+    WEB(web.slow = true);
+    press(KEY_END);
+    for (int i = 0; i < 2; i++) {
+        press(KEY_ENTER);
+        WAIT_FOR(download_info(manga, odd).total == 3)
+        settle();
+        if (i == 0)
+            click_at(825, 568); // in the row
+        else
+            click_at(670, 195); // above the chapters
+        settle();
+        CHECK(!download_busy(manga));
+    }
+    // Nor does one that has failed; it can be taken off the list.
+    WEB(web.slow = false; web.down = true);
+    press(KEY_ENTER);
+    WAIT_FOR(download_info(manga, odd).state == DOWNLOAD_FAILED)
+    settle();
+    click_at(825, 568);
+    settle();
+    CHECK(download_info(manga, odd).state == DOWNLOAD_NONE);
+    WEB(web.down = false);
+    app_stop();
+    CHECK(ask("SELECT count(*) FROM download") == 0);
+
+    // The program was killed right after a chapter was complete.
+    static const char left[] = "INSERT INTO download(manga, chapter, offer) SELECT source.manga,"
+                               " 'Chapter 10a_ Odd', offer.id FROM offer JOIN source"
+                               " ON source.id = offer.source WHERE offer.url LIKE '%/00000014-%'"
+                               " AND source.url LIKE '%/00000001-%'";
+    ask("UPDATE chapter SET origin = NULL WHERE name LIKE 'Chapter 10a%'");
+    ask(left);
+    CHECK(fs_rename(other, inside(books, "New Adventure/Chapter 10a_ Odd")));
+    int asked = counted(&web.asked);
+    app_start(books);
+    WAIT_FOR(ask("SELECT count(*) FROM download") == 0)
+    settle();
+    app_stop();
+    CHECK(counted(&web.asked) == asked);
+    CHECK(ask("SELECT count(*) FROM chapter WHERE name LIKE 'Chapter 10a%' AND origin") == 1);
+
+    // A manga that is gone does not come back, but it may just be on another disk.
+    CHECK(fs_rename(folder, other));
+    ask(left);
+    app_start(books);
+    for (int i = 0; i < 100; i++) {
+        settle();
+        SLEEP_MS(1);
+    }
+    CHECK(!download_busy(manga) && !exists(books, manga));
+    app_stop();
+    CHECK(ask("SELECT count(*) FROM download") == 1 && counted(&web.asked) == asked);
+    CHECK(fs_rename(other, folder));
+    ask("DELETE FROM download");
+    app_start(books);
+    settle();
+}
+
 // Takes away what the tests have added to the library.
 static void remove_downloads(const char *root, const char *books)
 {
@@ -1948,23 +2078,7 @@ int main(void)
     test_downloads(books);
     free(book);
 
-    // Ending the program in the middle of a download. The next time goes on from there.
-    char adventures[] = "New Adventure";
-    app_show_manga(adventures);
-    settle();
-    WEB(web.slow = true);
-    press(KEY_HOME);
-    press(KEY_END);
-    press(KEY_ENTER);
-    WAIT_FOR(download_info(adventures, "Chapter 10a_ Odd").total == 3)
-    app_stop();
-    WEB(web.slow = false);
-    app_start(books);
-    app_show_manga(adventures);
-    settle();
-    CHECK(!chapter_called("Chapter 10a: Odd")->path);
-    press(KEY_BACK);
-    settle();
+    test_remembering(books);
     remove_downloads(root, books);
     press(KEY_F5);
     settle();

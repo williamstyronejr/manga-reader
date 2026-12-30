@@ -34,6 +34,7 @@ static const Screen *manga_from = &library_screen; // where the open manga was c
 static uint64_t switched; // when the screen last changed
 static bool link_to_open; // see app_paste; for the next EVENT_PASTE
 static bool open_added;   // open the next manga that gets added
+static int frames;        // drawn so far, up to 3
 
 static void show(const Screen *next)
 {
@@ -174,7 +175,9 @@ static void take_downloads(void)
 {
     DownloadResult result;
     while (download_take(&result)) {
-        if (result.chapter) {
+        if (result.chapter && result.error) {
+            store_remove_download(result.manga, result.chapter);
+        } else if (result.chapter) {
             store_downloaded(result.manga, result.chapter, result.offer);
             book_add_pages(result.manga, result.chapter, result.pages, result.offer);
             library_reload(result.manga);
@@ -185,10 +188,30 @@ static void take_downloads(void)
     }
 }
 
+// Goes on with what was left when the program ended the last time.
+static void resume_downloads(void)
+{
+    StoredDownloads left;
+    if (!store_take_downloads(&left))
+        return;
+    int count = 0;
+    for (int i = 0; i < left.count; i++) {
+        const StoredDownload *l = &left.items[i];
+        count += download_chapter(l->manga, l->chapter, l->site, l->url, l->offer);
+    }
+    store_free_downloads(&left);
+    char text[80];
+    snprintf(text, sizeof text, count == 1 ? "Going on with %d download"
+                                           : "Going on with %d downloads", count);
+    if (count)
+        ui_say(text, false);
+}
+
 // ---------------------------------------------------------------- Screens
 
 void app_draw(DrawList *list)
 {
+    resume_downloads();
     take_downloads();
     const Screen *drawn;
     do { // again if a click has led to another screen
@@ -201,6 +224,13 @@ void app_draw(DrawList *list)
             ui_draw_message(list, dt);
         ui_end();
     } while (screen != drawn);
+    // Opening the database while the first frame is on its way would make it late.
+    if (++frames == 1)
+        plat_request_redraw();
+    else if (frames == 2)
+        store_load_downloads();
+    else
+        frames = 3;
 }
 
 void app_event(const Event *event)
@@ -237,7 +267,9 @@ void app_stop(void)
     download_stop();
     DownloadResult result;
     while (download_take(&result)) {
-        if (result.chapter)
+        if (result.chapter && result.error)
+            store_remove_download(result.manga, result.chapter);
+        else if (result.chapter)
             store_downloaded(result.manga, result.chapter, result.offer);
         else if (!result.error)
             store_sync(result.manga, &result.found.manga);
@@ -247,5 +279,6 @@ void app_stop(void)
     store_stop();
     library_stop();
     screen = &library_screen;
+    frames = 0;
     plat_text_input(false);
 }

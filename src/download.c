@@ -25,6 +25,7 @@ typedef struct Item {
     DownloadResult result; // where it is described
     State state;
     bool cancelled;
+    bool told;        // whether download_take has told that it failed
     char *folder;     // chapters: where the pages go until all are there
     FoundPages pages;
     unsigned char *page_states;
@@ -581,7 +582,18 @@ bool download_take(DownloadResult *result)
     bool found = false;
     mutex_lock(&d.lock);
     for (Item *item = d.items; item && !found; item = item->next)
-        if (item->state == DONE) {
+        if (item->state == FAILED && !item->told) {
+            const DownloadResult *r = &item->result;
+            item->told = true;
+            if (error_is_temporary(r->error))
+                continue;
+            *result = (DownloadResult){.site = r->site, .error = r->error,
+                                       .manga = copy_text(r->manga),
+                                       .chapter = copy_text(r->chapter), .offer = r->offer};
+            found = result->manga && result->chapter;
+            if (!found)
+                download_free(result);
+        } else if (item->state == DONE) {
             *result = item->result;
             memset(&item->result, 0, sizeof item->result); // now theirs
             remove_item(item);
