@@ -300,6 +300,8 @@ void book_open(const char *library_path, const char *title)
     b.view.title = copy;
     if (path && copy)
         request(new_job(LIST_CHAPTERS, 0, copy_text(path)));
+    if (copy)
+        store_load(copy);
 }
 
 void book_read(int chapter)
@@ -322,6 +324,7 @@ void book_stop(void)
     for (int i = 0; i < b.thread_count; i++)
         thread_join(b.threads[i]);
     b.thread_count = 0;
+    b.quit = false; // the tests start over
     free_jobs(b.results);
     b.results = NULL;
 }
@@ -333,7 +336,7 @@ static void take_chapters(Job *job)
     b.view.listed = true;
     b.view.chapters = count ? calloc((size_t)count, sizeof *b.view.chapters) : NULL;
     for (int i = 0; b.view.chapters && i < count; i++) {
-        Chapter chapter = {.pages = job->pages};
+        Chapter chapter = {.pages = job->pages, .loose = job->pages >= 0};
         if (job->pages < 0) {
             chapter.title = copy_text(job->list.entries[i].name);
             chapter.path = fs_join(b.path, job->list.entries[i].name);
@@ -395,6 +398,12 @@ static void take_page(Job *job)
     job->page = (Page){0}; // now ours
 }
 
+// What the chapter is called in the database.
+static const char *name_of(const Chapter *chapter)
+{
+    return chapter->loose ? "" : chapter->title;
+}
+
 Book *book_update(void)
 {
     mutex_lock(&b.lock);
@@ -417,7 +426,61 @@ Book *book_update(void)
             b.view.chapters[job->index].pages = job->pages;
         free_job(job);
     }
+
+    StoredManga stored;
+    if (b.view.listed && !b.view.progress_known && store_take(&stored)) {
+        for (int i = 0; i < b.view.chapter_count; i++) {
+            const Progress *progress = store_find(&stored, name_of(&b.view.chapters[i]));
+            if (progress)
+                b.view.chapters[i].progress = *progress;
+        }
+        b.view.progress_known = true;
+        store_free(&stored);
+    }
     return &b.view;
+}
+
+void book_save(Progress progress, int64_t session)
+{
+    if (b.view.reading < 0 || !b.view.progress_known)
+        return;
+    Chapter *chapter = &b.view.chapters[b.view.reading];
+    chapter->progress = progress;
+    store_save(b.view.title, name_of(chapter), progress, session);
+}
+
+void book_mark(int index, bool read)
+{
+    if (index < 0 || index >= b.view.chapter_count || !b.view.progress_known)
+        return;
+    Chapter *chapter = &b.view.chapters[index];
+    chapter->progress.read = read;
+    chapter->progress.page = 0;
+    chapter->progress.place = 0;
+    store_mark(b.view.title, name_of(chapter), read);
+}
+
+int book_next(const Book *book, bool *started)
+{
+    int last = -1; // read most recently
+    for (int i = 0; i < book->chapter_count; i++) {
+        int64_t time = book->chapters[i].progress.last_read;
+        if (time > 0 && (last < 0 || time > book->chapters[last].progress.last_read))
+            last = i;
+    }
+    *started = last >= 0;
+    if (last >= 0) {
+        const Progress *progress = &book->chapters[last].progress;
+        if (!progress->read || progress->page > 0 || progress->place > 0)
+            return last;
+    }
+    // Onward from there, then whatever was skipped before.
+    for (int i = 1; i <= book->chapter_count; i++) {
+        int index = (last + i) % book->chapter_count;
+        if (!book->chapters[index].progress.read && book->chapters[index].pages != 0)
+            return index;
+    }
+    return -1;
 }
 
 static void load(int index) // with the lock held

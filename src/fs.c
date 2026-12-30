@@ -194,6 +194,25 @@ static bool replace_file(const char *from, const char *to)
 
 static unsigned long unique_id(void) { return GetCurrentThreadId(); }
 
+char *fs_absolute(const char *path)
+{
+    wchar_t *wide = widen(path);
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    if (wide)
+        file = CreateFileW(wide, 0, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(wide);
+    if (file == INVALID_HANDLE_VALUE)
+        return NULL;
+    DWORD size = GetFinalPathNameByHandleW(file, NULL, 0, 0);
+    wchar_t *full = size ? malloc((size_t)size * sizeof *full) : NULL;
+    bool ok = full && GetFinalPathNameByHandleW(file, full, size, 0) < size;
+    CloseHandle(file);
+    char *out = ok ? narrow(full) : NULL;
+    free(full);
+    return out;
+}
+
 static char *env_path(const wchar_t *variable)
 {
     const wchar_t *value = _wgetenv(variable);
@@ -263,6 +282,11 @@ static unsigned long unique_id(void)
 {
     char here;
     return (unsigned long)getpid() ^ (unsigned long)(uintptr_t)&here;
+}
+
+char *fs_absolute(const char *path)
+{
+    return realpath(path, NULL);
 }
 
 static char *env_path(const char *variable)
@@ -364,5 +388,18 @@ char *fs_config_dir(void)
     char *base = ENV_PATH("XDG_CONFIG_HOME");
     return base ? join_and_free(base, "manga-reader")
                 : join_and_free(ENV_PATH("HOME"), ".config/manga-reader");
+#endif
+}
+
+char *fs_data_dir(void)
+{
+#if defined(_WIN32)
+    return join_and_free(ENV_PATH("LOCALAPPDATA"), "manga-reader");
+#elif defined(__APPLE__)
+    return join_and_free(ENV_PATH("HOME"), "Library/Application Support/manga-reader");
+#else
+    char *base = ENV_PATH("XDG_DATA_HOME");
+    return base ? join_and_free(base, "manga-reader")
+                : join_and_free(ENV_PATH("HOME"), ".local/share/manga-reader");
 #endif
 }

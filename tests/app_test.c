@@ -10,6 +10,7 @@
 #include "../src/render_cpu.h"
 #include "../src/thread.h"
 
+#include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,7 +81,7 @@ static Library *settle(void)
         for (int k = 0; k < library->count; k++)
             loading = loading || library->manga[k].state == MANGA_LOADING;
         Book *book = book_update();
-        loading = loading || (book->title && !book->listed) ||
+        loading = loading || (book->title && !book->progress_known) ||
                   (book->reading >= 0 && !book->pages_listed);
         for (int k = 0; k < book->page_count; k++)
             loading = loading || book->pages[k].state == PAGE_LOADING;
@@ -222,6 +223,7 @@ static void test_options(void)
     press(KEY_HOME);
     press(KEY_ENTER);
     press(KEY_2);
+    press(KEY_HOME); // not where we left off
     settle();
     CHECK(saved("view dual\ndirection left-to-right\n"));
     CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
@@ -269,6 +271,7 @@ static void test_options(void)
     // 800 wide and 1200 high.
     press(KEY_HOME);
     press(KEY_ENTER);
+    press(KEY_HOME);
     settle();
     app_event(&(Event){.type = EVENT_POINTER, .x = WIDTH - 30, .y = 20});
     draw();
@@ -319,6 +322,185 @@ static void test_options(void)
     CHECK(saved("view single\ndirection left-to-right\n"));
     press(KEY_BACK);
     settle();
+}
+
+// Starts and ends on the list of chapters.
+static void test_progress(void)
+{
+    const int x = WIDTH / 2, y = HEIGHT / 2;
+    const float button_x = 100, button_y = 440;
+    Book *book = book_update();
+    // Everything has been opened by now. Forget all of it.
+    for (int i = 0; i < book->chapter_count; i++)
+        book_mark(i, false);
+    for (int i = 0; i < book->chapter_count; i++)
+        CHECK(!book->chapters[i].progress.read && book->chapters[i].progress.page == 0);
+
+    // Leaving in the middle: coming back leads to the same page.
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    settle();
+    CHECK(color_at(x, y, RED));
+    press(KEY_RIGHT);
+    settle();
+    press(KEY_BACK);
+    settle();
+    const Progress *first = &book->chapters[0].progress;
+    CHECK(first->page == 1 && !first->read && first->last_read > 0);
+    press(KEY_F5); // from the database this time
+    settle();
+    first = &book->chapters[0].progress;
+    CHECK(first->page == 1 && !first->read && first->last_read > 0);
+    click_at(button_x, button_y);
+    settle();
+    CHECK(book->reading == 0 && color_at(x, y, GREEN));
+
+    // The last page makes it read, and going on leads to the next chapter,
+    // which is not the empty one.
+    press(KEY_RIGHT);
+    settle();
+    CHECK(color_at(x, y, BLUE));
+    press(KEY_BACK);
+    settle();
+    CHECK(book->chapters[0].progress.read && book->chapters[0].progress.page == 0);
+    click_at(button_x, button_y);
+    settle();
+    CHECK(book->reading == 2 && color_at(x, 5, YELLOW));
+
+    // Going back into a chapter leads to its end, but does not make it read.
+    book_mark(0, false);
+    press(KEY_LEFT);
+    settle();
+    CHECK(book->reading == 0 && color_at(x, y, BLUE) && !book->chapters[0].progress.read);
+    press(KEY_RIGHT); // going on from there does
+    settle();
+    CHECK(book->reading == 2 && book->chapters[0].progress.read);
+
+    // Also the place on a long page counts.
+    fake_time += 2000000000;
+    for (int i = 0; i < 95; i++) {
+        scroll(120, false, false);
+        draw();
+    }
+    settle();
+    CHECK(color_at(x, HEIGHT - 60, PINK) && color_at(x, 5, YELLOW));
+    static uint32_t before[WIDTH * 100];
+    memcpy(before, pixels + WIDTH * 300, sizeof before);
+    press(KEY_BACK);
+    press(KEY_F5);
+    settle();
+    CHECK(book->chapters[2].progress.place > 0.4f && !book->chapters[2].progress.read);
+    click_at(button_x, button_y);
+    settle();
+    CHECK(book->reading == 2 && memcmp(before, pixels + WIDTH * 300, sizeof before) == 0);
+    press(KEY_3); // and the strip starts at the page where we are
+    settle();
+    press(KEY_1);
+    settle();
+    press(KEY_BACK);
+    settle();
+
+    // Marking by hand, with the key and with the button in the row.
+    CHECK(!book->chapters[2].progress.read);
+    press(KEY_R);
+    CHECK(book->chapters[2].progress.read && book->chapters[2].progress.page == 0);
+    app_event(&(Event){.type = EVENT_POINTER, .x = WIDTH - 60, .y = 178});
+    draw();
+    click_at(WIDTH - 60, 178);
+    settle();
+    CHECK(book->reading == -1 && !book->chapters[0].progress.read);
+    app_event(&(Event){.type = EVENT_POINTER_LEFT});
+    press(KEY_F5);
+    settle();
+    CHECK(!book->chapters[0].progress.read && book->chapters[2].progress.read);
+}
+
+// The first number that a query on the database gives.
+static int ask(const char *sql)
+{
+    char *folder = fs_data_dir(), *path = fs_join(folder, "library.db");
+    sqlite3 *db;
+    sqlite3_stmt *query;
+    CHECK(sqlite3_open(path, &db) == SQLITE_OK);
+    CHECK(sqlite3_prepare_v2(db, sql, -1, &query, NULL) == SQLITE_OK);
+    int answer = sqlite3_step(query) == SQLITE_ROW ? sqlite3_column_int(query, 0) : -1;
+    sqlite3_finalize(query);
+    sqlite3_close(db);
+    free(path);
+    free(folder);
+    return answer;
+}
+
+static void open_first(void)
+{
+    settle();
+    press(KEY_HOME);
+    settle();
+    click_at(100, 200);
+    settle();
+}
+
+// After the program has ended once, with the progress from test_progress.
+static void test_restart(const char *books)
+{
+    app_start(books);
+    open_first();
+    Book *book = book_update();
+    CHECK(strcmp(book->title, "A book") == 0 && book->chapters[2].progress.read);
+    // Ending the program while reading saves the page.
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    settle();
+    press(KEY_HOME);
+    settle();
+    press(KEY_RIGHT);
+    settle();
+    app_stop();
+
+    // The same library by another name.
+    char other[300];
+    snprintf(other, sizeof other, "%s/../library/", books);
+    app_start(other);
+    open_first();
+    CHECK(book->chapters[0].progress.page == 1 && book->chapters[2].progress.read);
+    app_stop();
+
+    CHECK(ask("SELECT count(*) FROM library") == 1);
+    CHECK(ask("SELECT count(*) FROM pragma_foreign_key_check") == 0);
+    CHECK(ask("SELECT count(*) FROM history WHERE ended < started") == 0);
+    CHECK(ask("SELECT count(*) FROM history") > 5);
+
+    // A file from a future version is not touched.
+    CHECK(ask("SELECT count(*) FROM chapter WHERE read") > 0);
+    int saves = ask("SELECT count(*) FROM history");
+    ask("PRAGMA user_version = 999");
+    app_start(books);
+    open_first();
+    CHECK(book->progress_known && !book->chapters[2].progress.read);
+    press(KEY_ENTER);
+    settle();
+    app_stop();
+    CHECK(ask("PRAGMA user_version") == 999 && ask("SELECT count(*) FROM history") == saves);
+
+    // Without a usable database everything still works, and it is left alone.
+    char *folder = fs_data_dir(), *path = fs_join(folder, "library.db");
+    char junk[5000];
+    memset(junk, 'x', sizeof junk);
+    CHECK(fs_write(path, junk, sizeof junk));
+    app_start(books);
+    open_first();
+    CHECK(book->progress_known && !book->chapters[2].progress.read);
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    settle();
+    CHECK(color_at(WIDTH / 2, HEIGHT / 2, RED));
+    app_stop();
+    size_t size = 0;
+    unsigned char *file = fs_read(path, sizeof junk, &size);
+    CHECK(file && size == sizeof junk && memcmp(file, junk, size) == 0);
+    free(file);
+    free(path);
+    free(folder);
 }
 
 // Starts and ends in the library, with the book as the first manga.
@@ -438,6 +620,8 @@ static void test_reading(const char *folder)
 
     test_options();
 
+    test_progress();
+
     // A new chapter shows up after F5.
     write_picture(inside(folder, "Chapter 11"), "1.bmp", RED);
     press(KEY_F5);
@@ -482,6 +666,7 @@ int main(void)
     SET_ENV("LOCALAPPDATA", cache);   // Windows
     SET_ENV("XDG_CONFIG_HOME", cache);
     SET_ENV("APPDATA", cache);
+    SET_ENV("XDG_DATA_HOME", cache);
 
     write_picture(inside(books, "B 10/Chapter 1"), "1.bmp", 0xC00000);
     write_picture(inside(books, "B 2/Chapter 1"), "1.bmp", 0x00C000);
@@ -495,7 +680,7 @@ int main(void)
     CHECK(fs_write(inside(books, "E broken/1.jpg"), "\xFF\xD8\xFF not a picture", 18));
     CHECK(fs_write(inside(books, "not a folder.txt"), "x", 1));
 
-    library_start(books);
+    app_start(books);
     Library *library = settle();
     CHECK(library->state == LIBRARY_READY);
     CHECK(library->count == 6);
@@ -575,8 +760,9 @@ int main(void)
     // Stopping must not wait for, or trip over, work that is still queued.
     press(KEY_F5);
     draw();
-    book_stop();
-    library_stop();
+    app_stop();
+
+    test_restart(books);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;

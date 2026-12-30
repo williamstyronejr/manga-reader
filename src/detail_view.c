@@ -25,12 +25,13 @@ static struct {
     // From the last frame, for events.
     float height;
     int count;
+    int next; // chapter to go on with, or -1
 } v = {.selected = -1};
 
 void detail_view_reset(void)
 {
     memset(&v, 0, sizeof v);
-    v.selected = -1;
+    v.selected = v.next = -1;
     v.fade = 1; // usually the library has just shown the same cover
 }
 
@@ -51,13 +52,81 @@ static Image *find_cover(const Book *book, float dt)
     return &manga->cover;
 }
 
+// The button that goes on reading, and below it, where. In logical units.
+static bool draw_continue(DrawList *list, const Book *book, float x, float y, float w)
+{
+    bool started;
+    v.next = book->progress_known ? book_next(book, &started) : -1;
+    if (!book->progress_known || book->chapter_count == 0)
+        return false;
+    float s = list->scale, h = roundf(40 * s);
+    x = roundf(x * s);
+    y = roundf(y * s);
+    w = roundf(w * s);
+    if (v.next < 0) {
+        text_draw(list, "You have read everything", x, y + 18 * s, 13 * s, TEXT_DIM, w);
+        return false;
+    }
+    const Chapter *chapter = &book->chapters[v.next];
+    const char *text = started ? "Continue" : "Start reading";
+    bool hover = ui_hover(x, y, w, h);
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 9 * s,
+                           .color = hover ? 0xFF9AB3FF : ACCENT});
+    text_draw(list, text, x + (w - text_width(text, 15 * s)) / 2, ui_baseline(y, h, 15 * s),
+              15 * s, 0xFF000000 | BACKGROUND, 0);
+    if (started)
+        text_draw(list, chapter->title, x, y + h + 22 * s, 13 * s, TEXT_DIM, w);
+    return ui_clicked(x, y, w, h);
+}
+
+// The right end of a row: how far the user is, or while the pointer is there, a
+// button to change it. Returns its width.
+static float draw_state(DrawList *list, const Book *book, int index, float right, float y, float h,
+                        bool row_hover)
+{
+    const Chapter *chapter = &book->chapters[index];
+    const Progress *progress = &chapter->progress;
+    float s = list->scale, size = 13 * s;
+    char text[48] = "";
+    uint32_t color = TEXT_DIM;
+    if ((progress->page > 0 || progress->place > 0) && chapter->pages > 0) {
+        snprintf(text, sizeof text, "Page %d of %d", progress->page + 1, chapter->pages);
+        color = ACCENT;
+    } else if (progress->read) {
+        snprintf(text, sizeof text, "Read");
+    } else if (chapter->pages >= 0) {
+        snprintf(text, sizeof text, chapter->pages == 1 ? "%d page" : "%d pages", chapter->pages);
+    }
+    if (row_hover && book->progress_known) {
+        float w = text_width("Mark as unread", size) + 24 * s;
+        float x = right - w;
+        if (ui_clicked(x, y, w, h)) {
+            book_mark(index, !progress->read);
+            ui.clicked = false; // or it would open the chapter
+            plat_request_redraw(); // what is above has already been drawn
+        }
+        const char *action = progress->read ? "Mark as unread" : "Mark as read";
+        bool hover = ui_hover(x, y, w, h);
+        if (hover)
+            draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = w, .h = h - 12 * s,
+                                   .radius = 6 * s, .color = 0xFF3A3A46});
+        text_draw(list, action, right - 12 * s - text_width(action, size), ui_baseline(y, h, size),
+                  size, hover ? TEXT_BRIGHT : TEXT_DIM, 0);
+        return w;
+    }
+    float w = text_width(text, size);
+    text_draw(list, text, right - 12 * s - w, ui_baseline(y, h, size), size, color, 0);
+    return w + 12 * s;
+}
+
 static void describe(const Book *book, char *text, size_t size)
 {
     text[0] = 0;
     if (!book->listed)
         return;
-    int pages = 0;
+    int pages = 0, read = 0;
     for (int i = 0; i < book->chapter_count; i++) {
+        read += book->chapters[i].progress.read;
         if (book->chapters[i].pages < 0)
             pages = -1;
         if (pages >= 0)
@@ -66,8 +135,10 @@ static void describe(const Book *book, char *text, size_t size)
     int used = snprintf(text, size, book->chapter_count == 1 ? "%d chapter" : "%d chapters",
                         book->chapter_count);
     if (pages > 0)
-        snprintf(text + used, size - (size_t)used,
-                 pages == 1 ? "  \xC2\xB7  %d page" : "  \xC2\xB7  %d pages", pages);
+        used += snprintf(text + used, size - (size_t)used,
+                         pages == 1 ? "  \xC2\xB7  %d page" : "  \xC2\xB7  %d pages", pages);
+    if (read > 0)
+        snprintf(text + used, size - (size_t)used, "  \xC2\xB7  %d read", read);
 }
 
 void detail_view_draw(DrawList *list, float dt)
@@ -123,7 +194,16 @@ void detail_view_draw(DrawList *list, float dt)
                           .color = CARD},
              cover, v.fade, book->title);
 
-    char about[64];
+    // Below the cover, or in a narrow window, next to it.
+    bool go = wide ? draw_continue(list, book, MARGIN, TOP + cover_h + 18, cover_w)
+                   : draw_continue(list, book, text_left, TOP + 72 - offset / s,
+                                   fminf(width - text_left - MARGIN, 220));
+    if (go) {
+        app_show_chapter(v.next);
+        return;
+    }
+
+    char about[96];
     describe(book, about, sizeof about);
     float room = (width - text_left - MARGIN) * s, x = roundf(text_left * s);
     text_draw(list, book->title, x, (TOP + 26) * s - offset, 28 * s, TEXT_BRIGHT, room);
@@ -140,26 +220,23 @@ void detail_view_draw(DrawList *list, float dt)
         const Chapter *chapter = &book->chapters[i];
         float y = top + (float)i * row;
         bool hover = ui_hover(left, y, row_w, row), selected = i == v.selected;
-        if (ui_clicked(left, y, row_w, row)) {
-            v.selected = i;
-            app_show_chapter(i);
-            return;
-        }
         if (hover || selected)
             draw_quad(list, (Quad){.x = left, .y = y + s, .w = row_w, .h = row - 2 * s,
                                    .radius = 8 * s, .color = CARD});
         if (selected)
             draw_quad(list, (Quad){.x = left, .y = y + 11 * s, .w = 3 * s, .h = row - 22 * s,
                                    .radius = 1.5f * s, .color = ACCENT});
-
-        char pages[24] = "";
-        if (chapter->pages >= 0)
-            snprintf(pages, sizeof pages, chapter->pages == 1 ? "%d page" : "%d pages",
-                     chapter->pages);
-        float pages_w = text_width(pages, 13 * s), right = left + row_w - 12 * s;
-        text_draw(list, chapter->title, left + 12 * s, ui_baseline(y, row, 15 * s), 15 * s,
-                  hover || selected ? TEXT_BRIGHT : TEXT_NORMAL, row_w - 48 * s - pages_w);
-        text_draw(list, pages, right - pages_w, ui_baseline(y, row, 13 * s), 13 * s, TEXT_DIM, 0);
+        float state_w = draw_state(list, book, i, left + row_w, y, row, hover);
+        if (ui_clicked(left, y, row_w, row)) {
+            v.selected = i;
+            app_show_chapter(i);
+            return;
+        }
+        uint32_t color = hover || selected ? TEXT_BRIGHT
+                         : chapter->progress.read ? TEXT_DIM
+                                                  : TEXT_NORMAL;
+        text_draw(list, chapter->title, left + 12 * s, ui_baseline(y, row, 15 * s), 15 * s, color,
+                  row_w - 36 * s - state_w);
     }
     ui_scroll_bar(list, &v.scroll, limit);
 }
@@ -199,10 +276,17 @@ void detail_view_event(const Event *event)
         break;
     case KEY_ENTER:
         if (v.count) {
-            select_chapter(v.selected); // the first one if none was selected
+            if (v.selected < 0)
+                select_chapter(v.next); // or the first one
             app_show_chapter(v.selected);
         }
         break;
+    case KEY_R: {
+        const Book *book = book_update();
+        if (v.selected >= 0 && v.selected < book->chapter_count)
+            book_mark(v.selected, !book->chapters[v.selected].progress.read);
+        break;
+    }
     case KEY_BACK:
         app_show_library();
         break;

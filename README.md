@@ -40,6 +40,10 @@ of the reader when the pointer moves. They apply to all manga and are remembered
 With right to left, the left arrow key goes on to the next page. In the dual view,
 wide pages are shown alone. The strip has every page of the chapter below the other.
 
+The app remembers the page in every chapter. "Continue" next to the chapters, or
+Enter, goes on from there. A chapter counts as read once you reach its end; `R`, or
+the button that shows up in its row, changes that by hand.
+
 After the last page comes the next chapter. Pages much taller than wide (webtoons)
 fill the width and scroll in every view.
 
@@ -83,6 +87,7 @@ CPU. `--cpu` forces that.
 | `src/reader_view.c` | The screen that shows pages |
 | `src/ui.c` | What the screens share: colors, animation, scrolling |
 | `src/library.c` | Finds manga and loads covers on background threads |
+| `src/store.c` | The database with what the user has read |
 | `src/settings.c` | What the user has chosen, kept in the config folder |
 | `src/book.c` | Lists chapters and loads pages of the open manga in the background |
 | `src/cover.c` | Makes covers, keeps small copies in the cache folder |
@@ -102,6 +107,18 @@ CPU. `--cpu` forces that.
 To move a system to Vulkan, Metal or Direct3D, add a renderer next to
 `render_gl.c` and use it from that system's window code. The app does not change.
 
+## What is kept where
+
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Reading progress (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
+| Settings (`settings.txt`) | `~/.config/manga-reader` | the same | `%APPDATA%\manga-reader` |
+| Covers, safe to delete | `~/.cache/manga-reader` | `~/Library/Caches/manga-reader` | `%LOCALAPPDATA%\manga-reader\cache` |
+
+Progress belongs to the names of folders, so it is lost when a manga or a chapter is
+renamed. The layout of the database is at the top of `src/store.c`, together with
+the rules for changing it.
+
 ## Startup time
 
     ./build/manga-reader --bench-startup
@@ -113,9 +130,10 @@ Do not make the first frame wait for the GPU where it can be avoided: loading th
 driver takes far longer than everything else at startup combined.
 
 The same goes for the disk: the main thread never waits for it. Covers that are
-not there yet fade in later.
+not there yet fade in later, and the database is only opened with the first manga.
 
 ## Third-party code
 
-[GLFW](https://www.glfw.org), [stb](https://github.com/nothings/stb) and the
+[GLFW](https://www.glfw.org), [stb](https://github.com/nothings/stb),
+[SQLite](https://sqlite.org) 3.55.0 (public domain) and the
 [Inter](https://rsms.me/inter/) font; see `third_party/` for the licenses.

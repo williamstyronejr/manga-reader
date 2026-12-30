@@ -24,6 +24,18 @@ FetchContent_Declare(glfw
   URL_HASH SHA256=ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0)
 FetchContent_MakeAvailable(glfw)
 
+# Compiled in, without the parts we do not use. Only one thread touches it.
+add_library(sqlite3 STATIC third_party/sqlite/sqlite3.c)
+target_include_directories(sqlite3 SYSTEM PUBLIC third_party/sqlite)
+target_compile_definitions(sqlite3 PRIVATE
+  SQLITE_THREADSAFE=2 SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0 SQLITE_OMIT_LOAD_EXTENSION
+  SQLITE_OMIT_DEPRECATED SQLITE_OMIT_SHARED_CACHE)
+if(MSVC)
+  target_compile_options(sqlite3 PRIVATE /W0)
+else()
+  target_compile_options(sqlite3 PRIVATE -w)
+endif()
+
 # Everything that does not need a window; shared with the tests.
 set(app_sources
   src/app.c
@@ -38,12 +50,13 @@ set(app_sources
   src/reader_view.c
   src/render_cpu.c
   src/settings.c
+  src/store.c
   src/text.c
   src/ui.c
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
   src/main.c src/platform.c src/platform_glfw.c src/render_gl.c ${app_sources})
-target_link_libraries(manga-reader PRIVATE glfw)
+target_link_libraries(manga-reader PRIVATE glfw sqlite3)
 target_compile_definitions(manga-reader PRIVATE GLFW_INCLUDE_NONE)
 target_include_directories(manga-reader SYSTEM PRIVATE
   third_party/stb
@@ -143,7 +156,7 @@ endif()
 enable_testing()
 add_executable(app_test tests/app_test.c ${app_sources})
 target_include_directories(app_test SYSTEM PRIVATE third_party/stb)
-target_link_libraries(app_test PRIVATE Threads::Threads)
+target_link_libraries(app_test PRIVATE Threads::Threads sqlite3)
 if(UNIX)
   target_link_libraries(app_test PRIVATE m)
 endif()

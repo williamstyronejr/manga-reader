@@ -31,6 +31,9 @@ char *fs_join(const char *folder, const char *name); // malloc'ed
 char *fs_default_library(void);                      // malloc'ed; may not exist
 char *fs_cache_dir(void);                            // malloc'ed, or NULL
 char *fs_config_dir(void);                           // malloc'ed, or NULL
+char *fs_data_dir(void);                             // malloc'ed, or NULL
+// The full path without links, malloc'ed; NULL if there is nothing there.
+char *fs_absolute(const char *path);
 
 int fs_natural_compare(const char *a, const char *b);
 
