@@ -1,6 +1,7 @@
 #include "app.h"
 #include "fs.h"
 #include "platform.h"
+#include "settings.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +51,8 @@ int main(int argc, char **argv)
         }
     }
 
+    if (!folder && settings_get()->library[0])
+        folder = settings_get()->library;
     char *fallback = folder ? NULL : fs_default_library();
     // Started before the window, so the library is usually there in time for
     // the first frame.

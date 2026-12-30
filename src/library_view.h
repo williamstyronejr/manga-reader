@@ -4,6 +4,7 @@
 
 #include "platform.h"
 
+void library_view_reset(void); // another library was opened
 void library_view_draw(DrawList *list, float dt);
 void library_view_event(const Event *event);
 

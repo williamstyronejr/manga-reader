@@ -2,17 +2,20 @@
 #include "book.h"
 #include "detail_view.h"
 #include "download.h"
+#include "fs.h"
 #include "library.h"
 #include "library_view.h"
 #include "reader_view.h"
 #include "search.h"
 #include "search_view.h"
 #include "settings.h"
+#include "settings_view.h"
 #include "store.h"
 #include "text.h"
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define DOUBLE_CLICK_NS 300000000u
@@ -28,6 +31,7 @@ static const Screen detail_screen = {detail_view_draw, detail_view_event, false}
 static const Screen reader_screen = {reader_view_draw, reader_view_event, false};
 
 static const Screen search_screen = {search_view_draw, search_view_event, true};
+static const Screen settings_screen = {settings_view_draw, settings_view_event, true};
 
 static const Screen *screen = &library_screen;
 static const Screen *manga_from = &library_screen; // where the open manga was chosen
@@ -35,6 +39,7 @@ static uint64_t switched; // when the screen last changed
 static bool link_to_open; // see app_paste; for the next EVENT_PASTE
 static bool open_added;   // open the next manga that gets added
 static int frames;        // drawn so far, up to 3
+static char *folder;      // of the library
 
 static void show(const Screen *next)
 {
@@ -74,6 +79,12 @@ void app_show_search(const char *words, bool for_open_manga)
 {
     search_view_open(words, for_open_manga);
     show(&search_screen);
+}
+
+void app_show_settings(void)
+{
+    settings_view_open();
+    show(&settings_screen);
 }
 
 void app_leave_manga(void)
@@ -123,6 +134,10 @@ static void on_paste(const Event *event)
     link_to_open = false;
     if (screen == &reader_screen)
         return;
+    if (screen == &settings_screen) {
+        screen->event(event);
+        return;
+    }
     char link[500];
     const char *text = event->text + strspn(event->text, " \t\r\n");
     size_t length = strcspn(text, " \t\r\n");
@@ -207,6 +222,72 @@ static void resume_downloads(void)
         ui_say(text, false);
 }
 
+// ---------------------------------------------------------------- Library
+
+static void open_library(char *path) // which is ours from now on
+{
+    folder = path;
+    library_start(folder);
+    store_start(folder);
+    download_start(folder);
+}
+
+// Saves everything.
+static void close_library(void)
+{
+    download_stop();
+    DownloadResult result;
+    while (download_take(&result)) {
+        if (result.chapter && result.error)
+            store_remove_download(result.manga, result.chapter);
+        else if (result.chapter)
+            store_downloaded(result.manga, result.chapter, result.offer);
+        else if (!result.error)
+            store_sync(result.manga, &result.found.manga);
+        download_free(&result);
+    }
+    book_stop();
+    store_stop();
+    library_stop();
+    free(folder);
+    folder = NULL;
+}
+
+const char *app_use_library(const char *typed)
+{
+    bool usual = !typed[strspn(typed, " ")];
+    char *path = usual ? fs_default_library() : fs_typed_folder(typed);
+    Settings settings = *settings_get();
+    if (!path)
+        return "Type the full path, such as ~/Manga";
+    if (!usual && strlen(path) >= sizeof settings.library) {
+        free(path);
+        return "That is too long for a folder";
+    }
+    fs_make_dirs(path);
+    FsList list;
+    if (!fs_list(path, &list)) {
+        free(path);
+        return "This folder cannot be opened, or made";
+    }
+    fs_list_free(&list);
+    snprintf(settings.library, sizeof settings.library, "%s", usual ? "" : path);
+    settings_set(settings);
+    if (strcmp(path, library_path()) != 0) {
+        close_library();
+        open_library(path);
+        store_load_downloads();
+        library_view_reset();
+        char text[256];
+        snprintf(text, sizeof text, "Your library is now %.200s", path);
+        ui_say(text, false);
+    } else {
+        free(path);
+    }
+    app_show_library();
+    return NULL;
+}
+
 // ---------------------------------------------------------------- Screens
 
 void app_draw(DrawList *list)
@@ -253,9 +334,10 @@ void app_event(const Event *event)
 
 void app_start(const char *library_path)
 {
-    library_start(library_path);
-    store_start(library_path);
-    download_start(library_path);
+    size_t size = strlen(library_path) + 1;
+    char *path = malloc(size);
+    if (path)
+        open_library(memcpy(path, library_path, size));
 }
 
 void app_stop(void)
@@ -264,20 +346,7 @@ void app_stop(void)
         reader_view_close();
     text_stop();
     search_stop();
-    download_stop();
-    DownloadResult result;
-    while (download_take(&result)) {
-        if (result.chapter && result.error)
-            store_remove_download(result.manga, result.chapter);
-        else if (result.chapter)
-            store_downloaded(result.manga, result.chapter, result.offer);
-        else if (!result.error)
-            store_sync(result.manga, &result.found.manga);
-        download_free(&result);
-    }
-    book_stop();
-    store_stop();
-    library_stop();
+    close_library();
     screen = &library_screen;
     frames = 0;
     plat_text_input(false);

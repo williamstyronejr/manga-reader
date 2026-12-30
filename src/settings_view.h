@@ -1,0 +1,11 @@
+// The settings screen: where the library is.
+#ifndef SETTINGS_VIEW_H
+#define SETTINGS_VIEW_H
+
+#include "platform.h"
+
+void settings_view_open(void); // before it is shown
+void settings_view_draw(DrawList *list, float dt);
+void settings_view_event(const Event *event);
+
+#endif
