@@ -2,6 +2,7 @@
 #include "fs.h"
 #include "picture.h"
 #include "platform.h"
+#include "settings.h"
 #include "thread.h"
 
 #include <stdlib.h>
@@ -30,6 +31,8 @@ typedef struct Job {
 static struct {
     Book view;  // main thread only
     char *path; // main thread only
+    bool folders_listed;   // main thread only; the chapters on disk are in the view
+    const Offer **offers;  // main thread only; the chapters point into this
     int keep_first, keep_last; // pages; main thread only
 
     Mutex lock; // guards everything below
@@ -264,6 +267,13 @@ static void free_pages(void)
     b.view.reading = -1;
 }
 
+static void free_chapter(Chapter *chapter)
+{
+    free(chapter->name);
+    free(chapter->title);
+    free(chapter->path);
+}
+
 void book_close(void)
 {
     request(NULL);
@@ -274,15 +284,17 @@ void book_close(void)
     mutex_unlock(&b.lock);
 
     free_pages();
-    for (int i = 0; i < b.view.chapter_count; i++) {
-        free(b.view.chapters[i].title);
-        free(b.view.chapters[i].path);
-    }
+    for (int i = 0; i < b.view.chapter_count; i++)
+        free_chapter(&b.view.chapters[i]);
     free(b.view.chapters);
+    store_free(&b.view.stored);
     free(b.view.title);
+    free(b.offers);
     free(b.path);
     b.view = (Book){.reading = -1};
+    b.offers = NULL;
     b.path = NULL;
+    b.folders_listed = false;
 }
 
 static char *copy_text(const char *text)
@@ -308,7 +320,7 @@ void book_read(int chapter)
 {
     request(NULL);
     free_pages();
-    if (chapter < 0 || chapter >= b.view.chapter_count)
+    if (chapter < 0 || chapter >= b.view.chapter_count || !b.view.chapters[chapter].path)
         return;
     b.view.reading = chapter;
     request(new_job(LIST_PAGES, chapter, copy_text(b.view.chapters[chapter].path)));
@@ -333,20 +345,21 @@ static void take_chapters(Job *job)
 {
     // Pages directly in the folder are a chapter of their own.
     int count = job->pages < 0 ? job->list.count : job->pages > 0;
-    b.view.listed = true;
+    b.folders_listed = true;
     b.view.chapters = count ? calloc((size_t)count, sizeof *b.view.chapters) : NULL;
     for (int i = 0; b.view.chapters && i < count; i++) {
-        Chapter chapter = {.pages = job->pages, .loose = job->pages >= 0};
+        Chapter chapter = {.pages = job->pages, .number = -1};
         if (job->pages < 0) {
-            chapter.title = copy_text(job->list.entries[i].name);
+            chapter.name = copy_text(job->list.entries[i].name);
             chapter.path = fs_join(b.path, job->list.entries[i].name);
+            chapter.number = chapter_number(job->list.entries[i].name);
         } else {
-            chapter.title = copy_text(b.view.title);
+            chapter.name = copy_text("");
             chapter.path = copy_text(b.path);
         }
-        if (!chapter.title || !chapter.path) {
-            free(chapter.title);
-            free(chapter.path);
+        chapter.title = copy_text(""); // the real one follows once more is known
+        if (!chapter.name || !chapter.path || !chapter.title) {
+            free_chapter(&chapter);
             break;
         }
         b.view.chapters[b.view.chapter_count++] = chapter;
@@ -398,10 +411,124 @@ static void take_page(Job *job)
     job->page = (Page){0}; // now ours
 }
 
-// What the chapter is called in the database.
-static const char *name_of(const Chapter *chapter)
+// Chapters without a number come last.
+static int compare_chapters(const void *left, const void *right)
 {
-    return chapter->loose ? "" : chapter->title;
+    const Chapter *x = left, *y = right;
+    if ((x->number < 0) != (y->number < 0))
+        return x->number < 0 ? 1 : -1;
+    if (x->number != y->number && x->number >= 0)
+        return x->number < y->number ? -1 : 1;
+    return fs_natural_compare(x->name, y->name);
+}
+
+// The chapter that these offers are for, added if need be.
+static Chapter *chapter_of(const Offer *offer)
+{
+    char *name = offer_folder(offer);
+    if (!name)
+        return NULL;
+    for (int i = 0; i < b.view.chapter_count; i++) {
+        Chapter *chapter = &b.view.chapters[i];
+        if (offer->number >= 0 ? chapter->number == offer->number
+                               : fs_natural_compare(chapter->name, name) == 0) {
+            free(name);
+            return chapter;
+        }
+    }
+    char *title = copy_text("");
+    Chapter *grown = realloc(b.view.chapters,
+                             ((size_t)b.view.chapter_count + 1) * sizeof *grown);
+    if (grown)
+        b.view.chapters = grown;
+    if (!grown || !title) {
+        free(title);
+        free(name);
+        return NULL;
+    }
+    grown += b.view.chapter_count++;
+    *grown = (Chapter){.name = name, .title = title, .number = offer->number};
+    return grown;
+}
+
+// Puts together what is on disk and what the sources have. Called again after
+// every choice of the user.
+static void combine(void)
+{
+    Book *book = &b.view;
+    int kept = 0;
+    for (int i = 0; i < book->chapter_count; i++) {
+        Chapter chapter = book->chapters[i];
+        chapter.offer_count = 0;
+        if (chapter.path)
+            book->chapters[kept++] = chapter;
+        else
+            free_chapter(&chapter);
+    }
+    book->chapter_count = kept;
+
+    const StoredManga *stored = &book->stored;
+    book->language = stored->language[0] ? stored->language : settings_get()->language;
+    book->source = stored->source_count ? 0 : -1;
+    for (int i = 0; i < stored->source_count; i++)
+        if (stored->sources[i].id == stored->source)
+            book->source = i;
+    if (!b.offers && stored->offer_count)
+        b.offers = malloc((size_t)stored->offer_count * sizeof *b.offers);
+    int offers = b.offers ? offer_sort(stored->offers, stored->offer_count, book->language,
+                                       book->source, b.offers) : 0;
+    for (int i = 0, end; i < offers; i = end) {
+        for (end = i + 1; end < offers && offer_same_chapter(b.offers[i], b.offers[end]); end++) {
+        }
+        Chapter *chapter = chapter_of(b.offers[i]);
+        if (chapter && !chapter->offer_count) {
+            chapter->offers = &b.offers[i];
+            chapter->offer_count = end - i;
+        }
+    }
+    // Without sources, the order of the folders is good enough.
+    if (stored->source_count && book->chapter_count)
+        qsort(book->chapters, (size_t)book->chapter_count, sizeof *book->chapters,
+              compare_chapters);
+
+    for (int i = 0; i < book->chapter_count; i++) {
+        Chapter *chapter = &book->chapters[i];
+        const StoredChapter *known = store_chapter(&book->stored, chapter->name);
+        if (known)
+            chapter->progress = known->progress;
+        if (chapter->path) {
+            chapter->offer = known ? store_offer(stored, known->origin) : NULL;
+        } else {
+            chapter->offer = chapter->offers[0];
+            for (int k = 0; known && k < chapter->offer_count; k++)
+                if (chapter->offers[k]->id == known->choice)
+                    chapter->offer = chapter->offers[k];
+        }
+        // Some sites have no titles, but maybe another one does.
+        const Offer *titled = chapter->offer;
+        for (int k = 0; titled && !titled->title[0] && k < chapter->offer_count; k++)
+            if (chapter->offers[k]->title[0])
+                titled = chapter->offers[k];
+        char *title = titled             ? offer_title(titled)
+                      : chapter->name[0] ? copy_text(chapter->name)
+                                         : copy_text(book->title);
+        if (title) {
+            free(chapter->title);
+            chapter->title = title;
+        }
+    }
+}
+
+// Takes in the number of pages. The chapter may have moved since it was asked for.
+static void take_count(const Job *job)
+{
+    for (int i = 0; i < b.view.chapter_count; i++) {
+        Chapter *chapter = &b.view.chapters[(job->index + i) % b.view.chapter_count];
+        if (chapter->path && strcmp(chapter->path, job->path) == 0) {
+            chapter->pages = job->pages;
+            return;
+        }
+    }
 }
 
 Book *book_update(void)
@@ -422,42 +549,75 @@ Book *book_update(void)
             take_pages(job);
         else if (current && job->kind == LOAD_PAGE)
             take_page(job);
-        else if (current && job->index < b.view.chapter_count)
-            b.view.chapters[job->index].pages = job->pages;
+        else if (current)
+            take_count(job);
         free_job(job);
     }
 
-    StoredManga stored;
-    if (b.view.listed && !b.view.progress_known && store_take(&stored)) {
-        for (int i = 0; i < b.view.chapter_count; i++) {
-            const Progress *progress = store_find(&stored, name_of(&b.view.chapters[i]));
-            if (progress)
-                b.view.chapters[i].progress = *progress;
-        }
-        b.view.progress_known = true;
-        store_free(&stored);
+    // Not shown before both are there: the list would change under the pointer.
+    if (b.folders_listed && !b.view.listed && store_take(&b.view.stored)) {
+        combine();
+        b.view.listed = true;
     }
     return &b.view;
 }
 
+static void set_progress(Chapter *chapter, Progress progress)
+{
+    chapter->progress = progress;
+    StoredChapter *known = store_chapter(&b.view.stored, chapter->name);
+    if (known)
+        known->progress = progress;
+}
+
 void book_save(Progress progress, int64_t session)
 {
-    if (b.view.reading < 0 || !b.view.progress_known)
+    if (b.view.reading < 0)
         return;
     Chapter *chapter = &b.view.chapters[b.view.reading];
-    chapter->progress = progress;
-    store_save(b.view.title, name_of(chapter), progress, session);
+    set_progress(chapter, progress);
+    store_save(b.view.title, chapter->name, progress, session);
 }
 
 void book_mark(int index, bool read)
 {
-    if (index < 0 || index >= b.view.chapter_count || !b.view.progress_known)
+    if (index < 0 || index >= b.view.chapter_count || !b.view.listed)
         return;
     Chapter *chapter = &b.view.chapters[index];
-    chapter->progress.read = read;
-    chapter->progress.page = 0;
-    chapter->progress.place = 0;
-    store_mark(b.view.title, name_of(chapter), read);
+    set_progress(chapter,
+                 (Progress){.read = read, .last_read = chapter->progress.last_read});
+    store_mark(b.view.title, chapter->name, read);
+}
+
+void book_set_language(const char *code)
+{
+    if (!b.view.listed || b.view.reading >= 0 || strlen(code) >= sizeof b.view.stored.language)
+        return;
+    strcpy(b.view.stored.language, code);
+    store_set_language(b.view.title, code);
+    combine();
+}
+
+void book_set_source(int source)
+{
+    if (!b.view.listed || b.view.reading >= 0 || source < 0 ||
+        source >= b.view.stored.source_count)
+        return;
+    b.view.stored.source = b.view.stored.sources[source].id;
+    store_set_source(b.view.title, b.view.stored.source);
+    combine();
+}
+
+void book_choose(int chapter, const Offer *offer)
+{
+    if (chapter < 0 || chapter >= b.view.chapter_count || b.view.reading >= 0)
+        return;
+    const char *name = b.view.chapters[chapter].name;
+    StoredChapter *known = store_chapter(&b.view.stored, name);
+    if (known)
+        known->choice = offer ? offer->id : 0;
+    store_choose(b.view.title, name, offer ? offer->id : 0);
+    combine();
 }
 
 int book_next(const Book *book, bool *started)
@@ -477,10 +637,17 @@ int book_next(const Book *book, bool *started)
     // Onward from there, then whatever was skipped before.
     for (int i = 1; i <= book->chapter_count; i++) {
         int index = (last + i) % book->chapter_count;
-        if (!book->chapters[index].progress.read && book->chapters[index].pages != 0)
+        const Chapter *chapter = &book->chapters[index];
+        if (!chapter->progress.read && (!chapter->path || chapter->pages != 0))
             return index;
     }
     return -1;
+}
+
+int64_t book_choice(int chapter)
+{
+    const StoredChapter *known = store_chapter(&b.view.stored, b.view.chapters[chapter].name);
+    return known ? known->choice : 0;
 }
 
 static void load(int index) // with the lock held

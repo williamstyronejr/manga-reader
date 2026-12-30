@@ -13,6 +13,7 @@ typedef enum {
 typedef struct {
     ReaderView view;
     bool right_to_left;
+    char language[16]; // to read in, see language.h; "" becomes English
 } Settings;
 
 const Settings *settings_get(void); // reads the file on first use

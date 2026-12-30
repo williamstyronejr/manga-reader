@@ -1,7 +1,9 @@
 #include "detail_view.h"
 #include "app.h"
 #include "book.h"
+#include "language.h"
 #include "library.h"
+#include "settings.h"
 #include "text.h"
 #include "ui.h"
 
@@ -15,17 +17,25 @@
 #define ROW 44.0f
 #define WIDE 640.0f // from here on, the cover gets a column of its own
 #define MAX_LIST 900.0f
+#define STATE 134.0f // room for draw_state
+
+enum { MAX_ITEMS = 100 }; // in a menu
+
+typedef enum { MENU_LANGUAGE, MENU_SOURCE, MENU_CHAPTER } Menu;
 
 static struct {
     Scroll scroll;
     int selected; // -1: none
     bool show_selected;
     float fade; // of the cover
+    Menu menu;  // which one, if one is open
+    int menu_chapter;
 
     // From the last frame, for events.
-    float height;
+    float height, list_top;
     int count;
     int next; // chapter to go on with, or -1
+    Quad buttons[2]; // MENU_LANGUAGE and MENU_SOURCE; no width: not there
 } v = {.selected = -1};
 
 void detail_view_reset(void)
@@ -33,6 +43,14 @@ void detail_view_reset(void)
     memset(&v, 0, sizeof v);
     v.selected = v.next = -1;
     v.fade = 1; // usually the library has just shown the same cover
+}
+
+static bool open_chapter(const Book *book, int index)
+{
+    if (index < 0 || index >= book->chapter_count || !book->chapters[index].path)
+        return false;
+    app_show_chapter(index);
+    return true;
 }
 
 static Image *find_cover(const Book *book, float dt)
@@ -56,8 +74,8 @@ static Image *find_cover(const Book *book, float dt)
 static bool draw_continue(DrawList *list, const Book *book, float x, float y, float w)
 {
     bool started;
-    v.next = book->progress_known ? book_next(book, &started) : -1;
-    if (!book->progress_known || book->chapter_count == 0)
+    v.next = book->listed ? book_next(book, &started) : -1;
+    if (!book->listed || book->chapter_count == 0)
         return false;
     float s = list->scale, h = roundf(40 * s);
     x = roundf(x * s);
@@ -68,6 +86,11 @@ static bool draw_continue(DrawList *list, const Book *book, float x, float y, fl
         return false;
     }
     const Chapter *chapter = &book->chapters[v.next];
+    if (!chapter->path) {
+        text_draw(list, "Not downloaded yet:", x, y + 18 * s, 13 * s, TEXT_DIM, w);
+        text_draw(list, chapter->title, x, y + 38 * s, 13 * s, TEXT_NORMAL, w);
+        return false;
+    }
     const char *text = started ? "Continue" : "Start reading";
     bool hover = ui_hover(x, y, w, h);
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 9 * s,
@@ -94,10 +117,12 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
         color = ACCENT;
     } else if (progress->read) {
         snprintf(text, sizeof text, "Read");
+    } else if (!chapter->path) {
+        snprintf(text, sizeof text, "Not downloaded");
     } else if (chapter->pages >= 0) {
         snprintf(text, sizeof text, chapter->pages == 1 ? "%d page" : "%d pages", chapter->pages);
     }
-    if (row_hover && book->progress_known) {
+    if (row_hover) {
         float w = text_width("Mark as unread", size) + 24 * s;
         float x = right - w;
         if (ui_clicked(x, y, w, h)) {
@@ -119,13 +144,153 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
     return w + 12 * s;
 }
 
+// The site that a chapter is from. Where there is a choice, a button to change it.
+// Returns whether that was clicked.
+static bool draw_offer(DrawList *list, const Book *book, int index, float right, float y, float h,
+                       bool row_hover, float *w)
+{
+    const Chapter *chapter = &book->chapters[index];
+    *w = 0;
+    if (!chapter->offer)
+        return false;
+    float s = list->scale, size = 13 * s;
+    const char *site = book->stored.sources[chapter->offer->source].site;
+    float text_w = fminf(text_width(site, size), 140 * s);
+    *w = text_w + 24 * s;
+    float x = right - *w;
+    bool choice = !chapter->path && chapter->offer_count > 1;
+    bool hover = choice && ui_hover(x, y, *w, h);
+    if (choice && row_hover)
+        draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = *w, .h = h - 12 * s, .radius = 6 * s,
+                               .color = hover ? 0xFF4A4A58 : 0xFF33333E});
+    // Brighter if the user has chosen it for this chapter.
+    bool chosen = !chapter->path && chapter->offer->id == book_choice(index);
+    text_draw(list, site, x + 12 * s, ui_baseline(y, h, size), size,
+              hover ? TEXT_BRIGHT : chosen ? TEXT_NORMAL : TEXT_DIM, text_w + 1);
+    if (!choice || !ui_clicked(x, y, *w, h))
+        return false;
+    v.menu = MENU_CHAPTER;
+    v.menu_chapter = index;
+    ui_menu_open(x, y + 6 * s, *w, h - 12 * s);
+    return true;
+}
+
+// Rows of tags, as many as there is room for in two. Returns their height; all of
+// this is in physical pixels.
+static float draw_tags(DrawList *list, const Book *book, float left, float y, float room)
+{
+    float s = list->scale, h = roundf(24 * s), gap = roundf(6 * s), size = 12 * s;
+    float x = left, bottom = 0, more = text_width("+99", size) + 18 * s;
+    int row = 0;
+    for (int i = 0; i < book->stored.tag_count; i++) {
+        const char *tag = book->stored.tags[i];
+        char rest[16];
+        float w = roundf(fminf(text_width(tag, size) + 18 * s, room));
+        bool last = i == book->stored.tag_count - 1;
+        if (x > left && x + w + (row && !last ? gap + more : 0) > left + room) {
+            if (row) {
+                snprintf(rest, sizeof rest, "+%d", book->stored.tag_count - i);
+                tag = rest;
+                w = roundf(text_width(tag, size) + 18 * s);
+                i = book->stored.tag_count;
+            } else {
+                row++;
+                x = left;
+                y += h + gap;
+            }
+        }
+        draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2, .color = CARD});
+        text_draw(list, tag, x + 9 * s, ui_baseline(y, h, size), size, TEXT_NORMAL, w - 17 * s);
+        x += w + gap;
+        bottom = (float)(row + 1) * (h + gap) + gap;
+    }
+    return bottom;
+}
+
+// What to look for: the language, and the site to prefer. Returns the height.
+static float draw_buttons(DrawList *list, const Book *book, float left, float y, float room)
+{
+    memset(v.buttons, 0, sizeof v.buttons);
+    if (!book->listed || book->stored.source_count == 0)
+        return 0;
+    float s = list->scale, h = roundf(MENU_BUTTON * s), gap = roundf(8 * s), x = left, top = y;
+    const char *const labels[] = {"Language", "Source"};
+    const char *const values[] = {language_name(book->language),
+                                  book->stored.sources[book->source].site};
+    for (int i = 0; i < 2; i++) {
+        float w = ui_menu_button_width(labels[i], values[i], s);
+        if (x > left && x + w > left + room) {
+            x = left;
+            y += h + gap;
+        }
+        v.buttons[i] = (Quad){.x = x, .y = y, .w = w, .h = h};
+        if (ui_menu_button(list, labels[i], values[i], x, y)) {
+            v.menu = (Menu)i;
+            ui_menu_open(x, y, w, h);
+        }
+        x += w + gap;
+    }
+    return y - top + h + 2 * gap;
+}
+
+static void draw_menu(DrawList *list, const Book *book)
+{
+    if (!ui_menu_is_open())
+        return;
+    MenuItem items[MAX_ITEMS];
+    char notes[MAX_ITEMS][40], usual[64];
+    const StoredManga *stored = &book->stored;
+    const Chapter *chapter = v.menu == MENU_CHAPTER ? &book->chapters[v.menu_chapter] : NULL;
+    int count = 0;
+    if (v.menu == MENU_LANGUAGE) {
+        snprintf(usual, sizeof usual, "Usual (%s)", language_name(settings_get()->language));
+        items[count++] = (MenuItem){.text = usual, .checked = !stored->language[0]};
+        for (int i = 0; i < stored->language_count && count < MAX_ITEMS; i++, count++) {
+            const StoredLanguage *language = &stored->languages[i];
+            snprintf(notes[count], sizeof notes[count],
+                     language->chapters == 1 ? "%d chapter" : "%d chapters", language->chapters);
+            items[count] = (MenuItem){language_name(language->code), notes[count],
+                                      strcmp(language->code, stored->language) == 0};
+        }
+    } else if (v.menu == MENU_SOURCE) {
+        for (int i = 0; i < stored->source_count && count < MAX_ITEMS; i++, count++)
+            items[count] = (MenuItem){.text = stored->sources[i].site,
+                                      .checked = i == book->source};
+    } else {
+        // Marked as chosen only if the user did that.
+        bool any = false;
+        for (int i = 0; i < chapter->offer_count && count < MAX_ITEMS - 1; i++) {
+            const Offer *offer = chapter->offers[i];
+            bool checked = offer->id == book_choice(v.menu_chapter);
+            any = any || checked;
+            items[++count] = (MenuItem){stored->sources[offer->source].site,
+                                        offer->team[0] ? offer->team : NULL, checked};
+        }
+        items[0] = (MenuItem){.text = "Automatic", .checked = !any};
+        count++;
+    }
+    int chosen = ui_menu(list, items, count);
+    if (chosen < 0)
+        return;
+    if (v.menu != MENU_CHAPTER)
+        v.selected = -1; // other chapters may come and go
+    if (v.menu == MENU_LANGUAGE)
+        book_set_language(chosen ? stored->languages[chosen - 1].code : "");
+    else if (v.menu == MENU_SOURCE)
+        book_set_source(chosen);
+    else
+        book_choose(v.menu_chapter, chosen ? chapter->offers[chosen - 1] : NULL);
+    plat_request_redraw(); // what is above has already been drawn
+}
+
 static void describe(const Book *book, char *text, size_t size)
 {
     text[0] = 0;
     if (!book->listed)
         return;
-    int pages = 0, read = 0;
+    int pages = 0, read = 0, here = 0;
     for (int i = 0; i < book->chapter_count; i++) {
+        here += book->chapters[i].path != NULL;
         read += book->chapters[i].progress.read;
         if (book->chapters[i].pages < 0)
             pages = -1;
@@ -134,6 +299,8 @@ static void describe(const Book *book, char *text, size_t size)
     }
     int used = snprintf(text, size, book->chapter_count == 1 ? "%d chapter" : "%d chapters",
                         book->chapter_count);
+    if (here < book->chapter_count)
+        used += snprintf(text + used, size - (size_t)used, "  \xC2\xB7  %d downloaded", here);
     if (pages > 0)
         used += snprintf(text + used, size - (size_t)used,
                          pages == 1 ? "  \xC2\xB7  %d page" : "  \xC2\xB7  %d pages", pages);
@@ -161,8 +328,8 @@ void detail_view_draw(DrawList *list, float dt)
     float cover_w = wide ? 220 : 96, cover_h = cover_w * 1.5f;
     float text_left = MARGIN + cover_w + (wide ? 32 : 18);
     float list_left = wide ? text_left : MARGIN;
-    float list_top = wide ? TOP + 84 : TOP + cover_h + 20;
     float list_width = fminf(width - list_left - MARGIN, MAX_LIST);
+    float list_top = v.list_top; // as of the last frame; what is above may still change it
 
     if (v.show_selected && v.selected >= 0) {
         float top = list_top + (float)v.selected * ROW;
@@ -203,15 +370,29 @@ void detail_view_draw(DrawList *list, float dt)
         return;
     }
 
-    char about[96];
+    char about[128];
     describe(book, about, sizeof about);
     float room = (width - text_left - MARGIN) * s, x = roundf(text_left * s);
     text_draw(list, book->title, x, (TOP + 26) * s - offset, 28 * s, TEXT_BRIGHT, room);
     text_draw(list, about, x, (TOP + 54) * s - offset, 14 * s, TEXT_DIM, room);
 
-    if (book->listed && v.count == 0)
-        text_draw(list, "There is nothing to read in this folder yet", roundf(list_left * s),
-                  (list_top + 24) * s, 15 * s, TEXT_NORMAL, list_width * s);
+    float head_x = roundf(list_left * s), head_w = list_width * s;
+    float head = roundf((wide ? TOP + 72 : TOP + cover_h + 18) * s);
+    head += draw_tags(list, book, head_x, head - offset, head_w);
+    head += draw_buttons(list, book, head_x, head - offset, head_w);
+    list_top = head / s + (wide ? 12 : 2);
+    if (list_top != v.list_top)
+        plat_request_redraw(); // to scroll by the right amount
+    v.list_top = list_top;
+
+    if (book->listed && v.count == 0) {
+        char nothing[96] = "There is nothing to read in this folder yet";
+        if (book->stored.source_count)
+            snprintf(nothing, sizeof nothing, "There are no chapters in %s",
+                     language_name(book->language));
+        text_draw(list, nothing, roundf(list_left * s), (list_top + 24) * s, 15 * s, TEXT_NORMAL,
+                  list_width * s);
+    }
 
     float left = roundf((list_left - 12) * s), row_w = roundf((list_width + 24) * s);
     float top = roundf(list_top * s) - offset, row = roundf(ROW * s);
@@ -227,18 +408,24 @@ void detail_view_draw(DrawList *list, float dt)
             draw_quad(list, (Quad){.x = left, .y = y + 11 * s, .w = 3 * s, .h = row - 22 * s,
                                    .radius = 1.5f * s, .color = ACCENT});
         float state_w = draw_state(list, book, i, left + row_w, y, row, hover);
+        float offer_w, state_room = fmaxf(state_w, STATE * s);
+        draw_offer(list, book, i, left + row_w - state_room, y, row, hover, &offer_w);
+        if (offer_w > 0)
+            state_w = state_room + offer_w;
         if (ui_clicked(left, y, row_w, row)) {
             v.selected = i;
-            app_show_chapter(i);
-            return;
+            if (open_chapter(book, i))
+                return;
+            plat_request_redraw(); // to show that it is selected
         }
         uint32_t color = hover || selected ? TEXT_BRIGHT
-                         : chapter->progress.read ? TEXT_DIM
-                                                  : TEXT_NORMAL;
+                         : chapter->progress.read || !chapter->path ? TEXT_DIM
+                                                                    : TEXT_NORMAL;
         text_draw(list, chapter->title, left + 12 * s, ui_baseline(y, row, 15 * s), 15 * s, color,
                   row_w - 36 * s - state_w);
     }
     ui_scroll_bar(list, &v.scroll, limit);
+    draw_menu(list, book);
 }
 
 static void select_chapter(int index)
@@ -278,9 +465,19 @@ void detail_view_event(const Event *event)
         if (v.count) {
             if (v.selected < 0)
                 select_chapter(v.next); // or the first one
-            app_show_chapter(v.selected);
+            open_chapter(book_update(), v.selected);
         }
         break;
+    case KEY_L:
+    case KEY_S: {
+        Menu menu = event->key == KEY_L ? MENU_LANGUAGE : MENU_SOURCE;
+        const Quad *button = &v.buttons[menu];
+        if (button->w > 0 && button->y >= 0) {
+            v.menu = menu;
+            ui_menu_open(button->x, button->y, button->w, button->h);
+        }
+        break;
+    }
     case KEY_R: {
         const Book *book = book_update();
         if (v.selected >= 0 && v.selected < book->chapter_count)

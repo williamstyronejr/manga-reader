@@ -1,11 +1,14 @@
-// What the user has read, kept in a database. A background thread does the work,
-// in the order it was asked for; these functions are for the main thread and
-// never wait for the disk.
+// What is known about the manga beyond their pictures: how far the user is, the
+// websites they come from, and the user's choices. Kept in a database. A
+// background thread does the work, in the order it was asked for; these functions
+// are for the main thread and never wait for the disk.
 #ifndef STORE_H
 #define STORE_H
 
 #include <stdbool.h>
 #include <stdint.h>
+
+#include "offer.h"
 
 // Where the user is in a chapter.
 typedef struct {
@@ -16,30 +19,79 @@ typedef struct {
 } Progress;
 
 typedef struct {
-    char *chapter; // name of its folder, or "" for pages without one
+    const char *name; // of its folder, or "" for pages without one
     Progress progress;
+    int64_t choice; // the offer that the user wants for it, 0: the best one
+    int64_t origin; // the offer that the pages on disk were taken from, 0: unknown
 } StoredChapter;
 
 typedef struct {
-    StoredChapter *chapters; // sorted with strcmp; only those that were ever opened
-    int count;
+    const char *code;
+    int chapters; // how many the sources have, each counted once
+} StoredLanguage;
+
+typedef struct {
+    // Sorted with strcmp. Only chapters that were opened, downloaded or changed.
+    StoredChapter *chapters;
+    int chapter_count;
+
+    char language[16]; // that the user wants for this manga, "": the usual one
+    int64_t source;    // that the user prefers, 0: the first
+    Source *sources;   // in the order they were added
+    int source_count;
+    Offer *offers; // sorted by id
+    int offer_count;
+    StoredLanguage *languages; // most chapters first
+    int language_count;
+    const char **tags; // of all sources together, sorted
+    int tag_count;
+
+    struct TextBlock *texts; // holds the strings
 } StoredManga;
 
 // The file is only opened once something is asked for.
 void store_start(const char *library_path);
 void store_stop(void); // finishes what is still to be saved
 
-// Asks for the chapters of a manga. The answer goes to store_take, after a call
-// to plat_wake; there always is one, even if the database cannot be used. Only
-// the latest question counts.
+// Asks for what is known about a manga. The answer goes to store_take, after a
+// call to plat_wake; there always is one, even if the database cannot be used.
+// Only the latest question counts.
 void store_load(const char *manga);
 bool store_take(StoredManga *manga); // free it with store_free
 void store_free(StoredManga *manga);
-const Progress *store_find(const StoredManga *manga, const char *chapter); // or NULL
+// Finds a chapter, or adds it. NULL if out of memory. Changes nothing on disk.
+StoredChapter *store_chapter(StoredManga *manga, const char *chapter);
+const Offer *store_offer(const StoredManga *manga, int64_t id); // or NULL
 
 // `session` tells one visit to a chapter from the next: the time it began.
 void store_save(const char *manga, const char *chapter, Progress progress, int64_t session);
 void store_mark(const char *manga, const char *chapter, bool read); // starts over
+
+// The user's choices. "" or 0 takes them back.
+void store_set_language(const char *manga, const char *language);
+void store_set_source(const char *manga, int64_t source);
+void store_choose(const char *manga, const char *chapter, int64_t offer);
+
+// For extractors: everything that one site has of a manga, in all languages.
+typedef struct {
+    const char *url; // of the chapter; tells it from the others
+    const char *title, *team, *language;
+    double number;
+} SiteChapter;
+
+typedef struct {
+    const char *site, *url; // of the manga; adds a source if it is new
+    const char *const *tags;
+    int tag_count;
+    const SiteChapter *chapters; // the best first, if there are several of one
+    int chapter_count;
+} SiteManga;
+
+// Replaces what was known from this source. Do not call it after a failed or
+// incomplete download: chapters that are missing count as gone.
+void store_sync(const char *manga, const SiteManga *found);
+// The pages of the chapter now come from this offer.
+void store_downloaded(const char *manga, const char *chapter, int64_t offer);
 
 int64_t store_now(void); // ms since 1970
 

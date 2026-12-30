@@ -1,11 +1,14 @@
 #include "library_view.h"
 #include "app.h"
+#include "language.h"
 #include "library.h"
+#include "settings.h"
 #include "text.h"
 #include "ui.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 // Logical units.
 #define MARGIN 28.0f
@@ -24,7 +27,39 @@ static struct {
     float height;
     int count, columns;
     float row;
+    Quad language; // the button
 } v = {.selected = -1, .columns = 1};
+
+// The language to read in, for every manga that has none of its own. Returns the
+// width of the button in the top right corner, whose right end is at x.
+static float draw_language(DrawList *list, float x, float offset)
+{
+    float s = list->scale;
+    const char *name = language_name(settings_get()->language);
+    float w = ui_menu_button_width("Language", name, s);
+    v.language = (Quad){.x = roundf(x - w), .y = roundf(26 * s) - offset, .w = w,
+                        .h = roundf(MENU_BUTTON * s)};
+    if (ui_menu_button(list, "Language", name, v.language.x, v.language.y))
+        ui_menu_open(v.language.x, v.language.y, w, v.language.h);
+    return w;
+}
+
+static void draw_menu(DrawList *list)
+{
+    MenuItem items[80];
+    int count = 0;
+    for (; ui_menu_is_open() && count < language_count && count < 80; count++)
+        items[count] = (MenuItem){
+            .text = languages[count].name,
+            .checked = strcmp(languages[count].code, settings_get()->language) == 0};
+    int chosen = ui_menu(list, items, count);
+    if (chosen < 0)
+        return;
+    Settings settings = *settings_get();
+    snprintf(settings.language, sizeof settings.language, "%s", languages[chosen].code);
+    settings_set(settings);
+    plat_request_redraw(); // the button has already been drawn
+}
 
 static void draw_message(DrawList *list, const Library *library)
 {
@@ -78,6 +113,8 @@ void library_view_draw(DrawList *list, float dt)
     Library *library = library_update();
     if (library->count == 0) {
         draw_message(list, library);
+        draw_language(list, (float)list->width - MARGIN * list->scale, 0);
+        draw_menu(list);
         v.count = 0;
         v.scroll = (Scroll){0};
         v.drawn = true;
@@ -116,15 +153,18 @@ void library_view_draw(DrawList *list, float dt)
 
     char count[48];
     snprintf(count, sizeof count, "%d manga", v.count);
+    float count_x = left + text_width("Library", 28 * s) + 14 * s;
+    float right = left + step_x * (float)v.columns - roundf(GAP * s);
+    right -= draw_language(list, right, offset);
     text_draw(list, "Library", left, 52 * s - offset, 28 * s, TEXT_BRIGHT, 0);
-    text_draw(list, count, left + text_width("Library", 28 * s) + 14 * s, 52 * s - offset, 14 * s,
-              TEXT_DIM, 0);
+    if (count_x + text_width(count, 14 * s) + 14 * s < right)
+        text_draw(list, count, count_x, 52 * s - offset, 14 * s, TEXT_DIM, 0);
 
     int first_row = (int)floorf((offset - top) / step);
     int last_row = (int)ceilf((offset - top + (float)list->height) / step);
     first_row = first_row < 0 ? 0 : first_row;
     last_row = last_row > rows ? rows : last_row;
-    if (ui.clicked)
+    if (ui.clicked && !ui_menu_is_open())
         v.selected = -1; // unless there is something under the pointer
     for (int i = first_row * v.columns; i < last_row * v.columns && i < v.count; i++) {
         float x = left + (float)(i % v.columns) * step_x;
@@ -137,6 +177,7 @@ void library_view_draw(DrawList *list, float dt)
         draw_card(list, &library->manga[i], i, x, y, w, h, dt);
     }
     ui_scroll_bar(list, &v.scroll, limit);
+    draw_menu(list);
 
     // Load what is visible, then one screen ahead; keep two screens around.
     int screen = (last_row - first_row + 1) * v.columns;
@@ -197,6 +238,10 @@ static void on_key(Key key)
         break;
     case KEY_BACK:
         v.selected = -1;
+        break;
+    case KEY_L:
+        if (v.scroll.position < HEADER)
+            ui_menu_open(v.language.x, v.language.y, v.language.w, v.language.h);
         break;
     case KEY_F5:
         v.selected = -1;

@@ -4,11 +4,14 @@
 #include "../src/book.h"
 #include "../src/cover.h"
 #include "../src/fs.h"
+#include "../src/language.h"
 #include "../src/library.h"
 #include "../src/picture.h"
 #include "../src/settings.h"
 #include "../src/render_cpu.h"
+#include "../src/store.h"
 #include "../src/thread.h"
+#include "../src/ui.h"
 
 #include <sqlite3.h>
 #include <stdio.h>
@@ -81,7 +84,7 @@ static Library *settle(void)
         for (int k = 0; k < library->count; k++)
             loading = loading || library->manga[k].state == MANGA_LOADING;
         Book *book = book_update();
-        loading = loading || (book->title && !book->progress_known) ||
+        loading = loading || (book->title && !book->listed) ||
                   (book->reading >= 0 && !book->pages_listed);
         for (int k = 0; k < book->page_count; k++)
             loading = loading || book->pages[k].state == PAGE_LOADING;
@@ -219,6 +222,45 @@ static void test_order(void)
     CHECK(!picture_is_supported("jpg") && !picture_is_supported(""));
 }
 
+static void test_offers(void)
+{
+    static const struct {
+        const char *name;
+        double number;
+    } names[] = {
+        {"Chapter 12", 12}, {"Chapter 12.5", 12.5}, {"012", 12}, {"Vol. 2 Ch. 7 - 100 men", 7},
+        {"Vol.03 Ch.010.5", 10.5}, {"Volume 3", -1}, {"Oneshot", -1}, {"", -1}, {"S2 - 14", 14},
+        {"5 - The end", 5}, {"Episode_9", 9}, {"c001", 1}, {"3.", 3}, {"v2 c", -1},
+        {"99999999999999999999999999999999999999999999999999", 1e31}, {"Ch", -1}, {"-1", 1},
+    };
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        if (chapter_number(names[i].name) != names[i].number) {
+            fprintf(stderr, "wrong number: %s\n", names[i].name);
+            CHECK(false);
+        }
+    }
+    // The folder made for a chapter is found again as that chapter.
+    for (int i = 0; i < 3000; i++) {
+        Offer offer = {.title = "", .number = i / 10.0};
+        char *folder = offer_folder(&offer);
+        CHECK(chapter_number(folder) == offer.number);
+        free(folder);
+    }
+    static const char *const titles[][2] = {
+        {"Side: a/b?", "Side_ a_b_"}, {"..", "Oneshot"}, {"../x", "_._x"}, {"", "Oneshot"},
+        {"End. ", "End"}, {" ", "Oneshot"},
+    };
+    for (size_t i = 0; i < sizeof titles / sizeof *titles; i++) {
+        char *folder = offer_folder(&(Offer){.title = titles[i][0], .number = -1});
+        CHECK(strcmp(folder, titles[i][1]) == 0);
+        free(folder);
+    }
+    CHECK(strcmp(language_name("en"), "English") == 0 && strcmp(language_name("xx"), "xx") == 0);
+    for (int i = 1; i < language_count; i++)
+        CHECK(strcmp(languages[i - 1].name, languages[i].name) < 0 &&
+              strlen(languages[i].code) < sizeof settings_get()->language);
+}
+
 enum { RED = 0xC00000, GREEN = 0x00C000, BLUE = 0x0000C0, YELLOW = 0xC0C000, PINK = 0xC000C0 };
 
 static void write_book(const char *folder)
@@ -262,7 +304,7 @@ static void test_options(void)
     press(KEY_2);
     press(KEY_HOME); // not where we left off
     settle();
-    CHECK(saved("view dual\ndirection left-to-right\n"));
+    CHECK(saved("view dual\ndirection left-to-right\nlanguage en\n"));
     CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
     CHECK(color_at(x - 2, y, RED) && color_at(x + 1, y, GREEN)); // no gap
     press(KEY_RIGHT);
@@ -276,7 +318,7 @@ static void test_options(void)
     press(KEY_HOME);
     press(KEY_D);
     settle();
-    CHECK(saved("view dual\ndirection right-to-left\n"));
+    CHECK(saved("view dual\ndirection right-to-left\nlanguage en\n"));
     CHECK(color_at(left, y, GREEN) && color_at(right, y, RED));
     press(KEY_S); // other pairs
     settle();
@@ -356,7 +398,7 @@ static void test_options(void)
     CHECK(color_at(x, y, GREEN) && !color_at(60, y, GREEN));
     press(KEY_D);
     settle();
-    CHECK(saved("view single\ndirection left-to-right\n"));
+    CHECK(saved("view single\ndirection left-to-right\nlanguage en\n"));
     press(KEY_BACK);
     settle();
 }
@@ -468,6 +510,235 @@ static int ask(const char *sql)
     return answer;
 }
 
+// The database as the first version of the program made it.
+static void write_old_database(const char *books)
+{
+    ask("CREATE TABLE library(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE)");
+    ask("CREATE TABLE manga(id INTEGER PRIMARY KEY,"
+        " library INTEGER NOT NULL REFERENCES library ON DELETE CASCADE,"
+        " name TEXT NOT NULL, UNIQUE(library, name))");
+    ask("CREATE TABLE chapter(id INTEGER PRIMARY KEY,"
+        " manga INTEGER NOT NULL REFERENCES manga ON DELETE CASCADE, name TEXT NOT NULL,"
+        " page INTEGER NOT NULL DEFAULT 0, place REAL NOT NULL DEFAULT 0,"
+        " read INTEGER NOT NULL DEFAULT 0, last_read INTEGER NOT NULL DEFAULT 0,"
+        " UNIQUE(manga, name))");
+    ask("CREATE TABLE history(chapter INTEGER NOT NULL REFERENCES chapter ON DELETE CASCADE,"
+        " started INTEGER NOT NULL, ended INTEGER NOT NULL,"
+        " PRIMARY KEY(chapter, started)) WITHOUT ROWID");
+    char sql[400], *full = fs_absolute(books);
+    snprintf(sql, sizeof sql, "INSERT INTO library VALUES(1, '%s')", full);
+    ask(sql);
+    free(full);
+    ask("INSERT INTO manga VALUES(1, 1, 'B 2')");
+    ask("INSERT INTO chapter VALUES(1, 1, 'Chapter 1', 1, 0.0, 0, 1234)");
+    ask("INSERT INTO chapter VALUES(2, 1, 'Chapter 2', 0, 0.0, 1, 1000)");
+    ask("INSERT INTO history VALUES(1, 1200, 1234)");
+    ask("PRAGMA user_version = 1");
+}
+
+static Chapter *chapter_called(const char *title)
+{
+    Book *book = book_update();
+    for (int i = 0; i < book->chapter_count; i++)
+        if (strcmp(book->chapters[i].title, title) == 0)
+            return &book->chapters[i];
+    return NULL;
+}
+
+static const char *site_of(const Chapter *chapter)
+{
+    return chapter && chapter->offer ? book_update()->stored.sources[chapter->offer->source].site
+                                     : "";
+}
+
+static void pick(Key menu, Key move, int times)
+{
+    press(menu);
+    draw();
+    CHECK(ui_menu_is_open());
+    for (int i = 0; i < times; i++)
+        press(move);
+    press(KEY_ENTER);
+    settle();
+    CHECK(!ui_menu_is_open());
+}
+
+// Two sites that both have the manga "B 2", which is on disk with chapters 1 and 2.
+static void test_sources(void)
+{
+    Book *book = book_update();
+    press(KEY_HOME);
+    settle();
+    app_show_manga("B 2");
+    settle();
+    CHECK(book->stored.source_count == 0 && book->source == -1 && book->chapter_count == 2);
+    press(KEY_S); // nothing to choose from
+    CHECK(!ui_menu_is_open());
+    // From the old database.
+    CHECK(book->chapters[0].progress.page == 1 && book->chapters[0].progress.last_read == 1234);
+    CHECK(book->chapters[1].progress.read);
+
+    static const SiteChapter first[] = {
+        {"a/1", "Start", "Team A", "en", 1},   {"a/2", "", "Team A", "en", 2},
+        {"a/3", "Three", "Team A", "en", 3},   {"a/3b", "Three", "Team B", "en", 3},
+        {"a/3.5", "Half", "", "en", 3.5},      {"a/x", "Extra", "", "en", -1},
+        {"a/1s", "Uno", "", "es", 1},          {"a/9s", "Nueve", "", "es", 9},
+    };
+    static const SiteChapter second[] = {
+        {"b/3", "The third", "", "en", 3},
+        {"b/4", "Four", "", "en", 4},
+        {"b/x", "Extra", "", "en", -1},
+        {"b/9", "Nueve", "", "es", 9},
+    };
+    static const char *const tags_a[] = {"Romance", "Action", "Comedy"};
+    static const char *const tags_b[] = {"action", "Drama"};
+    SiteManga a = {"Site A", "https://a.example/b2", tags_a, 3, first, 8};
+    SiteManga other = {"Site B", "https://b.example/b2", tags_b, 2, second, 4};
+    store_sync("B 2", &a);
+    store_sync("B 2", &other);
+    press(KEY_F5);
+    settle();
+
+    // Tags of both, each once.
+    CHECK(book->stored.tag_count == 4 && strcmp(book->stored.tags[0], "Action") == 0 &&
+          strcmp(book->stored.tags[3], "Romance") == 0);
+    // The folders are still there, in between what the sites have.
+    CHECK(book->stored.source_count == 2 && book->source == 0);
+    CHECK(book->chapter_count == 6);
+    static const char *const titles[] = {"Chapter 1", "Chapter 2", "Chapter 3: Three",
+                                         "Chapter 3.5: Half", "Chapter 4: Four", "Extra"};
+    for (int i = 0; i < 6; i++) {
+        CHECK(strcmp(book->chapters[i].title, titles[i]) == 0);
+        CHECK((book->chapters[i].path != NULL) == (i < 2));
+    }
+    CHECK(!book->chapters[0].offer && book->chapters[0].offer_count == 1); // not from a site
+    CHECK(book->chapters[0].progress.page == 1 && book->chapters[1].progress.read);
+    CHECK(book->chapters[2].offer_count == 3);
+    CHECK(strcmp(site_of(&book->chapters[2]), "Site A") == 0);
+    CHECK(strcmp(book->chapters[2].offer->team, "Team A") == 0);
+    CHECK(strcmp(site_of(chapter_called("Chapter 4: Four")), "Site B") == 0); // fills the gap
+
+    // The other site first, where it has the chapter.
+    pick(KEY_S, KEY_DOWN, 1);
+    CHECK(book->source == 1 && book->chapter_count == 6);
+    CHECK(strcmp(site_of(chapter_called("Chapter 3: The third")), "Site B") == 0);
+    CHECK(strcmp(site_of(chapter_called("Chapter 3.5: Half")), "Site A") == 0);
+    CHECK(strcmp(site_of(chapter_called("Extra")), "Site B") == 0);
+
+    // One chapter from elsewhere, chosen with the pointer: its button, then the
+    // third entry, which is Team A.
+    const float row_y = 72 + 72 + 30 + 6 + 30 + 16 + 12 + 2 * 44 + 22, button_x = 720;
+    app_event(&(Event){.type = EVENT_POINTER, .x = button_x, .y = row_y});
+    draw();
+    click_at(button_x, row_y);
+    draw();
+    CHECK(ui_menu_is_open() && book->reading == -1);
+    const float item_y = row_y + 16 + 4 + 6 + 2 * 32 + 16;
+    app_event(&(Event){.type = EVENT_POINTER, .x = button_x, .y = item_y});
+    draw();
+    click_at(button_x, item_y);
+    settle();
+    CHECK(!ui_menu_is_open() && book->reading == -1);
+    CHECK(strcmp(site_of(chapter_called("Chapter 3: Three")), "Site A") == 0);
+    // A click next to a menu only closes it.
+    press(KEY_L);
+    draw();
+    click_at(850, row_y - 88);
+    settle();
+    CHECK(!ui_menu_is_open() && book->reading == -1);
+    press(KEY_L);
+    draw();
+    press(KEY_BACK);
+    settle();
+    CHECK(!ui_menu_is_open() && book->title);
+
+    // All of that is remembered.
+    press(KEY_F5);
+    settle();
+    CHECK(book->source == 1 && strcmp(site_of(chapter_called("Chapter 3: Three")), "Site A") == 0);
+    CHECK(chapter_called("Chapter 3: Three")->offers[1] == chapter_called("Chapter 3: Three")->offer);
+
+    // Another language, for this manga only.
+    CHECK(book->stored.language_count == 2 && book->stored.languages[0].chapters == 6 &&
+          book->stored.languages[1].chapters == 2);
+    pick(KEY_L, KEY_END, 1);
+    CHECK(strcmp(book->language, "es") == 0 && strcmp(settings_get()->language, "en") == 0);
+    CHECK(book->chapter_count == 3 && chapter_called("Chapter 9: Nueve"));
+    CHECK(strcmp(site_of(chapter_called("Chapter 9: Nueve")), "Site B") == 0);
+    press(KEY_F5);
+    settle();
+    CHECK(book->chapter_count == 3 && strcmp(book->language, "es") == 0);
+    pick(KEY_L, KEY_HOME, 1);
+    CHECK(book->chapter_count == 6 && strcmp(book->language, "en") == 0);
+
+    // Chapters that are not there cannot be read, and are not skipped either.
+    press(KEY_END);
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->reading == -1);
+    book_mark(2, true);
+    CHECK(book->chapters[2].progress.read);
+    press(KEY_HOME);
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->reading == 1);
+    press(KEY_RIGHT);
+    settle();
+    CHECK(book->reading == 1);
+    press(KEY_BACK);
+    settle();
+
+    // Site A no longer lists chapter 3, renames another, and loses a tag.
+    static const SiteChapter later[] = {
+        {"a/1", "Start", "Team A", "en", 1},
+        {"a/3.5", "Half way", "", "en", 3.5},
+    };
+    store_downloaded("B 2", "Chapter 2", book->stored.offers[1].id);
+    store_sync("B 2", &(SiteManga){"Site A", "https://a.example/b2", tags_a, 1, later, 2});
+    press(KEY_F5);
+    settle();
+    CHECK(book->stored.tag_count == 3 && book->stored.source_count == 2);
+    CHECK(strcmp(site_of(chapter_called("Chapter 3: The third")), "Site B") == 0);
+    CHECK(chapter_called("Chapter 3: The third")->progress.read);
+    CHECK(chapter_called("Chapter 3.5: Half way"));
+    // What was downloaded keeps its source all the same.
+    CHECK(strcmp(site_of(&book->chapters[1]), "Site A") == 0 && book->chapters[1].path);
+
+    // Back again: so is the user's choice.
+    store_sync("B 2", &a);
+    press(KEY_F5);
+    settle();
+    CHECK(strcmp(site_of(chapter_called("Chapter 3: Three")), "Site A") == 0);
+    press(KEY_BACK);
+    settle();
+
+    // The usual language, for manga without their own.
+    press(KEY_L);
+    draw();
+    while (strcmp(settings_get()->language, "es") != 0) {
+        CHECK(ui_menu_is_open());
+        press(KEY_DOWN);
+        press(KEY_ENTER);
+        draw();
+        press(KEY_L);
+        draw();
+    }
+    press(KEY_BACK);
+    settle();
+    app_show_manga("B 2");
+    settle();
+    CHECK(book->chapter_count == 3 && !book->stored.language[0]);
+    press(KEY_BACK);
+    settings_set((Settings){0});
+    settle();
+    CHECK(strcmp(settings_get()->language, "en") == 0);
+
+    CHECK(ask("SELECT count(*) FROM pragma_foreign_key_check") == 0);
+    CHECK(ask("SELECT count(*) FROM offer") == 12);
+    CHECK(ask("PRAGMA user_version") == 2);
+}
+
 static void open_first(void)
 {
     settle();
@@ -513,7 +784,7 @@ static void test_restart(const char *books)
     ask("PRAGMA user_version = 999");
     app_start(books);
     open_first();
-    CHECK(book->progress_known && !book->chapters[2].progress.read);
+    CHECK(!book->chapters[2].progress.read);
     press(KEY_ENTER);
     settle();
     app_stop();
@@ -526,7 +797,7 @@ static void test_restart(const char *books)
     CHECK(fs_write(path, junk, sizeof junk));
     app_start(books);
     open_first();
-    CHECK(book->progress_known && !book->chapters[2].progress.read);
+    CHECK(!book->chapters[2].progress.read);
     press(KEY_HOME);
     press(KEY_ENTER);
     settle();
@@ -691,6 +962,7 @@ static void test_reading(const char *folder)
 int main(void)
 {
     test_order();
+    test_offers();
 
     char root[64];
     snprintf(root, sizeof root, "app-test-%llx", (unsigned long long)time(NULL));
@@ -718,6 +990,10 @@ int main(void)
     CHECK(fs_write(inside(books, "E broken/1.jpg"), "\xFF\xD8\xFF not a picture", 18));
     CHECK(fs_write(inside(books, "not a folder.txt"), "x", 1));
 
+    char *data = fs_data_dir();
+    fs_make_dirs(data);
+    free(data);
+    write_old_database(books);
     app_start(books);
     Library *library = settle();
     CHECK(library->state == LIBRARY_READY);
@@ -751,6 +1027,8 @@ int main(void)
     CHECK(color_at(WIDTH / 2, HEIGHT / 2, 0x0000C0));
     press(KEY_BACK);
     press(KEY_BACK);
+
+    test_sources();
 
     char *book = fs_join(books, "A book");
     write_book(book);

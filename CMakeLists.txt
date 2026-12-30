@@ -53,8 +53,10 @@ set(app_sources
   src/detail_view.c
   src/draw.c
   src/fs.c
+  src/language.c
   src/library.c
   src/library_view.c
+  src/offer.c
   src/picture.c
   src/reader_view.c
   src/render_cpu.c
@@ -147,6 +149,11 @@ endif()
 
 option(MANGA_EXPERIMENTS "Build the prototypes in experiments/" OFF)
 if(MANGA_EXPERIMENTS)
+  add_executable(demo_sources experiments/demo_sources.c src/fs.c src/offer.c src/store.c)
+  target_link_libraries(demo_sources PRIVATE Threads::Threads sqlite3)
+  if(UNIX)
+    target_link_libraries(demo_sources PRIVATE m)
+  endif()
   get_target_property(present_sources manga-reader SOURCES)
   list(FILTER present_sources INCLUDE REGEX "present_|wayland_shm")
   get_target_property(present_libraries manga-reader LINK_LIBRARIES)

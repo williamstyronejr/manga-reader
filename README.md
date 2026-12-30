@@ -32,7 +32,8 @@ the back button of the mouse go back.
 | Ctrl + wheel, `+` `-` `0` | | zoom; drag to move around |
 | `1` `2` `3` | | single page, dual pages, or one long strip |
 | `D` | | direction: left to right, or right to left |
-| `S` | | dual pages: move on by one, if the wrong two are together |
+| `S` | chapters: choose the source | dual pages: move on by one, if the wrong two are together |
+| `L` | choose the language | |
 | F5 | look for changes | |
 
 The view and the direction can also be changed in the bar that appears at the top
@@ -46,6 +47,25 @@ the button that shows up in its row, changes that by hand.
 
 After the last page comes the next chapter. Pages much taller than wide (webtoons)
 fill the width and scroll in every view.
+
+### Languages and sources
+
+A manga can be linked to several websites, its sources. There is no way to add one
+yet; that comes with downloading. This is how they work:
+
+- The language to read in is chosen in the library. A manga can have its own, which
+  is chosen above its chapters.
+- The list shows the chapters on disk together with those that the sources have in
+  that language. The same chapter on several sites is one entry; what tells is the
+  number. Folders are matched by the number in their name.
+- Each manga has one preferred source. Chapters it lacks come from the others. A
+  single chapter can be set to another source, or another team, by clicking the name
+  of the site in its row.
+- Chapters on disk keep the source they were downloaded from.
+- Tags of all sources are put together.
+
+To try it with made-up websites, build with `-DMANGA_EXPERIMENTS=ON` and run
+`demo_sources <library folder>`.
 
 Pages can be JPEG, PNG, WebP, BMP or GIF; of moving pictures only the first image of
 a GIF is shown.
@@ -88,9 +108,11 @@ CPU. `--cpu` forces that.
 | `src/library_view.c` | The library screen |
 | `src/detail_view.c` | The screen with the chapters of a manga |
 | `src/reader_view.c` | The screen that shows pages |
-| `src/ui.c` | What the screens share: colors, animation, scrolling |
+| `src/ui.c` | What the screens share: colors, animation, scrolling, menus |
 | `src/library.c` | Finds manga and loads covers on background threads |
-| `src/store.c` | The database with what the user has read |
+| `src/store.c` | The database: progress, sources, tags, choices. Extractors hand over what they find with `store_sync` |
+| `src/offer.c` | Chapters on websites: matching and choosing them |
+| `src/language.c` | Names of languages |
 | `src/settings.c` | What the user has chosen, kept in the config folder |
 | `src/book.c` | Lists chapters and loads pages of the open manga in the background |
 | `src/cover.c` | Makes covers, keeps small copies in the cache folder |
@@ -114,7 +136,7 @@ To move a system to Vulkan, Metal or Direct3D, add a renderer next to
 
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Reading progress (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
+| Reading progress, sources, tags (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
 | Settings (`settings.txt`) | `~/.config/manga-reader` | the same | `%APPDATA%\manga-reader` |
 | Covers, safe to delete | `~/.cache/manga-reader` | `~/Library/Caches/manga-reader` | `%LOCALAPPDATA%\manga-reader\cache` |
 
