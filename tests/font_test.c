@@ -21,7 +21,7 @@ static bool show(uint32_t letter)
         if (start < 0 || !stbtt_InitFont(&font, file.data, start) ||
             !stbtt_FindGlyphIndex(&font, (int)letter))
             continue;
-        int w, h, x, y;
+        int w = 0, h = 0, x, y;
         unsigned char *pixels = stbtt_GetCodepointBitmap(
             &font, 0, stbtt_ScaleForMappingEmToPixels(&font, 24), (int)letter, &w, &h, &x, &y);
         printf("U+%04X: attempt %d, font %d in the file, %dx%d\n", (unsigned)letter, i,
