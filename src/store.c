@@ -531,10 +531,12 @@ static StoredManga read_manga(sqlite3 *db, const char *library, const Job *job)
     return manga;
 }
 
-static bool folder_exists(const char *library, const char *manga, const char *chapter)
+// Goes by the path that the program was given: on Windows the absolute one, by which the
+// database knows the library, does not work with a / after it.
+static bool folder_exists(const char *manga, const char *chapter)
 {
     uint64_t size, modified;
-    char *folder = fs_join(library, manga);
+    char *folder = fs_join(st.library, manga);
     char *path = folder && chapter ? fs_join(folder, chapter) : folder;
     bool found = path && fs_stat(path, &size, &modified);
     if (path != folder)
@@ -573,11 +575,11 @@ static StoredDownloads read_downloads(sqlite3 *db, const char *library)
     for (int i = 0; i < all.count; i++) {
         const StoredDownload *d = &all.items[i];
         // The user has deleted this manga, or the disk is not there. It must not come back.
-        if (!folder_exists(library, d->manga, NULL))
+        if (!folder_exists(d->manga, NULL))
             continue;
         // Folders of chapters only appear once they are complete, so the program must have
         // ended before it could take note of this one.
-        if (folder_exists(library, d->manga, d->chapter)) {
+        if (folder_exists(d->manga, d->chapter)) {
             Job *job = new_job(DOWNLOADED, d->manga, d->chapter);
             if (job) {
                 job->id = d->offer;
