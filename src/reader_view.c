@@ -1,0 +1,749 @@
+#include "reader_view.h"
+#include "app.h"
+#include "book.h"
+#include "detail_view.h"
+#include "settings.h"
+#include "text.h"
+#include "ui.h"
+
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+// Logical units.
+#define BAR 48.0f
+#define STEP 120.0f       // one press of an arrow key
+#define STRIP_WIDTH 800.0f
+#define DRAG_START 6.0f   // less movement than this is a click
+#define PUSH 150.0f       // how far a finger scrolls past the edge to turn the page
+
+#define STRIP_SHAPE 2.5f  // height by width from which a single page is a strip to scroll
+#define USUAL_SHAPE 1.5f  // height by width of a page that has yet to load
+#define MAX_ZOOM 8.0f
+#define MIN_STRIP_ZOOM 0.3f
+#define FINGER_PAUSE_NS 150000000u // without scrolling: the next one is a new gesture
+#define EDGE_PAUSE_NS 250000000u // rest needed at the edge before scrolling on turns the page
+
+// What is on screen is called the sheet: a page, two pages side by side, or, as a
+// strip, all pages of the chapter. Positions on it are in pixels of the page, or,
+// for a strip, in widths of the strip, so that they stay right when the size of
+// the window or the zoom changes.
+static struct {
+    int page;     // where the sheet starts; may be past the end until the pages are
+                  // known. For a strip, the page at the top of the window.
+    bool ending;  // the sheet was reached going backwards: `page` is the last page on
+                  // it, and it starts at the bottom
+    bool alone;   // show no second page next to this one
+    bool placed;  // x and y are right for this sheet
+    float zoom;   // 1: the sheet fits the window, or its width if it scrolls
+    float x, y, target_y; // top left corner of the window; y moves to target_y
+    float shape;          // strip: height by width of pages that have yet to load
+    float top_shape;      // strip: what that was for `page`, 0 if unknown
+
+    // How visible the title bar and the page number are. They fade below 1.
+    float bar, note;
+    const char *message; // shown instead of the page number
+
+    bool pressed, dragged;
+    float press_x, press_y, drag_x, drag_y; // physical pixels
+    float push;         // see PUSH
+    bool turned;        // by this finger gesture
+    uint64_t last_push;
+    uint64_t last_move; // when the sheet was last scrolled
+
+    // From the last frame, for events.
+    float s, window_w, window_h;
+    int first, last;             // pages on screen
+    float fit, scale;            // screen pixels per position, without and with zoom
+    float limit_x, min_y, max_y; // bounds of x and y
+    float left, top;             // of the sheet on screen
+} v;
+
+static void show_page(int page, bool ending)
+{
+    v.page = v.first = v.last = page;
+    v.ending = ending;
+    v.alone = v.placed = false;
+    v.top_shape = 0;
+    v.limit_x = v.min_y = v.max_y = 0;
+    v.scale = 0;
+    v.note = 2;
+    v.message = NULL;
+}
+
+void reader_view_open(int chapter)
+{
+    memset(&v, 0, sizeof v);
+    v.zoom = 1;
+    v.shape = USUAL_SHAPE;
+    book_read(chapter);
+    show_page(0, false);
+    v.bar = 3;
+}
+
+static float between(float value, float low, float high)
+{
+    return fmaxf(low, fminf(value, high));
+}
+
+// ---------------------------------------------------------------- Drawing pages
+
+static bool settled(const Page *page)
+{
+    return page->state == PAGE_LOADED || page->state == PAGE_BROKEN;
+}
+
+// Fills the box with the page, or with something in its place. The box must be
+// in whole pixels, so that neighbours meet without a seam.
+static void draw_page(DrawList *list, Book *book, int index, float x, float y, float w, float h)
+{
+    Page *page = &book->pages[index];
+    float s = v.s, middle = y + h / 2;
+    if (page->state == PAGE_BROKEN) {
+        const char *text = "This page cannot be shown";
+        float room = w - 24 * s, text_w = fminf(text_width(text, 18 * s), room);
+        float name_w = fminf(text_width(page->name, 13 * s), room);
+        text_draw(list, text, x + (w - text_w) / 2, middle - 8 * s, 18 * s, TEXT_NORMAL, room);
+        text_draw(list, page->name, x + (w - name_w) / 2, middle + 18 * s, 13 * s, TEXT_DIM, room);
+    } else if (page->state != PAGE_LOADED) {
+        char number[16];
+        snprintf(number, sizeof number, "%d", index + 1);
+        text_draw(list, number, x + (w - text_width(number, 56 * s)) / 2, middle + 20 * s, 56 * s,
+                  TEXT_FAINT, 0);
+    }
+    int row = 0;
+    for (int i = 0; i < page->part_count; i++) {
+        Image *part = &page->parts[i];
+        float top = y + roundf(h * (float)row / (float)page->height);
+        row += part->height;
+        float bottom = y + roundf(h * (float)row / (float)page->height);
+        draw_prepare(list, part);
+        draw_quad(list, (Quad){.x = x, .y = top, .w = w, .h = bottom - top,
+                               .color = 0xFF000000, .kind = QUAD_IMAGE, .image = part});
+    }
+}
+
+// Gives the GPU the pages around first and last ahead of time, nearest first.
+static void prepare(DrawList *list, Book *book, int first, int last, int before, int after)
+{
+    for (int i = 1; i <= before || i <= after; i++) {
+        int near[] = {i <= after ? last + i : -1, i <= before ? first - i : -1};
+        for (int k = 0; k < 2; k++)
+            if (near[k] >= 0 && near[k] < book->page_count)
+                for (int part = 0; part < book->pages[near[k]].part_count; part++)
+                    draw_prepare(list, &book->pages[near[k]].parts[part]);
+    }
+}
+
+// Moves x and y towards where they should be, within the bounds.
+static void move(float dt)
+{
+    v.x = between(v.x, 0, v.limit_x);
+    v.target_y = between(v.target_y, v.min_y, v.max_y);
+    v.y = ui_approach(v.y, v.target_y, 18, dt, 0.4f / v.scale);
+    v.y = between(v.y, v.min_y, v.max_y);
+}
+
+// Reading starts on the right if that is the direction.
+static float start_x(void)
+{
+    return settings_get()->right_to_left ? v.limit_x : 0;
+}
+
+// Wide pages are usually two pages already, and strips do not fit next to others.
+static bool goes_alone(const Page *page)
+{
+    return page->state != PAGE_LOADED || page->width > page->height ||
+           (float)page->height > (float)page->width * STRIP_SHAPE;
+}
+
+static void draw_sheet(DrawList *list, Book *book, float dt)
+{
+    bool dual = settings_get()->view == VIEW_DUAL;
+    int first = v.page, last = v.page;
+    if (dual && v.ending && first > 0)
+        first--;
+    else if (dual && !v.ending && !v.alone && last + 1 < book->page_count)
+        last++;
+    int before = dual ? 2 : 1, after = 2;
+    book_want(first, last, before, after);
+
+    // Whether two pages go together only shows once both are there.
+    if (!settled(&book->pages[first]) || !settled(&book->pages[last])) {
+        v.first = first;
+        v.last = last;
+        draw_page(list, book, first, 0, 0, v.window_w, v.window_h);
+        return;
+    }
+    if (first < last && (goes_alone(&book->pages[first]) || goes_alone(&book->pages[last])))
+        first = last = v.page;
+    if (dual && v.ending) {
+        // From now on this is a sheet like any other. A page that is alone has to
+        // stay so, because the one after it was on the sheet we came from.
+        v.page = first;
+        v.alone = first == last;
+    }
+    v.first = first;
+    v.last = last;
+    if (book->pages[first].state == PAGE_BROKEN) { // alone, then
+        draw_page(list, book, first, 0, 0, v.window_w, v.window_h);
+        v.ending = false;
+        return;
+    }
+
+    // Two pages get the same height.
+    const Page *a = &book->pages[first], *b = &book->pages[last];
+    float h = (float)(a->height > b->height ? a->height : b->height);
+    float a_w = (float)a->width * h / (float)a->height;
+    float b_w = first < last ? (float)b->width * h / (float)b->height : 0;
+    float w = a_w + b_w;
+    v.fit = v.window_w / w;
+    if (h > w * STRIP_SHAPE)
+        v.fit = fminf(v.fit, STRIP_WIDTH * v.s / w);
+    else
+        v.fit = fminf(v.fit, v.window_h / h);
+    v.scale = v.fit * v.zoom;
+    v.limit_x = fmaxf(w - v.window_w / v.scale, 0);
+    v.min_y = 0;
+    v.max_y = fmaxf(h - v.window_h / v.scale, 0);
+    if (!v.placed) {
+        v.x = start_x();
+        v.y = v.target_y = v.ending ? v.max_y : 0;
+        v.placed = true;
+        v.ending = false;
+    }
+    move(dt);
+
+    a_w = roundf(a_w * v.scale);
+    b_w = roundf(b_w * v.scale);
+    h = roundf(h * v.scale);
+    v.left = v.limit_x > 0 ? roundf(-v.x * v.scale) : roundf((v.window_w - a_w - b_w) / 2);
+    v.top = v.max_y > 0 ? roundf(-v.y * v.scale) : roundf((v.window_h - h) / 2);
+    bool swap = settings_get()->right_to_left;
+    draw_page(list, book, first, v.left + (swap ? b_w : 0), v.top, a_w, h);
+    if (first < last)
+        draw_page(list, book, last, v.left + (swap ? 0 : a_w), v.top, b_w, h);
+    prepare(list, book, first, last, before, after);
+}
+
+// ---------------------------------------------------------------- Drawing the strip
+
+// Height by width.
+static float shape_of(const Book *book, int index)
+{
+    const Page *page = &book->pages[index];
+    return page->state == PAGE_LOADED ? (float)page->height / (float)page->width : v.shape;
+}
+
+// Makes another page the one that y counts from.
+static void count_from(const Book *book, int page)
+{
+    float moved = 0;
+    for (; v.page < page; v.page++)
+        moved -= shape_of(book, v.page);
+    for (; v.page > page; v.page--)
+        moved += shape_of(book, v.page - 1);
+    v.y += moved;
+    v.target_y += moved;
+    v.min_y += moved;
+    v.max_y += moved;
+}
+
+static void draw_strip(DrawList *list, Book *book, float dt)
+{
+    int count = book->page_count;
+    v.fit = fminf(v.window_w, STRIP_WIDTH * v.s);
+    v.scale = v.fit * v.zoom;
+    v.limit_x = fmaxf(1 - v.window_w / v.scale, 0);
+    float window = v.window_h / v.scale;
+
+    if (!v.placed && v.ending) {
+        v.page = count - 1;
+        v.top_shape = 0;
+    }
+    // A page that has just loaded may be higher or lower than expected. Stay at
+    // the same place in it.
+    float shape = shape_of(book, v.page);
+    if (v.top_shape > 0 && v.y > 0 && shape != v.top_shape) {
+        float moved = v.y * (shape / v.top_shape - 1);
+        v.y += moved;
+        v.target_y += moved;
+    }
+    v.min_y = v.max_y = 0;
+    for (int i = 0; i < count; i++)
+        *(i < v.page ? &v.min_y : &v.max_y) += shape_of(book, i) * (i < v.page ? -1.0f : 1.0f);
+    v.max_y = fmaxf(v.max_y - window, v.min_y);
+    if (!v.placed) {
+        v.x = start_x();
+        v.y = v.target_y = v.ending ? v.max_y : fminf(0, v.max_y);
+        v.placed = !v.ending; // see below
+    }
+    move(dt);
+
+    int top = v.page;
+    float edge = 0;
+    while (top > 0 && v.y < edge)
+        edge -= shape_of(book, --top);
+    while (top < count - 1 && v.y >= edge + shape_of(book, top))
+        edge += shape_of(book, top++);
+    count_from(book, top);
+    v.top_shape = shape_of(book, v.page);
+
+    // Load what is visible, two screens ahead and one back.
+    int last = v.page, before = 1, after = 1;
+    float bottom = shape_of(book, last) - v.y;
+    while (last < count - 1 && bottom < window)
+        bottom += shape_of(book, ++last);
+    for (float end = bottom; last + after < count - 1 && end < 3 * window; after++)
+        end += shape_of(book, last + after);
+    for (float start = -v.y; v.page - before > 0 && start > -window; before++)
+        start -= shape_of(book, v.page - before);
+    v.first = v.page;
+    v.last = last;
+    book_want(v.page, last, before, after);
+
+    float w = roundf(v.scale);
+    v.left = v.limit_x > 0 ? roundf(-v.x * v.scale) : roundf((v.window_w - w) / 2);
+    v.top = roundf(-v.y * v.scale);
+    float position = -v.y, y = v.top;
+    bool ready = true;
+    for (int i = v.page; i <= last; i++) {
+        position += shape_of(book, i);
+        float next = roundf(position * v.scale);
+        draw_page(list, book, i, v.left, y, w, next - y);
+        y = next;
+        ready = ready && settled(&book->pages[i]);
+        if (book->pages[i].state == PAGE_LOADED)
+            v.shape = shape_of(book, i); // the best guess for the next pages
+    }
+    prepare(list, book, v.page, last, before, after);
+    // The end only stays where it is once the height of these pages is known.
+    if (ready && !v.placed) {
+        v.placed = true;
+        v.ending = false;
+    }
+}
+
+// Is there nothing left to scroll to? The target counts, not where we are.
+static bool at_edge(float direction)
+{
+    float edge = direction > 0 ? v.max_y : v.min_y;
+    return v.scale <= 0 || fabsf(edge - v.target_y) * v.scale < 1;
+}
+
+// The page in the middle of the window.
+static int current_page(const Book *book)
+{
+    if (settings_get()->view != VIEW_STRIP || !v.placed || v.scale <= 0)
+        return v.first;
+    if (v.max_y > v.min_y && at_edge(1))
+        return v.last; // may be too low to ever reach the middle
+    int page = v.page;
+    float middle = v.y + v.window_h / v.scale / 2;
+    for (; page < book->page_count - 1 && middle > shape_of(book, page); page++)
+        middle -= shape_of(book, page);
+    return page;
+}
+
+// ---------------------------------------------------------------- Options
+
+static void change(Settings settings)
+{
+    Book *book = book_update();
+    int page = book->page_count ? current_page(book) : 0;
+    settings_set(settings);
+    if (v.zoom < 1)
+        v.zoom = 1;
+    show_page(page, false);
+    v.bar = 2;
+}
+
+static void set_view(ReaderView view)
+{
+    Settings settings = *settings_get();
+    if (settings.view == view)
+        return;
+    settings.view = view;
+    change(settings);
+}
+
+static void turn_around(void)
+{
+    Settings settings = *settings_get();
+    settings.right_to_left = !settings.right_to_left;
+    change(settings);
+}
+
+// Back to the list of chapters, at the one that was being read.
+static void leave(void)
+{
+    detail_view_select(book_update()->reading);
+    app_show_manga(NULL);
+}
+
+// ---------------------------------------------------------------- Title bar
+
+// Its right end is at x, which moves to its left end. Returns whether it was clicked.
+static bool button(DrawList *list, const char *text, float *x, bool on, float opacity, bool live)
+{
+    float s = v.s, w = roundf(text_width(text, 13 * s) + 20 * s), h = 30 * s;
+    float y = (BAR * s - h) / 2;
+    *x -= w;
+    bool hover = ui_hover(*x, 0, w, BAR * s);
+    if (on || hover)
+        draw_quad(list, (Quad){.x = *x, .y = y, .w = w, .h = h, .radius = 7 * s,
+                               .color = ui_opacity(on ? ACCENT : 0x3A3A46, opacity)});
+    text_draw(list, text, *x + 10 * s, ui_baseline(y, h, 13 * s), 13 * s,
+              ui_opacity(on ? BACKGROUND : hover ? TEXT_BRIGHT : TEXT_NORMAL, opacity), 0);
+    return live && ui_clicked(*x, 0, w, BAR * s);
+}
+
+static void draw_title_bar(DrawList *list, const Book *book, float dt)
+{
+    float s = v.s, h = BAR * s;
+    bool live = v.bar > 0; // nobody clicks a button that cannot be seen
+    if (ui_hover(0, 0, v.window_w, h)) {
+        v.bar = fmaxf(v.bar, 1.2f);
+    } else if (v.bar > 0) {
+        v.bar = fmaxf(v.bar - dt * 1.5f, 0);
+        ui.moving = true;
+    }
+    float opacity = fminf(v.bar, 1);
+    if (opacity <= 0)
+        return;
+    draw_quad(list, (Quad){.w = v.window_w, .h = h,
+                           .color = ui_opacity(BACKGROUND, 0.94f * opacity)});
+
+    const Settings settings = *settings_get();
+    const char *back = "\xE2\x86\x90  Back";
+    float left = 10 * s + roundf(text_width(back, 13 * s) + 20 * s), right = v.window_w - 10 * s;
+    float x = left;
+    bool leaving = button(list, back, &x, false, opacity, live);
+
+    static const char *const views[] = {"Single", "Dual", "Strip"}; // by ReaderView
+    int view = -1;
+    for (int i = 2; i >= 0; i--, right -= 2 * s)
+        if (button(list, views[i], &right, settings.view == (ReaderView)i, opacity, live))
+            view = i;
+    bool turned = false;
+    if (settings.view != VIEW_STRIP) { // which only goes down
+        right -= 10 * s;
+        turned = button(list, settings.right_to_left ? "Right to left" : "Left to right", &right,
+                        false, opacity, live);
+    }
+
+    float room = right - left - 24 * s, baseline = ui_baseline(0, h, 14 * s);
+    const char *chapter = book->chapters[book->reading].title;
+    if (room > 40 * s) {
+        float chapter_w = fminf(text_width(chapter, 14 * s), room);
+        text_draw(list, chapter, left + 12 * s, baseline, 14 * s, ui_opacity(TEXT_BRIGHT, opacity),
+                  room);
+        room -= chapter_w + 14 * s;
+        if (room > 60 * s && strcmp(chapter, book->title) != 0)
+            text_draw(list, book->title, left + chapter_w + 26 * s, baseline, 14 * s,
+                      ui_opacity(TEXT_DIM, opacity), room);
+    }
+
+    // Last, because these change what was used above.
+    if (leaving)
+        leave();
+    else if (view >= 0)
+        set_view((ReaderView)view);
+    else if (turned)
+        turn_around();
+    if (view >= 0 || turned)
+        plat_request_redraw();
+}
+
+static void draw_note(DrawList *list, const Book *book, float dt)
+{
+    float s = v.s, opacity = fminf(fmaxf(v.note, v.bar), 1);
+    if (v.note > 0) {
+        v.note = fmaxf(v.note - dt * 1.5f, 0);
+        ui.moving = true;
+        if (v.note <= 0)
+            v.message = NULL;
+    }
+    if (opacity <= 0 || book->page_count == 0)
+        return;
+    char number[48];
+    int page = current_page(book);
+    if (settings_get()->view == VIEW_DUAL && v.first < v.last)
+        snprintf(number, sizeof number, "%d-%d / %d", page + 1, v.last + 1, book->page_count);
+    else
+        snprintf(number, sizeof number, "%d / %d", page + 1, book->page_count);
+    const char *text = v.message ? v.message : number;
+    float w = text_width(text, 13 * s) + 24 * s, h = 28 * s;
+    float x = roundf((v.window_w - w) / 2), y = v.window_h - h - 16 * s;
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2,
+                           .color = ui_opacity(BACKGROUND, 0.92f * opacity)});
+    text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s,
+              ui_opacity(TEXT_BRIGHT, opacity), 0);
+}
+
+void reader_view_draw(DrawList *list, float dt)
+{
+    list->background = 0x0C0C10;
+    Book *book = book_update();
+    if (book->reading < 0) {
+        app_show_manga(NULL);
+        return;
+    }
+    v.s = list->scale;
+    v.window_w = (float)list->width;
+    v.window_h = (float)list->height;
+
+    if (book->pages_listed && book->page_count == 0) {
+        ui_centered(list, "This chapter has no pages", v.window_h / 2, 18 * v.s, TEXT_NORMAL);
+    } else if (book->pages_listed) {
+        if (v.page >= book->page_count)
+            v.page = book->page_count - 1;
+        if (settings_get()->view == VIEW_STRIP)
+            draw_strip(list, book, dt);
+        else
+            draw_sheet(list, book, dt);
+    }
+    draw_note(list, book, dt);
+    draw_title_bar(list, book, dt); // may lead to another screen
+}
+
+// ---------------------------------------------------------------- Moving around
+
+static void turn_chapter(int step)
+{
+    Book *book = book_update();
+    int chapter = book->reading + step;
+    while (chapter >= 0 && chapter < book->chapter_count && book->chapters[chapter].pages == 0)
+        chapter += step;
+    if (chapter < 0 || chapter >= book->chapter_count) {
+        v.message = step > 0 ? "This was the last page" : "This is the first page";
+        v.note = 2.5f;
+        return;
+    }
+    book_read(chapter);
+    show_page(step > 0 ? 0 : INT_MAX, step < 0);
+    v.bar = 2.5f; // shows the name of the chapter
+}
+
+// In a strip, to the top of the next page, or of this one or the one before.
+static void turn_in_strip(const Book *book, int step)
+{
+    if (v.scale <= 0)
+        return; // not drawn yet
+    if (at_edge((float)step)) {
+        turn_chapter(step);
+        return;
+    }
+    float near = 1 / v.scale, top = 0;
+    int page = v.page;
+    while (page < book->page_count - 1 && top <= v.target_y + near)
+        top += shape_of(book, page++);
+    if (step > 0 && top <= v.target_y + near)
+        top = v.max_y; // the last page: to its end
+    while (step < 0 && page > 0 && top >= v.target_y - near)
+        top -= shape_of(book, --page);
+    v.target_y = between(top, v.min_y, v.max_y);
+    v.placed = true;
+    v.ending = false;
+    v.note = 2;
+    v.message = NULL;
+}
+
+static void turn(int step) // +1 or -1
+{
+    Book *book = book_update();
+    if (!book->pages_listed)
+        return;
+    int count = book->page_count;
+    if (settings_get()->view == VIEW_STRIP && count > 0) {
+        turn_in_strip(book, step);
+        return;
+    }
+    int from = step > 0 ? v.last : v.first;
+    int page = (from < count ? from : count - 1) + step;
+    if (page >= 0 && page < count)
+        show_page(page, step < 0);
+    else
+        turn_chapter(step);
+}
+
+// Down for positive amounts, in screen pixels. Turns the page at the edge.
+static void scroll(float amount)
+{
+    uint64_t now = plat_now_ns();
+    if (!at_edge(amount)) {
+        v.target_y = between(v.target_y + amount / v.scale, v.min_y, v.max_y);
+        v.placed = true;
+        v.ending = false;
+        v.last_move = now;
+    } else if (now - v.last_move > EDGE_PAUSE_NS) {
+        turn(amount > 0 ? 1 : -1);
+    } else {
+        v.last_move = now; // still the movement that got us here
+    }
+}
+
+// The same for a finger on a touchpad.
+static void scroll_smoothly(float amount)
+{
+    uint64_t now = plat_now_ns();
+    if (now - v.last_push > FINGER_PAUSE_NS) {
+        v.push = 0;
+        v.turned = false;
+    }
+    v.last_push = now;
+    if (v.turned)
+        return; // the rest of the gesture that turned the page
+    if (!at_edge(amount)) {
+        scroll(amount * v.s);
+        v.y = v.target_y;
+        v.push = 0;
+        return;
+    }
+    v.push += amount;
+    if (fabsf(v.push) >= PUSH) {
+        v.push = 0;
+        v.turned = true;
+        turn(amount > 0 ? 1 : -1);
+    }
+}
+
+// Keeps the point of the sheet that is at x, y on screen where it is.
+static void zoom(float factor, float x, float y)
+{
+    if (v.scale <= 0)
+        return;
+    float sheet_x = (x - v.left) / v.scale, sheet_y = (y - v.top) / v.scale;
+    float least = settings_get()->view == VIEW_STRIP ? MIN_STRIP_ZOOM : 1;
+    v.zoom = factor > 0 ? between(v.zoom * factor, least, MAX_ZOOM) : 1;
+    v.scale = v.fit * v.zoom;
+    v.x = sheet_x - x / v.scale; // cut down to the limits when drawing
+    v.y = v.target_y = sheet_y - y / v.scale;
+}
+
+static void on_key(Key key)
+{
+    float screen = v.window_h * 0.85f, step = STEP * v.s;
+    // In a strip, right is always onward.
+    bool turned = settings_get()->right_to_left && settings_get()->view != VIEW_STRIP;
+    switch (key) {
+    case KEY_RIGHT:
+        turn(turned ? -1 : 1);
+        break;
+    case KEY_LEFT:
+        turn(turned ? 1 : -1);
+        break;
+    case KEY_DOWN:
+        scroll(step);
+        break;
+    case KEY_UP:
+        scroll(-step);
+        break;
+    case KEY_PAGE_DOWN:
+        scroll(screen);
+        break;
+    case KEY_PAGE_UP:
+        scroll(-screen);
+        break;
+    case KEY_HOME:
+        show_page(0, false);
+        break;
+    case KEY_END:
+        show_page(INT_MAX, true);
+        break;
+    case KEY_ZOOM_IN:
+        zoom(1.25f, v.window_w / 2, v.window_h / 2);
+        break;
+    case KEY_ZOOM_OUT:
+        zoom(0.8f, v.window_w / 2, v.window_h / 2);
+        break;
+    case KEY_ZOOM_RESET:
+        zoom(0, v.window_w / 2, v.window_h / 2);
+        break;
+    case KEY_1:
+        set_view(VIEW_SINGLE);
+        break;
+    case KEY_2:
+        set_view(VIEW_DUAL);
+        break;
+    case KEY_3:
+        set_view(VIEW_STRIP);
+        break;
+    case KEY_D:
+        if (settings_get()->view != VIEW_STRIP)
+            turn_around();
+        break;
+    case KEY_S: // for when the wrong two pages are together
+        if (settings_get()->view == VIEW_DUAL && v.first < v.last)
+            show_page(v.first + 1, false);
+        break;
+    case KEY_BACK:
+        leave();
+        break;
+    default:
+        break;
+    }
+}
+
+static void drag(float x, float y)
+{
+    if (hypotf(x - v.press_x, y - v.press_y) > DRAG_START * v.s)
+        v.dragged = true;
+    if (v.dragged && v.scale > 0) {
+        v.x = between(v.x - (x - v.drag_x) / v.scale, 0, v.limit_x);
+        v.y = v.target_y = between(v.y - (y - v.drag_y) / v.scale, v.min_y, v.max_y);
+        v.placed = true;
+        v.ending = false;
+    }
+    v.drag_x = x;
+    v.drag_y = y;
+}
+
+static void on_click(float x)
+{
+    if (settings_get()->view == VIEW_STRIP) {
+        scroll(v.window_h * (x < v.window_w / 3 ? -0.85f : 0.85f));
+        return;
+    }
+    // The third on the side where reading starts goes back.
+    bool back = settings_get()->right_to_left ? x > v.window_w * 2 / 3 : x < v.window_w / 3;
+    turn(back ? -1 : 1);
+}
+
+void reader_view_event(const Event *event)
+{
+    switch (event->type) {
+    case EVENT_POINTER:
+        if (v.pressed)
+            drag(event->x, event->y);
+        else
+            v.bar = fmaxf(v.bar, 2);
+        break;
+    case EVENT_CLICK:
+        // Clicks on the title bar are dealt with when drawing it.
+        v.pressed = event->y >= BAR * v.s || v.bar <= 0;
+        v.dragged = false;
+        v.press_x = v.drag_x = event->x;
+        v.press_y = v.drag_y = event->y;
+        break;
+    case EVENT_RELEASE:
+        if (v.pressed && !v.dragged)
+            on_click(v.press_x);
+        v.pressed = false;
+        break;
+    case EVENT_SCROLL:
+        if (event->zoom)
+            zoom(powf(1.2f, -event->amount / 120), ui.pointer_x, ui.pointer_y);
+        else if (event->smooth)
+            scroll_smoothly(event->amount);
+        else
+            scroll(event->amount * v.s);
+        break;
+    case EVENT_KEY:
+        on_key(event->key);
+        break;
+    default:
+        break;
+    }
+}

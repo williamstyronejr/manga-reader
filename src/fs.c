@@ -353,3 +353,16 @@ char *fs_cache_dir(void)
                 : join_and_free(ENV_PATH("HOME"), ".cache/manga-reader");
 #endif
 }
+
+char *fs_config_dir(void)
+{
+#if defined(_WIN32)
+    return join_and_free(ENV_PATH("APPDATA"), "manga-reader");
+#elif defined(__APPLE__)
+    return join_and_free(ENV_PATH("HOME"), "Library/Application Support/manga-reader");
+#else
+    char *base = ENV_PATH("XDG_CONFIG_HOME");
+    return base ? join_and_free(base, "manga-reader")
+                : join_and_free(ENV_PATH("HOME"), ".config/manga-reader");
+#endif
+}

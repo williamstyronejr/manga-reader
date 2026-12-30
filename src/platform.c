@@ -80,7 +80,7 @@ void plat_build_frame(int width, int height, float scale)
     plat.list.height = height;
     plat.list.scale = scale;
     plat.list.background = 0;
-    plat.list.count = 0;
+    plat.list.count = plat.list.upcoming_count = 0;
     plat.list.glyphs = NULL;
     plat.app->draw(&plat.list);
 }

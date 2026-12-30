@@ -1,8 +1,8 @@
-#include "library.h"
-#include "library_view.h"
-#include "platform.h"
-
+#include "app.h"
+#include "book.h"
 #include "fs.h"
+#include "library.h"
+#include "platform.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,8 +34,8 @@ int main(int argc, char **argv)
         .title = "Manga Reader",
         .width = 1280,
         .height = 800,
-        .draw = library_view_draw,
-        .event = library_view_event,
+        .draw = app_draw,
+        .event = app_event,
     };
     const char *folder = NULL;
     for (int i = 1; i < argc; i++) {
@@ -57,6 +57,7 @@ int main(int argc, char **argv)
     // the first frame.
     library_start(folder ? folder : fallback ? fallback : "Manga");
     int exit_code = plat_run(&app);
+    book_stop();
     library_stop();
     free(fallback);
     return exit_code;

@@ -2,8 +2,8 @@
 
 A fast, cross-platform manga library and reader written in C.
 
-Status: shows your library as a grid of covers. Reading and downloading are not
-built yet. Used on Linux (Wayland and X11); on Windows and macOS only automated
+Status: shows your library as a grid of covers, the chapters of each manga, and
+their pages. Downloading is not built yet. Used on Linux (Wayland and X11); on Windows and macOS only automated
 tests have run so far, on machines without a GPU.
 
 ## Use
@@ -19,7 +19,29 @@ manga is a folder with chapter folders, or just pages, inside:
         Chapter 1/001.jpg
         Chapter 2/001.jpg
 
-Arrow keys select, Page Up/Down, Space, Home and End scroll, F5 looks for changes.
+Click a manga to see its chapters, and a chapter to read it. Escape, Backspace or
+the back button of the mouse go back.
+
+| | Library and chapters | Reader |
+| --- | --- | --- |
+| Arrow keys | select | left and right turn the page, up and down scroll |
+| Enter | open | |
+| Page Up/Down, Space, wheel | scroll | scroll, then turn the page |
+| Home, End | first, last | first, last page |
+| Click | open | next page; on the third where reading starts, the previous one |
+| Ctrl + wheel, `+` `-` `0` | | zoom; drag to move around |
+| `1` `2` `3` | | single page, dual pages, or one long strip |
+| `D` | | direction: left to right, or right to left |
+| `S` | | dual pages: move on by one, if the wrong two are together |
+| F5 | look for changes | |
+
+The view and the direction can also be changed in the bar that appears at the top
+of the reader when the pointer moves. They apply to all manga and are remembered.
+With right to left, the left arrow key goes on to the next page. In the dual view,
+wide pages are shown alone. The strip has every page of the chapter below the other.
+
+After the last page comes the next chapter. Pages much taller than wide (webtoons)
+fill the width and scroll in every view.
 
 Not supported yet: WebP pictures, CBZ/ZIP files, and titles in scripts the
 built-in font lacks, such as Japanese.
@@ -55,9 +77,16 @@ CPU. `--cpu` forces that.
 
 | File | Role |
 | --- | --- |
+| `src/app.c` | Switches between the screens |
 | `src/library_view.c` | The library screen |
+| `src/detail_view.c` | The screen with the chapters of a manga |
+| `src/reader_view.c` | The screen that shows pages |
+| `src/ui.c` | What the screens share: colors, animation, scrolling |
 | `src/library.c` | Finds manga and loads covers on background threads |
-| `src/cover.c` | Decodes pictures, keeps small copies in the cache folder |
+| `src/settings.c` | What the user has chosen, kept in the config folder |
+| `src/book.c` | Lists chapters and loads pages of the open manga in the background |
+| `src/cover.c` | Makes covers, keeps small copies in the cache folder |
+| `src/picture.c` | Decodes picture files |
 | `src/text.c` | Letters, from the built-in font |
 | `src/draw.h` | The list of shapes |
 | `src/platform.h` | The only OS interface the app sees |
@@ -67,7 +96,7 @@ CPU. `--cpu` forces that.
 | `src/render_cpu.c` | CPU renderer; must give the same picture |
 | `src/present_*.c`, `src/wayland_shm.c` | Put CPU-drawn pixels in the window |
 | `src/fs.c`, `src/thread.h` | Files and threads on every system |
-| `tests/` | Drives the library screen without a window |
+| `tests/` | Drives the screens without a window |
 | `experiments/` | Prototypes, built with `-DMANGA_EXPERIMENTS=ON` |
 
 To move a system to Vulkan, Metal or Direct3D, add a renderer next to

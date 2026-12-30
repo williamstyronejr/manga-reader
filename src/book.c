@@ -1,0 +1,460 @@
+#include "book.h"
+#include "fs.h"
+#include "picture.h"
+#include "platform.h"
+#include "thread.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+// Two, so that the next page can load while a slow one is still being decoded.
+enum { WORKERS = 2, MAX_QUEUE = 64 };
+// Larger pages are halved. Few screens can show more, and memory is limited.
+enum { MAX_WIDTH = 4096, MAX_AREA = 16 << 20 };
+
+typedef enum { LIST_CHAPTERS, LIST_PAGES, LOAD_PAGE, COUNT_PAGES } JobKind;
+
+// First a request, then, filled in by a worker, its answer.
+typedef struct Job {
+    struct Job *next;
+    JobKind kind;
+    int generation;
+    int index; // page or chapter
+    char *path;
+
+    FsList list;
+    int pages; // -1: these are chapters, not pages
+    Page page;
+} Job;
+
+static struct {
+    Book view;  // main thread only
+    char *path; // main thread only
+    int keep_first, keep_last; // pages; main thread only
+
+    Mutex lock; // guards everything below
+    Condition work;
+    bool quit;
+    int generation;  // goes up when another manga or chapter is opened...
+    Job *urgent;     // ...which replaces this
+    Job *queue[MAX_QUEUE]; // pages, most wanted first
+    int queued;
+    int book;        // goes up when another manga is opened
+    Job *count, *count_last; // chapters whose pages are to be counted
+    Job *results;
+
+    Thread threads[WORKERS]; // started when first needed
+    int thread_count;
+} b = {.view = {.reading = -1}, .lock = MUTEX_INIT, .work = CONDITION_INIT};
+
+static void free_page(Page *page)
+{
+    for (int i = 0; i < page->part_count; i++)
+        image_free(&page->parts[i]);
+    free(page->parts);
+    page->parts = NULL;
+    page->part_count = 0;
+    page->state = PAGE_UNLOADED;
+}
+
+static void free_job(Job *job)
+{
+    if (!job)
+        return;
+    // Not free_page: workers call this too, and pages here never saw the GPU.
+    for (int i = 0; i < job->page.part_count; i++)
+        free(job->page.parts[i].pixels);
+    free(job->page.parts);
+    fs_list_free(&job->list);
+    free(job->path);
+    free(job);
+}
+
+static void free_jobs(Job *job)
+{
+    while (job) {
+        Job *next = job->next;
+        free_job(job);
+        job = next;
+    }
+}
+
+// ---------------------------------------------------------------- Background
+
+// Keeps only the folders, or only the pictures.
+static void filter(FsList *list, bool folders)
+{
+    int kept = 0;
+    for (int i = 0; i < list->count; i++) {
+        FsEntry *e = &list->entries[i];
+        if (folders ? e->is_dir : !e->is_dir && picture_is_supported(e->name))
+            list->entries[kept++] = *e;
+        else
+            free(e->name);
+    }
+    list->count = kept;
+}
+
+static void list_chapters(Job *job)
+{
+    job->pages = -1;
+    if (!fs_list(job->path, &job->list))
+        return;
+    bool folders = false;
+    for (int i = 0; i < job->list.count; i++)
+        folders = folders || job->list.entries[i].is_dir;
+    filter(&job->list, folders);
+    if (!folders)
+        job->pages = job->list.count;
+}
+
+static void halve(unsigned char *rgb, int *width, int *height)
+{
+    int w = *width / 2, h = *height / 2;
+    size_t row = (size_t)*width * 3;
+    unsigned char *to = rgb;
+    for (int y = 0; y < h; y++) {
+        const unsigned char *from = rgb + (size_t)y * 2 * row;
+        for (int x = 0; x < w; x++, from += 6)
+            for (int c = 0; c < 3; c++)
+                *to++ = (unsigned char)((from[c] + from[c + 3] + from[row + c] +
+                                         from[row + c + 3] + 2) / 4);
+    }
+    *width = w;
+    *height = h;
+}
+
+static void load_page(const char *path, Page *page)
+{
+    page->state = PAGE_BROKEN;
+    int w, h;
+    unsigned char *rgb = picture_load(path, &w, &h);
+    if (!rgb)
+        return;
+    while (h > 1 && (w > MAX_WIDTH || (w >= 2048 && w > MAX_AREA / h)))
+        halve(rgb, &w, &h);
+
+    int count = (h + PART_ROWS - 1) / PART_ROWS;
+    page->parts = calloc((size_t)count, sizeof *page->parts);
+    const unsigned char *from = rgb;
+    for (int i = 0; page->parts && i < count; i++) {
+        int rows = i < count - 1 ? PART_ROWS : h - i * PART_ROWS;
+        size_t area = (size_t)w * (size_t)rows;
+        uint32_t *pixels = malloc(area * sizeof *pixels);
+        if (!pixels)
+            break;
+        for (size_t k = 0; k < area; k++, from += 3)
+            pixels[k] = (uint32_t)from[0] << 16 | (uint32_t)from[1] << 8 | from[2];
+        page->parts[page->part_count++] = (Image){.width = w, .height = rows, .pixels = pixels};
+    }
+    free(rgb);
+    if (page->parts && page->part_count == count) {
+        page->width = w;
+        page->height = h;
+        page->state = PAGE_LOADED;
+    }
+}
+
+static Job *next_job(void) // with the lock held
+{
+    Job *job = b.urgent;
+    if (job) {
+        b.urgent = NULL;
+    } else if (b.queued) {
+        job = b.queue[0];
+        memmove(b.queue, b.queue + 1, (size_t)--b.queued * sizeof *b.queue);
+    } else if (b.count) {
+        job = b.count;
+        b.count = job->next;
+        job->next = NULL;
+    }
+    return job;
+}
+
+THREAD_FUNCTION(worker)
+{
+    (void)arg;
+    mutex_lock(&b.lock);
+    while (!b.quit) {
+        Job *job = next_job();
+        if (!job) {
+            condition_wait(&b.work, &b.lock);
+            continue;
+        }
+        mutex_unlock(&b.lock);
+
+        switch (job->kind) {
+        case LIST_CHAPTERS:
+            list_chapters(job);
+            break;
+        case LIST_PAGES:
+        case COUNT_PAGES:
+            if (fs_list(job->path, &job->list))
+                filter(&job->list, false);
+            job->pages = job->list.count;
+            break;
+        case LOAD_PAGE:
+            load_page(job->path, &job->page);
+            break;
+        }
+
+        mutex_lock(&b.lock);
+        job->next = b.results;
+        b.results = job;
+        mutex_unlock(&b.lock);
+        plat_wake();
+        mutex_lock(&b.lock);
+    }
+    mutex_unlock(&b.lock);
+    return 0;
+}
+
+// ---------------------------------------------------------------- Main thread
+
+static Job *new_job(JobKind kind, int index, char *path)
+{
+    Job *job = path ? calloc(1, sizeof *job) : NULL;
+    if (!job) {
+        free(path);
+        return NULL;
+    }
+    job->kind = kind;
+    job->index = index;
+    job->path = path;
+    return job;
+}
+
+static void clear_queue(void) // with the lock held
+{
+    for (int i = 0; i < b.queued; i++) {
+        b.view.pages[b.queue[i]->index].state = PAGE_UNLOADED;
+        free_job(b.queue[i]);
+    }
+    b.queued = 0;
+}
+
+// Makes everything asked for so far obsolete, except for counting.
+static void request(Job *job)
+{
+    mutex_lock(&b.lock);
+    clear_queue();
+    free_job(b.urgent);
+    b.urgent = job;
+    b.generation++;
+    if (job)
+        job->generation = b.generation;
+    mutex_unlock(&b.lock);
+    condition_wake_all(&b.work);
+
+    while (job && b.thread_count < WORKERS &&
+           thread_start(&b.threads[b.thread_count], worker, NULL))
+        b.thread_count++;
+}
+
+static void free_pages(void)
+{
+    for (int i = 0; i < b.view.page_count; i++) {
+        free_page(&b.view.pages[i]);
+        free(b.view.pages[i].name);
+    }
+    free(b.view.pages);
+    b.view.pages = NULL;
+    b.view.page_count = 0;
+    b.view.pages_listed = false;
+    b.view.reading = -1;
+}
+
+void book_close(void)
+{
+    request(NULL);
+    mutex_lock(&b.lock);
+    free_jobs(b.count);
+    b.count = b.count_last = NULL;
+    b.book++;
+    mutex_unlock(&b.lock);
+
+    free_pages();
+    for (int i = 0; i < b.view.chapter_count; i++) {
+        free(b.view.chapters[i].title);
+        free(b.view.chapters[i].path);
+    }
+    free(b.view.chapters);
+    free(b.view.title);
+    free(b.path);
+    b.view = (Book){.reading = -1};
+    b.path = NULL;
+}
+
+static char *copy_text(const char *text)
+{
+    size_t size = strlen(text) + 1;
+    char *copy = malloc(size);
+    return copy ? memcpy(copy, text, size) : NULL;
+}
+
+void book_open(const char *library_path, const char *title)
+{
+    char *path = fs_join(library_path, title), *copy = copy_text(title);
+    book_close(); // only now, because the title may belong to the old book
+    b.path = path;
+    b.view.title = copy;
+    if (path && copy)
+        request(new_job(LIST_CHAPTERS, 0, copy_text(path)));
+}
+
+void book_read(int chapter)
+{
+    request(NULL);
+    free_pages();
+    if (chapter < 0 || chapter >= b.view.chapter_count)
+        return;
+    b.view.reading = chapter;
+    request(new_job(LIST_PAGES, chapter, copy_text(b.view.chapters[chapter].path)));
+}
+
+void book_stop(void)
+{
+    book_close();
+    mutex_lock(&b.lock);
+    b.quit = true;
+    mutex_unlock(&b.lock);
+    condition_wake_all(&b.work);
+    for (int i = 0; i < b.thread_count; i++)
+        thread_join(b.threads[i]);
+    b.thread_count = 0;
+    free_jobs(b.results);
+    b.results = NULL;
+}
+
+static void take_chapters(Job *job)
+{
+    // Pages directly in the folder are a chapter of their own.
+    int count = job->pages < 0 ? job->list.count : job->pages > 0;
+    b.view.listed = true;
+    b.view.chapters = count ? calloc((size_t)count, sizeof *b.view.chapters) : NULL;
+    for (int i = 0; b.view.chapters && i < count; i++) {
+        Chapter chapter = {.pages = job->pages};
+        if (job->pages < 0) {
+            chapter.title = copy_text(job->list.entries[i].name);
+            chapter.path = fs_join(b.path, job->list.entries[i].name);
+        } else {
+            chapter.title = copy_text(b.view.title);
+            chapter.path = copy_text(b.path);
+        }
+        if (!chapter.title || !chapter.path) {
+            free(chapter.title);
+            free(chapter.path);
+            break;
+        }
+        b.view.chapters[b.view.chapter_count++] = chapter;
+    }
+    if (job->pages >= 0)
+        return;
+
+    mutex_lock(&b.lock);
+    for (int i = 0; i < b.view.chapter_count; i++) {
+        Job *count_job = new_job(COUNT_PAGES, i, copy_text(b.view.chapters[i].path));
+        if (!count_job)
+            break;
+        count_job->generation = b.book;
+        if (b.count)
+            b.count_last->next = count_job;
+        else
+            b.count = count_job;
+        b.count_last = count_job;
+    }
+    mutex_unlock(&b.lock);
+    condition_wake_all(&b.work);
+}
+
+static void take_pages(Job *job)
+{
+    int count = job->list.count;
+    b.view.pages_listed = true;
+    b.view.chapters[b.view.reading].pages = count;
+    b.view.pages = count ? calloc((size_t)count, sizeof *b.view.pages) : NULL;
+    for (int i = 0; b.view.pages && i < count; i++) {
+        b.view.pages[b.view.page_count++].name = job->list.entries[i].name;
+        job->list.entries[i].name = NULL; // now ours
+    }
+}
+
+static bool worth_keeping(int page)
+{
+    return page >= b.keep_first && page <= b.keep_last;
+}
+
+static void take_page(Job *job)
+{
+    Page *page = &b.view.pages[job->index];
+    page->state = PAGE_UNLOADED;
+    if (!worth_keeping(job->index))
+        return;
+    job->page.name = page->name;
+    *page = job->page;
+    job->page = (Page){0}; // now ours
+}
+
+Book *book_update(void)
+{
+    mutex_lock(&b.lock);
+    Job *results = b.results;
+    b.results = NULL;
+    mutex_unlock(&b.lock);
+
+    while (results) {
+        Job *job = results;
+        results = job->next;
+        // Only this thread changes the generations, so it can look without the lock.
+        bool current = job->generation == (job->kind == COUNT_PAGES ? b.book : b.generation);
+        if (current && job->kind == LIST_CHAPTERS)
+            take_chapters(job);
+        else if (current && job->kind == LIST_PAGES)
+            take_pages(job);
+        else if (current && job->kind == LOAD_PAGE)
+            take_page(job);
+        else if (current && job->index < b.view.chapter_count)
+            b.view.chapters[job->index].pages = job->pages;
+        free_job(job);
+    }
+    return &b.view;
+}
+
+static void load(int index) // with the lock held
+{
+    if (index < 0 || index >= b.view.page_count || b.queued == MAX_QUEUE ||
+        b.view.pages[index].state != PAGE_UNLOADED)
+        return;
+    const char *folder = b.view.chapters[b.view.reading].path;
+    Job *job = new_job(LOAD_PAGE, index, fs_join(folder, b.view.pages[index].name));
+    if (!job)
+        return;
+    job->generation = b.generation;
+    b.view.pages[index].state = PAGE_LOADING;
+    b.queue[b.queued++] = job;
+}
+
+void book_want(int first, int last, int before, int after)
+{
+    // One more on either side, so that going back and forth loads nothing.
+    b.keep_first = first - before - 1;
+    b.keep_last = last + after + 1;
+    for (int i = 0; i < b.view.page_count; i++)
+        if (b.view.pages[i].state == PAGE_LOADED && !worth_keeping(i))
+            free_page(&b.view.pages[i]);
+
+    mutex_lock(&b.lock);
+    clear_queue();
+    for (int i = first; i <= last; i++)
+        load(i);
+    for (int i = 1; i <= before || i <= after; i++) {
+        if (i <= after)
+            load(last + i);
+        if (i <= before)
+            load(first - i);
+    }
+    bool work = b.queued > 0;
+    mutex_unlock(&b.lock);
+    if (work)
+        condition_wake_all(&b.work);
+}

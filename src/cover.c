@@ -1,21 +1,11 @@
 #include "cover.h"
 #include "fs.h"
+#include "picture.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define STBI_NO_STDIO
-#define STBI_ONLY_JPEG
-#define STBI_ONLY_PNG
-#define STBI_ONLY_BMP
-#define STBI_ONLY_GIF
-#define STBI_FAILURE_USERMSG
-#if defined(__aarch64__) || defined(_M_ARM64)
-#define STBI_NEON
-#endif
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
 #define STBI_WRITE_NO_STDIO
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -23,36 +13,10 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-#include <stb_image.h>
 #include <stb_image_write.h>
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
-
-enum { MAX_FILE = 64 << 20, MAX_PIXELS = 64 << 20 };
-
-bool cover_is_picture(const char *name)
-{
-    static const char *const extensions[] = {".jpg", ".jpeg", ".png", ".bmp", ".gif"};
-    const char *dot = strrchr(name, '.');
-    for (size_t i = 0; dot && i < sizeof extensions / sizeof *extensions; i++) {
-        const char *a = dot, *b = extensions[i];
-        while (*a && (*a | 32) == (*b | 32))
-            a++, b++;
-        if (!*a && !*b)
-            return true;
-    }
-    return false;
-}
-
-static unsigned char *decode(const unsigned char *data, size_t size, int *w, int *h)
-{
-    int channels;
-    if (!stbi_info_from_memory(data, (int)size, w, h, &channels) || *w <= 0 || *h <= 0 ||
-        *w > MAX_PIXELS / *h)
-        return NULL;
-    return stbi_load_from_memory(data, (int)size, w, h, &channels, 3);
-}
 
 // Cuts the picture to the shape of a cover and averages it down to size.
 static void shrink(const unsigned char *source, int w, int h, unsigned char *out)
@@ -130,24 +94,16 @@ static char *cache_path(const char *path, const char *cache_dir)
 uint32_t *cover_load(const char *path, const char *cache_dir)
 {
     char *cached = cache_path(path, cache_dir);
-    unsigned char *rgb = NULL;
-    size_t size;
-    int w, h;
-
-    unsigned char *file = cached ? fs_read(cached, MAX_FILE, &size) : NULL;
-    if (file) {
-        rgb = decode(file, size, &w, &h);
-        free(file);
-        if (rgb && (w != COVER_W || h != COVER_H)) {
-            free(rgb);
-            rgb = NULL;
-        }
+    int w = 0, h = 0;
+    unsigned char *rgb = cached ? picture_load(cached, &w, &h) : NULL;
+    if (rgb && (w != COVER_W || h != COVER_H)) {
+        free(rgb);
+        rgb = NULL;
     }
 
-    if (!rgb && (file = fs_read(path, MAX_FILE, &size))) {
-        unsigned char *full = decode(file, size, &w, &h);
-        free(file);
-        rgb = full ? malloc(COVER_W * COVER_H * 3) : NULL;
+    unsigned char *full = rgb ? NULL : picture_load(path, &w, &h);
+    if (full) {
+        rgb = malloc(COVER_W * COVER_H * 3);
         if (rgb) {
             shrink(full, w, h, rgb);
             Buffer jpeg = {0};

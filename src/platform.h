@@ -19,14 +19,23 @@ typedef enum {
     KEY_HOME,
     KEY_END,
     KEY_ENTER,
-    KEY_ESCAPE,
+    KEY_BACK, // Escape, Backspace, or the back button of the mouse
     KEY_F5,
+    KEY_ZOOM_IN,
+    KEY_ZOOM_OUT,
+    KEY_ZOOM_RESET,
+    KEY_1,
+    KEY_2,
+    KEY_3,
+    KEY_D,
+    KEY_S,
 } Key;
 
 typedef enum {
     EVENT_POINTER,       // the pointer is now at x, y
     EVENT_POINTER_LEFT,  // the pointer has left the window
     EVENT_CLICK,         // main button pressed at x, y
+    EVENT_RELEASE,       // main button let go, maybe outside the window
     EVENT_SCROLL,        // by amount, positive is down
     EVENT_KEY,           // key pressed, or repeated while held
 } EventType;
@@ -36,6 +45,7 @@ typedef struct {
     float x, y;   // physical pixels
     float amount; // logical units
     bool smooth;  // the amount follows a finger, so apply it without animation
+    bool zoom;    // scrolled with Ctrl held
     Key key;
 } Event;
 

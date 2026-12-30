@@ -90,37 +90,62 @@ static void on_cursor_enter(GLFWwindow *window, int entered)
 static void on_button(GLFWwindow *window, int button, int action, int mods)
 {
     (void)window, (void)mods;
-    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
-        plat_event((Event){.type = EVENT_CLICK, .x = g.x, .y = g.y});
+    if (button == GLFW_MOUSE_BUTTON_LEFT)
+        plat_event((Event){.type = action == GLFW_PRESS ? EVENT_CLICK : EVENT_RELEASE,
+                           .x = g.x, .y = g.y});
+    else if (button == GLFW_MOUSE_BUTTON_4 && action == GLFW_PRESS)
+        plat_event((Event){.type = EVENT_KEY, .key = KEY_BACK});
 }
 
 static void on_scroll(GLFWwindow *window, double dx, double dy)
 {
-    (void)window, (void)dx;
+    (void)dx;
     // GLFW does not say what the numbers mean: on macOS and Wayland a touchpad
     // gives tenths of a unit moved, otherwise 1 is one step of the wheel.
     int platform = glfwGetPlatform();
     bool smooth = platform == GLFW_PLATFORM_COCOA ||
                   (platform == GLFW_PLATFORM_WAYLAND && dy != (double)(int)dy);
     plat_event((Event){.type = EVENT_SCROLL, .amount = (float)-dy * (smooth ? 10 : 120),
-                       .smooth = smooth});
+                       .smooth = smooth,
+                       .zoom = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
+                               glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS});
+}
+
+static Key translate_key(int code)
+{
+    switch (code) {
+    case GLFW_KEY_LEFT: return KEY_LEFT;
+    case GLFW_KEY_RIGHT: return KEY_RIGHT;
+    case GLFW_KEY_UP: return KEY_UP;
+    case GLFW_KEY_DOWN: return KEY_DOWN;
+    case GLFW_KEY_PAGE_UP: return KEY_PAGE_UP;
+    case GLFW_KEY_SPACE:
+    case GLFW_KEY_PAGE_DOWN: return KEY_PAGE_DOWN;
+    case GLFW_KEY_HOME: return KEY_HOME;
+    case GLFW_KEY_END: return KEY_END;
+    case GLFW_KEY_ENTER: return KEY_ENTER;
+    case GLFW_KEY_BACKSPACE:
+    case GLFW_KEY_ESCAPE: return KEY_BACK;
+    case GLFW_KEY_F5: return KEY_F5;
+    case GLFW_KEY_EQUAL:
+    case GLFW_KEY_KP_ADD: return KEY_ZOOM_IN;
+    case GLFW_KEY_MINUS:
+    case GLFW_KEY_KP_SUBTRACT: return KEY_ZOOM_OUT;
+    case GLFW_KEY_0:
+    case GLFW_KEY_KP_0: return KEY_ZOOM_RESET;
+    case GLFW_KEY_1: return KEY_1;
+    case GLFW_KEY_2: return KEY_2;
+    case GLFW_KEY_3: return KEY_3;
+    case GLFW_KEY_D: return KEY_D;
+    case GLFW_KEY_S: return KEY_S;
+    default: return KEY_NONE;
+    }
 }
 
 static void on_key(GLFWwindow *window, int code, int scancode, int action, int mods)
 {
     (void)window, (void)scancode, (void)mods;
-    Key key = code == GLFW_KEY_LEFT                                  ? KEY_LEFT
-              : code == GLFW_KEY_RIGHT                               ? KEY_RIGHT
-              : code == GLFW_KEY_UP                                  ? KEY_UP
-              : code == GLFW_KEY_DOWN                                ? KEY_DOWN
-              : code == GLFW_KEY_PAGE_UP                             ? KEY_PAGE_UP
-              : code == GLFW_KEY_PAGE_DOWN || code == GLFW_KEY_SPACE ? KEY_PAGE_DOWN
-              : code == GLFW_KEY_HOME                                ? KEY_HOME
-              : code == GLFW_KEY_END                                 ? KEY_END
-              : code == GLFW_KEY_ENTER                               ? KEY_ENTER
-              : code == GLFW_KEY_ESCAPE                              ? KEY_ESCAPE
-              : code == GLFW_KEY_F5                                  ? KEY_F5
-                                                                     : KEY_NONE;
+    Key key = translate_key(code);
     if (key && action != GLFW_RELEASE)
         plat_event((Event){.type = EVENT_KEY, .key = key});
 }

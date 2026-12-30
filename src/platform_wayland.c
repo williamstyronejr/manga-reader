@@ -34,7 +34,10 @@ enum {
     SCALE_ONE = 120,    // wp_fractional_scale_v1 counts in 120ths
     SEAT_VERSION = 5,   // the first that groups pointer events into frames
     WHEEL_STEP = 120,   // logical units per wheel click, which reports 10 to 15
-    MAIN_BUTTON = 0x110 // BTN_LEFT in linux/input-event-codes.h
+    MAIN_BUTTON = 0x110, // BTN_LEFT in linux/input-event-codes.h
+    SIDE_BUTTON = 0x113, // BTN_SIDE and BTN_BACK: mice differ in what they send
+    BACK_BUTTON = 0x116,
+    CONTROL = 4          // bit for Ctrl, the same in every keyboard layout
 };
 // How often to redraw while the GPU is loading. Drawing with the CPU takes time
 // away from the loading, so only the size of the window has to be right at once.
@@ -71,12 +74,13 @@ static struct {
 
     float x, y; // pointer, in logical units
     struct {
-        bool moved, left, clicked, wheel;
+        bool moved, left, clicked, released, back, wheel;
         float scroll;
         int steps;
     } pending; // what the current pointer frame has brought so far
 
-    Key held; // key to repeat, or KEY_NONE
+    bool control; // whether Ctrl is held down
+    Key held;     // key to repeat, or KEY_NONE
     uint32_t held_code;
     uint64_t repeat_at;                  // ns
     uint64_t repeat_delay, repeat_every; // ns; every is 0 if switched off
@@ -390,8 +394,13 @@ static void on_pointer_button(void *data, struct wl_pointer *pointer, uint32_t s
                               uint32_t time, uint32_t button, uint32_t state)
 {
     (void)data, (void)pointer, (void)serial, (void)time;
-    if (button == MAIN_BUTTON && state == WL_POINTER_BUTTON_STATE_PRESSED)
+    bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (button == MAIN_BUTTON && pressed)
         w.pending.clicked = true;
+    else if (button == MAIN_BUTTON)
+        w.pending.released = true;
+    else if (pressed && (button == SIDE_BUTTON || button == BACK_BUTTON))
+        w.pending.back = true;
 }
 
 static void on_pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis,
@@ -435,10 +444,16 @@ static void on_pointer_frame(void *data, struct wl_pointer *pointer)
         plat_event((Event){.type = EVENT_POINTER, .x = w.x * scale, .y = w.y * scale});
     if (p.clicked)
         plat_event((Event){.type = EVENT_CLICK, .x = w.x * scale, .y = w.y * scale});
+    if (p.released)
+        plat_event((Event){.type = EVENT_RELEASE, .x = w.x * scale, .y = w.y * scale});
+    if (p.back)
+        plat_event((Event){.type = EVENT_KEY, .key = KEY_BACK});
     if (p.wheel && p.steps)
-        plat_event((Event){.type = EVENT_SCROLL, .amount = (float)(p.steps * WHEEL_STEP)});
+        plat_event((Event){.type = EVENT_SCROLL, .amount = (float)(p.steps * WHEEL_STEP),
+                           .zoom = w.control});
     else if (p.scroll != 0)
-        plat_event((Event){.type = EVENT_SCROLL, .amount = p.scroll, .smooth = !p.wheel});
+        plat_event((Event){.type = EVENT_SCROLL, .amount = p.scroll, .smooth = !p.wheel,
+                           .zoom = w.control});
 }
 
 static const struct wl_pointer_listener pointer_listener = {
@@ -468,8 +483,22 @@ static Key translate_key(uint32_t code)
     case 102: return KEY_HOME;
     case 107: return KEY_END;
     case 28: return KEY_ENTER;
-    case 1: return KEY_ESCAPE;
+    case 14: // backspace
+    case 1: return KEY_BACK;
     case 63: return KEY_F5;
+    // These are places on the keyboard, named after the US layout. For zooming,
+    // the number pad works in every layout.
+    case 2: return KEY_1;
+    case 3: return KEY_2;
+    case 4: return KEY_3;
+    case 32: return KEY_D;
+    case 31: return KEY_S;
+    case 13:
+    case 78: return KEY_ZOOM_IN;
+    case 12:
+    case 74: return KEY_ZOOM_OUT;
+    case 11:
+    case 82: return KEY_ZOOM_RESET;
     default: return KEY_NONE;
     }
 }
@@ -492,6 +521,7 @@ static void on_keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t
 {
     (void)data, (void)keyboard, (void)serial, (void)surface;
     w.held = KEY_NONE;
+    w.control = false;
 }
 
 static void on_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time,
@@ -514,7 +544,8 @@ static void on_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t seri
                          uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
 {
     (void)data, (void)keyboard, (void)serial;
-    (void)depressed, (void)latched, (void)locked, (void)group;
+    (void)latched, (void)locked, (void)group;
+    w.control = depressed & CONTROL;
 }
 
 static void on_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay)

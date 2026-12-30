@@ -36,6 +36,8 @@ typedef struct {
     Image *image;
 } Quad;
 
+enum { MAX_UPCOMING = 32 };
+
 typedef struct {
     int width, height;   // window size in physical pixels
     float scale;         // physical pixels per logical unit (2.0 on a 2x display)
@@ -43,9 +45,14 @@ typedef struct {
     Quad *quads;         // drawn in order, later ones on top
     int count, capacity;
     GlyphAtlas *glyphs; // set if there are letters
+    Image *upcoming[MAX_UPCOMING]; // see draw_prepare
+    int upcoming_count;
 } DrawList;
 
 void draw_quad(DrawList *list, Quad quad);
+// The picture is not on screen but soon may be: a good time to give the GPU its
+// copy is when there is nothing else to do.
+void draw_prepare(DrawList *list, Image *image);
 void draw_list_free(DrawList *list);
 
 #endif
