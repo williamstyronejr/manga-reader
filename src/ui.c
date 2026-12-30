@@ -1,9 +1,22 @@
 #include "ui.h"
 #include "text.h"
 
+#include <limits.h>
 #include <math.h>
+#include <string.h>
 
 Ui ui;
+
+static struct {
+    bool open;
+    bool drawing;    // the pointer counts again
+    float x, y, w, h; // of what it belongs to
+    int selected;    // -1: not known yet
+    int first;       // the row at the top
+    int rows;        // that fit
+    float wheel;     // not yet enough for a row
+    bool show_selected, enter, pointed;
+} menu;
 
 void ui_event(const Event *event)
 {
@@ -37,7 +50,7 @@ void ui_end(void)
 
 bool ui_hover(float x, float y, float w, float h)
 {
-    return ui.has_pointer && ui.pointer_x >= x && ui.pointer_x < x + w && ui.pointer_y >= y &&
+    return (!menu.open || menu.drawing) && ui.has_pointer && ui.pointer_x >= x && ui.pointer_x < x + w && ui.pointer_y >= y &&
            ui.pointer_y < y + h;
 }
 
@@ -92,6 +105,197 @@ void ui_cover(DrawList *list, Quad card, Image *cover, float fade, const char *t
                   ui_baseline(card.y, card.h, size), size, TEXT_FAINT, 0);
     }
 }
+
+// ---------------------------------------------------------------- Menu
+
+#define MENU_ROW 32.0f
+
+static const char arrow[] = "\xE2\x8C\x84";
+
+float ui_menu_button_width(const char *label, const char *value, float s)
+{
+    return roundf(text_width(label, 13 * s) + text_width(value, 13 * s) +
+                  text_width(arrow, 13 * s) + 36 * s);
+}
+
+bool ui_menu_button(DrawList *list, const char *label, const char *value, float x, float y)
+{
+    float s = list->scale, h = roundf(MENU_BUTTON * s), size = 13 * s;
+    float label_w = text_width(label, size) + 6 * s, value_w = text_width(value, size) + 8 * s;
+    float w = ui_menu_button_width(label, value, s);
+    x = roundf(x);
+    y = roundf(y);
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s,
+                           .color = ui_hover(x, y, w, h) ? 0xFF3A3A46 : CARD});
+    float baseline = ui_baseline(y, h, size);
+    text_draw(list, label, x + 11 * s, baseline, size, TEXT_DIM, 0);
+    text_draw(list, value, x + 11 * s + label_w, baseline, size, TEXT_BRIGHT, 0);
+    text_draw(list, arrow, x + 11 * s + label_w + value_w, baseline, size, TEXT_DIM, 0);
+    return ui_clicked(x, y, w, h);
+}
+
+void ui_menu_open(float x, float y, float w, float h)
+{
+    memset(&menu, 0, sizeof menu);
+    menu.open = true;
+    menu.x = x;
+    menu.y = y;
+    menu.w = w;
+    menu.h = h;
+    menu.selected = -1;
+    ui.clicked = false; // this click is not one next to the menu
+    plat_request_redraw();
+}
+
+void ui_menu_close(void)
+{
+    menu.open = false;
+}
+
+bool ui_menu_is_open(void)
+{
+    return menu.open;
+}
+
+static void select_item(int index)
+{
+    menu.selected = index;
+    menu.show_selected = true;
+}
+
+bool ui_menu_event(const Event *event)
+{
+    if (!menu.open)
+        return false;
+    if (event->type == EVENT_POINTER)
+        menu.pointed = true;
+    if (event->type == EVENT_SCROLL)
+        menu.wheel += event->amount;
+    if (event->type != EVENT_KEY)
+        return event->type == EVENT_SCROLL;
+    int page = menu.rows > 1 ? menu.rows - 1 : 1;
+    switch (event->key) { // cut down to what there is when drawing
+    case KEY_UP:
+        select_item(menu.selected - 1);
+        break;
+    case KEY_DOWN:
+        select_item(menu.selected + 1);
+        break;
+    case KEY_PAGE_UP:
+        select_item(menu.selected - page);
+        break;
+    case KEY_PAGE_DOWN:
+        select_item(menu.selected + page);
+        break;
+    case KEY_HOME:
+        select_item(0);
+        break;
+    case KEY_END:
+        select_item(INT_MAX / 2);
+        break;
+    case KEY_ENTER:
+        menu.enter = true;
+        break;
+    case KEY_BACK:
+        menu.open = false;
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+
+static int clamp(int value, int low, int high)
+{
+    return value > high ? high : value < low ? low : value;
+}
+
+int ui_menu(DrawList *list, const MenuItem *items, int count)
+{
+    if (!menu.open || count <= 0) {
+        menu.open = false;
+        return -1;
+    }
+    float s = list->scale, size = 14 * s, row = roundf(MENU_ROW * s), pad = roundf(6 * s);
+    float gap = roundf(4 * s), edge = roundf(8 * s);
+    float w = menu.w;
+    for (int i = 0; i < count; i++) {
+        float note = items[i].note ? text_width(items[i].note, 12 * s) + 24 * s : 0;
+        w = fmaxf(w, text_width(items[i].text, size) + note + 44 * s + 2 * pad);
+    }
+    w = roundf(fminf(w, (float)list->width - 2 * edge));
+
+    // On the side with more room, unless it fits below.
+    float below = (float)list->height - edge - (menu.y + menu.h + gap), above = menu.y - gap - edge;
+    bool up = (float)count * row + 2 * pad > below && above > below;
+    menu.rows = clamp((int)(((up ? above : below) - 2 * pad) / row), 1, count);
+    float h = (float)menu.rows * row + 2 * pad;
+    float x = roundf(fmaxf(edge, fminf(menu.x, (float)list->width - edge - w)));
+    float y = roundf(up ? menu.y - gap - h : menu.y + menu.h + gap);
+
+    if (menu.selected < 0 && !menu.show_selected) { // just opened
+        for (int i = 0; i < count; i++)
+            if (items[i].checked)
+                menu.selected = i;
+        menu.first = menu.selected - menu.rows / 2;
+    }
+    menu.selected = clamp(menu.selected, 0, count - 1);
+    int steps = (int)(menu.wheel / 40);
+    menu.wheel -= (float)steps * 40;
+    menu.first += steps;
+    if (menu.show_selected)
+        menu.first = clamp(menu.first, menu.selected - menu.rows + 1, menu.selected);
+    menu.first = clamp(menu.first, 0, count - menu.rows);
+    menu.show_selected = false;
+
+    menu.drawing = true;
+    draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
+                           .radius = 11 * s, .color = 0xFF464654});
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 10 * s,
+                           .color = 0xFF2B2B35});
+    int chosen = menu.enter ? menu.selected : -1;
+    menu.enter = false;
+    for (int i = menu.first; i < menu.first + menu.rows; i++) {
+        float top = y + pad + (float)(i - menu.first) * row;
+        if ((menu.pointed || steps) && ui_hover(x, top, w, row))
+            menu.selected = i;
+        if (ui_clicked(x, top, w, row))
+            chosen = i;
+    }
+    menu.pointed = false;
+    for (int i = menu.first; i < menu.first + menu.rows; i++) {
+        float top = y + pad + (float)(i - menu.first) * row, right = x + w - pad - 12 * s;
+        if (i == menu.selected)
+            draw_quad(list, (Quad){.x = x + pad, .y = top, .w = w - 2 * pad, .h = row,
+                                   .radius = 7 * s, .color = 0xFF3F3F4D});
+        if (items[i].checked)
+            text_draw(list, "\xE2\x9C\x93", x + pad + 9 * s, ui_baseline(top, row, size), size,
+                      ACCENT, 0);
+        if (items[i].note) {
+            right -= text_width(items[i].note, 12 * s);
+            text_draw(list, items[i].note, right, ui_baseline(top, row, 12 * s), 12 * s, TEXT_DIM,
+                      0);
+            right -= 12 * s;
+        }
+        float left = x + pad + 30 * s;
+        text_draw(list, items[i].text, left, ui_baseline(top, row, size), size,
+                  items[i].checked ? TEXT_BRIGHT : TEXT_NORMAL, fmaxf(right - left, 1));
+    }
+    if (count > menu.rows) { // where we are in the list
+        float all = h - 2 * pad, length = fmaxf(all * (float)menu.rows / (float)count, 20 * s);
+        draw_quad(list, (Quad){.x = x + w - 5 * s, .w = 3 * s, .h = length, .radius = 1.5f * s,
+                               .y = y + pad + (all - length) * (float)menu.first /
+                                                  (float)(count - menu.rows),
+                               .color = 0xFF5A5A68});
+    }
+    if (chosen >= 0 || (ui.clicked && !ui_hover(x, y, w, h)))
+        menu.open = false;
+    ui.clicked = false;
+    menu.drawing = false;
+    return chosen;
+}
+
+// ---------------------------------------------------------------- Scrolling
 
 void ui_scroll_event(Scroll *scroll, const Event *event)
 {

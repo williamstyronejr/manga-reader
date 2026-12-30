@@ -28,6 +28,7 @@ typedef enum {
     KEY_2,
     KEY_3,
     KEY_D,
+    KEY_L,
     KEY_R,
     KEY_S,
 } Key;

@@ -42,6 +42,28 @@ float ui_baseline(float y, float h, float size);
 // a missing cover shows its first letter.
 void ui_cover(DrawList *list, Quad card, Image *cover, float fade, const char *title);
 
+// The height of the buttons that open a menu, in logical units.
+#define MENU_BUTTON 30.0f
+// A button with a label and what is chosen. Returns whether it was clicked. All
+// positions are in physical pixels.
+bool ui_menu_button(DrawList *list, const char *label, const char *value, float x, float y);
+float ui_menu_button_width(const char *label, const char *value, float scale);
+
+typedef struct {
+    const char *text;
+    const char *note; // on the right, or NULL
+    bool checked;
+} MenuItem;
+
+// A list to choose from, below or above the box at x, y. There is only one at a
+// time. While it is open nothing else is under the pointer and it gets the keys.
+void ui_menu_open(float x, float y, float w, float h);
+void ui_menu_close(void);
+bool ui_menu_is_open(void);
+bool ui_menu_event(const Event *event); // true: nobody else should see the event
+// Draw it after everything else. Returns what was chosen, which closes it, or -1.
+int ui_menu(DrawList *list, const MenuItem *items, int count);
+
 typedef struct {
     float position, target; // logical units
     float bar;              // visibility of the scroll bar, 0 to 1

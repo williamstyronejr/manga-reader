@@ -26,6 +26,7 @@ static void show(const Screen *next)
     screen = next;
     switched = plat_now_ns();
     ui.clicked = false;
+    ui_menu_close();
 }
 
 void app_show_library(void)
@@ -69,7 +70,8 @@ void app_event(const Event *event)
     if (event->type == EVENT_CLICK && plat_now_ns() - switched < DOUBLE_CLICK_NS)
         return;
     ui_event(event);
-    screen->event(event);
+    if (!ui_menu_event(event))
+        screen->event(event);
 }
 
 void app_start(const char *library_path)

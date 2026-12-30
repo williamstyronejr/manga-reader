@@ -1,5 +1,5 @@
-// The one manga that is open: its chapters, and the pages of the chapter being
-// read. As in library.h, the slow parts happen on background threads, and these
+// The one manga that is open: its chapters, on disk or on websites, and the pages
+// of the chapter being read. As in library.h, the slow parts happen on background threads, and these
 // functions are for the main thread and never wait for the disk.
 #ifndef BOOK_H
 #define BOOK_H
@@ -10,11 +10,17 @@
 #include "store.h"
 
 typedef struct {
-    char *title;
-    char *path;
-    bool loose; // the pages are directly in the folder of the manga
-    int pages;  // -1 until counted
-    Progress progress; // once Book.progress_known
+    char *name;  // of its folder; "" for pages directly in the folder of the manga
+    char *title; // to show
+    char *path;  // NULL if it is not on disk, only on websites
+    double number; // below 0: it has none
+    int pages;     // on disk; -1 until counted
+    Progress progress;
+
+    // Where the pages are from or, if there are none yet, would be taken from.
+    const Offer *offer;         // NULL: unknown
+    const Offer *const *offers; // the choice there is, best first
+    int offer_count;
 } Chapter;
 
 typedef enum { PAGE_UNLOADED, PAGE_LOADING, PAGE_LOADED, PAGE_BROKEN } PageState;
@@ -34,10 +40,12 @@ typedef struct {
 
 typedef struct {
     char *title;
-    bool listed; // the chapters are known
+    bool listed; // everything up to `reading` is known
     Chapter *chapters;
     int chapter_count;
-    bool progress_known; // where the user is in each chapter; implies listed
+    StoredManga stored;   // sources, tags and more, from the database
+    const char *language; // of the offers that are used
+    int source;           // whose offers are preferred: position in the list, or -1
 
     int reading;       // chapter whose pages are below, or -1
     bool pages_listed; // the pages are known
@@ -47,7 +55,7 @@ typedef struct {
 
 void book_open(const char *library_path, const char *title);
 void book_close(void);
-void book_read(int chapter); // -1: none, which frees the pages
+void book_read(int chapter); // has to be on disk; -1: none, which frees the pages
 void book_stop(void);        // before the program ends
 
 // Takes in what the background threads have finished. The result is valid until
@@ -57,9 +65,16 @@ Book *book_update(void);
 // Remembers where the user is in the chapter being read, for good. See store.h.
 void book_save(Progress progress, int64_t session);
 void book_mark(int chapter, bool read);
-// The chapter to go on with, or -1 if there is nothing left to read. `started`
-// tells whether any of this manga was read before.
+// The chapter to go on with, or -1 if there is nothing left to read. It may not be
+// on disk. `started` tells whether any of this manga was read before.
 int book_next(const Book *book, bool *started);
+
+// The user's choices, remembered for good. These change the list of chapters, so
+// nothing may be open for reading.
+void book_set_language(const char *code); // "": the one from the settings
+void book_set_source(int source);         // position in the list
+void book_choose(int chapter, const Offer *offer); // NULL: the best one
+int64_t book_choice(int chapter); // the id of the offer chosen before, or 0
 
 // Loads the pages from first to last, then this many before and after them, and
 // drops pages further away.

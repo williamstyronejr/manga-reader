@@ -385,7 +385,7 @@ static int current_page(const Book *book)
 // and when leaving.
 static void track(const Book *book)
 {
-    if (v.resume || !v.placed || !book->progress_known)
+    if (v.resume || !v.placed)
         return;
     const Page *page = &book->pages[v.first];
     Progress now = book->chapters[book->reading].progress;
@@ -563,7 +563,7 @@ void reader_view_draw(DrawList *list, float dt)
 
     if (book->pages_listed && book->page_count == 0) {
         ui_centered(list, "This chapter has no pages", v.window_h / 2, 18 * v.s, TEXT_NORMAL);
-    } else if (book->pages_listed && (!v.resume || book->progress_known)) {
+    } else if (book->pages_listed) {
         if (v.resume) {
             const Progress *progress = &book->chapters[book->reading].progress;
             show_page(progress->page, false);
@@ -593,10 +593,15 @@ static void turn_chapter(int step)
             track(book);
     }
     int chapter = book->reading + step;
-    while (chapter >= 0 && chapter < book->chapter_count && book->chapters[chapter].pages == 0)
+    while (chapter >= 0 && chapter < book->chapter_count && book->chapters[chapter].path &&
+           book->chapters[chapter].pages == 0)
         chapter += step;
-    if (chapter < 0 || chapter >= book->chapter_count) {
-        v.message = step > 0 ? "This was the last page" : "This is the first page";
+    bool end = chapter < 0 || chapter >= book->chapter_count;
+    if (end || !book->chapters[chapter].path) { // never skips a chapter that is missing
+        v.message = !end       ? step > 0 ? "The next chapter is not downloaded"
+                                          : "The chapter before is not downloaded"
+                    : step > 0 ? "This was the last page"
+                               : "This is the first page";
         v.note = 2.5f;
         return;
     }
