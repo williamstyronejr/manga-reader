@@ -68,6 +68,11 @@ void plat_event(Event event)
     }
 }
 
+void plat_paste(void)
+{
+    plat.paste = true;
+}
+
 void plat_quit(void)
 {
     plat.quit = true;

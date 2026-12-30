@@ -40,6 +40,7 @@ static inline void thread_lower_priority(void)
 {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 }
+static inline void thread_sleep(int milliseconds) { Sleep((DWORD)milliseconds); }
 static inline int cpu_count(void)
 {
     SYSTEM_INFO info;
@@ -48,6 +49,7 @@ static inline int cpu_count(void)
 }
 #else
 #include <pthread.h>
+#include <time.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <pthread/qos.h>
@@ -78,6 +80,10 @@ static inline void thread_lower_priority(void)
 #else
     setpriority(PRIO_PROCESS, 0, 10); // on Linux this means just this thread
 #endif
+}
+static inline void thread_sleep(int milliseconds) // less than a second
+{
+    nanosleep(&(struct timespec){0, milliseconds * 1000000L}, NULL);
 }
 static inline int cpu_count(void) { return (int)sysconf(_SC_NPROCESSORS_ONLN); }
 #endif

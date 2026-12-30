@@ -3,7 +3,7 @@
 A fast, cross-platform manga library and reader written in C.
 
 Status: shows your library as a grid of covers, the chapters of each manga, and
-their pages. Downloading is not built yet. Used on Linux (Wayland and X11); on Windows and macOS only automated
+their pages, and downloads manga from MangaDex. Used on Linux (Wayland and X11); on Windows and macOS only automated
 tests have run so far, on machines without a GPU.
 
 ## Use
@@ -18,6 +18,12 @@ manga is a folder with chapter folders, or just pages, inside:
         cover.jpg          optional; otherwise the first page is the cover
         Chapter 1/001.jpg
         Chapter 2/001.jpg
+
+Or download some: copy the address of a manga on [MangaDex](https://mangadex.org)
+in your browser and press Ctrl+V in the library, or "Add from copied link". Then click
+a chapter to download it, and again to read it. "Download all" gets all of them, one
+after the other. A download that was stopped goes on where it was when you start it
+again.
 
 Click a manga to see its chapters, and a chapter to read it. Escape, Backspace or
 the back button of the mouse go back.
@@ -34,7 +40,8 @@ the back button of the mouse go back.
 | `D` | | direction: left to right, or right to left |
 | `S` | chapters: choose the source | dual pages: move on by one, if the wrong two are together |
 | `L` | choose the language | |
-| F5 | look for changes | |
+| F5 | look for changes; for a manga, also on its websites | |
+| Ctrl+V | add the manga whose address was copied | |
 
 The view and the direction can also be changed in the bar that appears at the top
 of the reader when the pointer moves. They apply to all manga and are remembered.
@@ -50,8 +57,8 @@ fill the width and scroll in every view.
 
 ### Languages and sources
 
-A manga can be linked to several websites, its sources. There is no way to add one
-yet; that comes with downloading. This is how they work:
+A manga can be linked to several websites, its sources. To add one to a manga, copy
+the address, open the manga, and choose "Add from copied link" from its Source menu.
 
 - The language to read in is chosen in the library. A manga can have its own, which
   is chosen above its chapters.
@@ -61,6 +68,9 @@ yet; that comes with downloading. This is how they work:
 - Each manga has one preferred source. Chapters it lacks come from the others. A
   single chapter can be set to another source, or another team, by clicking the name
   of the site in its row.
+- Some manga count their chapters from 1 again in every volume. Where the site says
+  so, chapters are told apart by volume too, and called "Vol. 2 Chapter 1".
+- Chapters that a site only links to elsewhere are left out.
 - Chapters on disk keep the source they were downloaded from.
 - Tags of all sources are put together.
 
@@ -85,8 +95,9 @@ Needs CMake 3.24+ and a C11 compiler. GLFW is downloaded and built automatically
 Linux also needs the Wayland and X11 development packages:
 
 - Arch: `wayland wayland-protocols libglvnd libxkbcommon libx11 libxrandr libxinerama
-  libxcursor libxi`
-- Debian/Ubuntu: `libwayland-dev wayland-protocols libegl-dev libxkbcommon-dev xorg-dev`
+  libxcursor libxi curl`
+- Debian/Ubuntu: `libwayland-dev wayland-protocols libegl-dev libxkbcommon-dev xorg-dev
+  libcurl4-openssl-dev`
 
 ## How drawing works
 
@@ -111,6 +122,11 @@ CPU. `--cpu` forces that.
 | `src/ui.c` | What the screens share: colors, animation, scrolling, menus |
 | `src/library.c` | Finds manga and loads covers on background threads |
 | `src/store.c` | The database: progress, sources, tags, choices. Extractors hand over what they find with `store_sync` |
+| `src/download.c` | Looks up manga and downloads chapters on background threads |
+| `src/extractor.h` | What every website needs; `src/extractor.c` has the list of them |
+| `src/extractor_mangadex.c` | MangaDex |
+| `src/http_curl.c`, `src/http_win32.c` | Gets things from the web, on Linux and macOS, and on Windows |
+| `src/json.c` | Reads JSON |
 | `src/offer.c` | Chapters on websites: matching and choosing them |
 | `src/language.c` | Names of languages |
 | `src/settings.c` | What the user has chosen, kept in the config folder |
@@ -144,6 +160,14 @@ Progress belongs to the names of folders, so it is lost when a manga or a chapte
 renamed. The layout of the database is at the top of `src/store.c`, together with
 the rules for changing it.
 
+## Adding a website
+
+An extractor is one file with three functions: is this a link to a manga here, what is
+there of this manga, and where are the pages of this chapter. `src/extractor.h`
+describes them, `src/extractor_mangadex.c` is an example. Requests, retries, limits,
+files and the database are taken care of. Then add it to the list in
+`src/extractor.c`.
+
 ## Startup time
 
     ./build/manga-reader --bench-startup
@@ -153,6 +177,8 @@ the CPU drew it, until the GPU has taken over. Then exits.
 
 Do not make the first frame wait for the GPU where it can be avoided: loading the
 driver takes far longer than everything else at startup combined.
+
+Libraries that are not always needed, such as libcurl, are loaded when they are.
 
 The same goes for the disk: the main thread never waits for it. Covers that are
 not there yet fade in later, and the database is only opened with the first manga.

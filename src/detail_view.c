@@ -1,6 +1,7 @@
 #include "detail_view.h"
 #include "app.h"
 #include "book.h"
+#include "download.h"
 #include "language.h"
 #include "library.h"
 #include "settings.h"
@@ -45,10 +46,30 @@ void detail_view_reset(void)
     v.fade = 1; // usually the library has just shown the same cover
 }
 
+static void download(const Book *book, int index)
+{
+    const Chapter *chapter = &book->chapters[index];
+    if (chapter->path || !chapter->offer)
+        return;
+    const char *site = book->stored.sources[chapter->offer->source].site;
+    if (download_chapter(book->title, chapter->name, site, chapter->offer->url,
+                         chapter->offer->id))
+        return;
+    char text[160];
+    snprintf(text, sizeof text, "Chapters cannot be downloaded from %.100s", site);
+    ui_say(text, false);
+}
+
+// To read it, or if it is not on disk, to download it. Returns whether another
+// screen shows now.
 static bool open_chapter(const Book *book, int index)
 {
-    if (index < 0 || index >= book->chapter_count || !book->chapters[index].path)
+    if (index < 0 || index >= book->chapter_count)
         return false;
+    if (!book->chapters[index].path) {
+        download(book, index);
+        return false;
+    }
     app_show_chapter(index);
     return true;
 }
@@ -86,12 +107,17 @@ static bool draw_continue(DrawList *list, const Book *book, float x, float y, fl
         return false;
     }
     const Chapter *chapter = &book->chapters[v.next];
-    if (!chapter->path) {
-        text_draw(list, "Not downloaded yet:", x, y + 18 * s, 13 * s, TEXT_DIM, w);
-        text_draw(list, chapter->title, x, y + 38 * s, 13 * s, TEXT_NORMAL, w);
-        return false;
-    }
     const char *text = started ? "Continue" : "Start reading";
+    if (!chapter->path) {
+        DownloadInfo info = download_info(book->title, chapter->name);
+        if (info.state == DOWNLOAD_WAITING || info.state == DOWNLOAD_RUNNING) {
+            text_draw(list, "Downloading", x, y + 18 * s, 13 * s, ACCENT, w);
+            text_draw(list, chapter->title, x, y + 38 * s, 13 * s, TEXT_DIM, w);
+            return false;
+        }
+        text = started ? "Download next" : "Download first";
+        started = true; // to show which
+    }
     bool hover = ui_hover(x, y, w, h);
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 9 * s,
                            .color = hover ? 0xFF9AB3FF : ACCENT});
@@ -112,7 +138,19 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
     float s = list->scale, size = 13 * s;
     char text[48] = "";
     uint32_t color = TEXT_DIM;
-    if ((progress->page > 0 || progress->place > 0) && chapter->pages > 0) {
+    DownloadInfo info = chapter->path ? (DownloadInfo){0}
+                                      : download_info(book->title, chapter->name);
+    bool loading = info.state == DOWNLOAD_WAITING || info.state == DOWNLOAD_RUNNING;
+    if (info.state == DOWNLOAD_FAILED) {
+        snprintf(text, sizeof text, "Failed, try again");
+        color = 0xFFE88C8C;
+    } else if (info.total > 0) {
+        snprintf(text, sizeof text, "Page %d of %d", info.done, info.total);
+        color = ACCENT;
+    } else if (loading) {
+        snprintf(text, sizeof text, info.state == DOWNLOAD_RUNNING ? "Starting" : "Waiting");
+        color = ACCENT;
+    } else if ((progress->page > 0 || progress->place > 0) && chapter->pages > 0) {
         snprintf(text, sizeof text, "Page %d of %d", progress->page + 1, chapter->pages);
         color = ACCENT;
     } else if (progress->read) {
@@ -126,11 +164,15 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
         float w = text_width("Mark as unread", size) + 24 * s;
         float x = right - w;
         if (ui_clicked(x, y, w, h)) {
-            book_mark(index, !progress->read);
+            if (loading)
+                download_cancel(book->title, chapter->name);
+            else
+                book_mark(index, !progress->read);
             ui.clicked = false; // or it would open the chapter
             plat_request_redraw(); // what is above has already been drawn
         }
-        const char *action = progress->read ? "Mark as unread" : "Mark as read";
+        const char *action = loading          ? "Stop"
+                             : progress->read ? "Mark as unread" : "Mark as read";
         bool hover = ui_hover(x, y, w, h);
         if (hover)
             draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = w, .h = h - 12 * s,
@@ -147,15 +189,17 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
 // The site that a chapter is from. Where there is a choice, a button to change it.
 // Returns whether that was clicked.
 static bool draw_offer(DrawList *list, const Book *book, int index, float right, float y, float h,
-                       bool row_hover, float *w)
+                       float room, bool row_hover, float *w)
 {
     const Chapter *chapter = &book->chapters[index];
     *w = 0;
     if (!chapter->offer)
         return false;
     float s = list->scale, size = 13 * s;
-    const char *site = book->stored.sources[chapter->offer->source].site;
-    float text_w = fminf(text_width(site, size), 140 * s);
+    char site[160];
+    snprintf(site, sizeof site, chapter->offer->team[0] ? "%s \xC2\xB7 %s" : "%s%s",
+             book->stored.sources[chapter->offer->source].site, chapter->offer->team);
+    float text_w = fminf(text_width(site, size), room);
     *w = text_w + 24 * s;
     float x = right - *w;
     bool choice = !chapter->path && chapter->offer_count > 1;
@@ -230,6 +274,25 @@ static float draw_buttons(DrawList *list, const Book *book, float left, float y,
         }
         x += w + gap;
     }
+    int missing = 0;
+    for (int i = 0; i < book->chapter_count; i++)
+        missing += !book->chapters[i].path;
+    bool busy = download_busy(book->title);
+    if (missing || busy) {
+        const char *text = busy ? "Stop downloading" : "Download all";
+        float w = ui_button_width(text, s);
+        if (x > left && x + w > left + room) {
+            x = left;
+            y += h + gap;
+        }
+        if (ui_button(list, text, x, y)) {
+            if (busy)
+                download_cancel(book->title, NULL);
+            for (int i = 0; !busy && i < book->chapter_count; i++)
+                download(book, i);
+            plat_request_redraw();
+        }
+    }
     return y - top + h + 2 * gap;
 }
 
@@ -256,6 +319,8 @@ static void draw_menu(DrawList *list, const Book *book)
         for (int i = 0; i < stored->source_count && count < MAX_ITEMS; i++, count++)
             items[count] = (MenuItem){.text = stored->sources[i].site,
                                       .checked = i == book->source};
+        if (count < MAX_ITEMS)
+            items[count++] = (MenuItem){.text = "Add from copied link"};
     } else {
         // Marked as chosen only if the user did that.
         bool any = false;
@@ -272,6 +337,10 @@ static void draw_menu(DrawList *list, const Book *book)
     int chosen = ui_menu(list, items, count);
     if (chosen < 0)
         return;
+    if (v.menu == MENU_SOURCE && chosen == stored->source_count) {
+        app_paste(true);
+        return;
+    }
     if (v.menu != MENU_CHAPTER)
         v.selected = -1; // other chapters may come and go
     if (v.menu == MENU_LANGUAGE)
@@ -386,10 +455,11 @@ void detail_view_draw(DrawList *list, float dt)
     v.list_top = list_top;
 
     if (book->listed && v.count == 0) {
-        char nothing[96] = "There is nothing to read in this folder yet";
+        char nothing[120] = "There is nothing to read in this folder yet";
         if (book->stored.source_count)
-            snprintf(nothing, sizeof nothing, "There are no chapters in %s",
-                     language_name(book->language));
+            snprintf(nothing, sizeof nothing, "There is nothing to download in %.40s%s",
+                     language_name(book->language),
+                     book->stored.language_count ? ", but in other languages" : "");
         text_draw(list, nothing, roundf(list_left * s), (list_top + 24) * s, 15 * s, TEXT_NORMAL,
                   list_width * s);
     }
@@ -409,7 +479,8 @@ void detail_view_draw(DrawList *list, float dt)
                                    .radius = 1.5f * s, .color = ACCENT});
         float state_w = draw_state(list, book, i, left + row_w, y, row, hover);
         float offer_w, state_room = fmaxf(state_w, STATE * s);
-        draw_offer(list, book, i, left + row_w - state_room, y, row, hover, &offer_w);
+        draw_offer(list, book, i, left + row_w - state_room, y, row,
+                   fminf(row_w * 0.3f, 240 * s), hover, &offer_w);
         if (offer_w > 0)
             state_w = state_room + offer_w;
         if (ui_clicked(left, y, row_w, row)) {
@@ -421,7 +492,14 @@ void detail_view_draw(DrawList *list, float dt)
         uint32_t color = hover || selected ? TEXT_BRIGHT
                          : chapter->progress.read || !chapter->path ? TEXT_DIM
                                                                     : TEXT_NORMAL;
-        text_draw(list, chapter->title, left + 12 * s, ui_baseline(y, row, 15 * s), 15 * s, color,
+        char failed[300];
+        const char *title = chapter->title;
+        const char *error = chapter->path ? NULL : download_info(book->title, chapter->name).error;
+        if (error) {
+            snprintf(failed, sizeof failed, "%.150s - %s", title, error);
+            title = failed;
+        }
+        text_draw(list, title, left + 12 * s, ui_baseline(y, row, 15 * s), 15 * s, color,
                   row_w - 36 * s - state_w);
     }
     ui_scroll_bar(list, &v.scroll, limit);
@@ -488,6 +566,7 @@ void detail_view_event(const Event *event)
         app_show_library();
         break;
     case KEY_F5:
+        app_refresh();
         book_open(library_path(), book_update()->title);
         break;
     default:

@@ -3,7 +3,10 @@
 #include "../src/app.h"
 #include "../src/book.h"
 #include "../src/cover.h"
+#include "../src/download.h"
 #include "../src/fs.h"
+#include "../src/http.h"
+#include "../src/json.h"
 #include "../src/language.h"
 #include "../src/library.h"
 #include "../src/picture.h"
@@ -40,6 +43,7 @@
 static Mutex wake_lock = MUTEX_INIT;
 static bool woken, redraw;
 static uint64_t fake_time = 1;
+static int pastes;
 
 void plat_wake(void)
 {
@@ -48,7 +52,179 @@ void plat_wake(void)
     mutex_unlock(&wake_lock);
 }
 void plat_request_redraw(void) { redraw = true; }
-uint64_t plat_now_ns(void) { return fake_time; }
+void plat_paste(void) { pastes++; }
+uint64_t plat_now_ns(void)
+{
+    mutex_lock(&wake_lock);
+    uint64_t now = fake_time;
+    mutex_unlock(&wake_lock);
+    return now;
+}
+static void pass_time(uint64_t ns)
+{
+    mutex_lock(&wake_lock);
+    fake_time += ns;
+    mutex_unlock(&wake_lock);
+}
+
+// ---------------------------------------------------------------- Stand-in web
+
+static struct {
+    Mutex lock;
+    bool down;       // no answers at all
+    int busy;        // so many times: come back later
+    int broken_page; // the server does not have this one; -1: it has them all
+    bool more;       // one more chapter than before
+    bool slow;       // pages never come
+    int pages, asked, reports; // counted
+} web = {.lock = MUTEX_INIT, .broken_page = -1};
+
+struct Http {
+    int nothing;
+};
+
+Http *http_open(void) { return calloc(1, sizeof(Http)); }
+void http_close(Http *http) { free(http); }
+
+static HttpAnswer answer(int status, const void *data, size_t size)
+{
+    HttpAnswer a = {.status = status, .data = malloc(size + 1), .size = size};
+    CHECK(a.data);
+    memcpy(a.data, data, size);
+    a.data[size] = 0;
+    return a;
+}
+static HttpAnswer answer_text(const char *text) { return answer(200, text, strlen(text)); }
+
+#define UUID(n) "0000000" #n "-0000-4000-8000-00000000000a"
+#define LINK(n) "https://mangadex.org/title/" UUID(n)
+
+// A chapter as MangaDex describes it.
+static void print_chapter(char *text, size_t size, int id, const char *volume, const char *number,
+                          const char *title, const char *language, int pages, const char *external)
+{
+    size_t used = strlen(text);
+    snprintf(text + used, size - used,
+             "%s{\"id\":\"%08d-0000-4000-8000-00000000000c\",\"type\":\"chapter\",\"attributes\":{"
+             "\"volume\":%s,\"chapter\":%s,\"title\":%s,\"translatedLanguage\":\"%s\","
+             "\"externalUrl\":%s,\"isUnavailable\":false,\"pages\":%d},\"relationships\":["
+             "{\"id\":\"x\",\"type\":\"scanlation_group\",\"attributes\":{\"name\":\"One\"}},"
+             "{\"id\":\"y\",\"type\":\"user\"},"
+             "{\"id\":\"x\",\"type\":\"scanlation_group\",\"attributes\":{\"name\":\"Two\"}}]}",
+             used && text[used - 1] == '}' ? "," : "", id, volume, number, title, language,
+             external, pages);
+}
+
+static HttpAnswer page_picture(int page)
+{
+    static const uint32_t colors[] = {0xC00000, 0x00C000, 0x0000C0};
+    enum { W = 40, H = 60, SIZE = 54 + W * H * 3 };
+    unsigned char bmp[SIZE] = "BM";
+    const uint32_t header[] = {SIZE, 0, 54, 40, W, H, 1 | 24 << 16};
+    for (size_t i = 0; i < sizeof header; i++)
+        bmp[2 + i] = (unsigned char)(header[i / 4] >> i % 4 * 8);
+    for (int i = 0; i < W * H * 3; i++)
+        bmp[54 + i] = (unsigned char)(colors[page % 3] >> i % 3 * 8);
+    return answer(200, bmp, SIZE);
+}
+
+HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limit,
+                      bool (*stop)(void *context), void *context)
+{
+    static const char api[] = "https://api.mangadex.org";
+    (void)http, (void)limit;
+    CHECK(strncmp(url, "https://", 8) == 0);
+    mutex_lock(&web.lock);
+    bool down = web.down, more = web.more, slow = web.slow;
+    int broken = web.broken_page;
+    bool is_api = strncmp(url, api, sizeof api - 1) == 0;
+    bool busy = is_api && web.busy > 0;
+    web.busy -= busy;
+    web.asked += is_api;
+    mutex_unlock(&web.lock);
+    if (down)
+        return (HttpAnswer){0};
+    if (busy) {
+        HttpAnswer a = answer(429, "", 0);
+        a.wait = 1;
+        return a;
+    }
+    if (strcmp(url, "https://api.mangadex.network/report") == 0) {
+        CHECK(json && strstr(json, "\"url\":\"https://node.example/data/hash/"));
+        mutex_lock(&web.lock);
+        web.reports++;
+        mutex_unlock(&web.lock);
+        return answer_text("{}");
+    }
+    CHECK(!json);
+    if (strncmp(url, "https://uploads.mangadex.org/covers/", 36) == 0)
+        return page_picture(1);
+    const char *file = strstr(url, "node.example/data/hash/");
+    if (file) {
+        while (slow && !stop(context))
+            SLEEP_MS(1);
+        int page = atoi(file + 23) - 1;
+        if (page == broken || slow)
+            return answer(page % 2 ? 404 : 200, "not a picture", 13);
+        mutex_lock(&web.lock);
+        web.pages++;
+        mutex_unlock(&web.lock);
+        return page_picture(page);
+    }
+    CHECK(is_api);
+    const char *path = url + sizeof api - 1;
+    static const char server[] = "/at-home/server/";
+    if (strncmp(path, server, sizeof server - 1) == 0)
+        return answer_text("{\"result\":\"ok\",\"baseUrl\":\"https:\\/\\/node.example\",\"chapter\":"
+                           "{\"hash\":\"hash\",\"data\":[\"1-a.png\",\"2-b.png\",\"3-c.png\"]}}");
+    int id = atoi(path + 7);
+    if (!strstr(path, "/feed?")) {
+        // 1: a usual one; 2: every volume starts with chapter 1; 3: with a bad title.
+        static const char *const titles[] = {"New \\u0041dventure", "Volumes", "../../bad/title"};
+        char text[1000];
+        if (id < 1 || id > 3)
+            return answer(404, "{}", 2);
+        snprintf(text, sizeof text,
+                 "{\"data\":{\"id\":\"x\",\"attributes\":{\"title\":{\"ja-ro\":\"no\",\"en\":\"%s\"},"
+                 "\"chapterNumbersResetOnNewVolume\":%s,\"tags\":[{\"attributes\":{\"name\":"
+                 "{\"en\":\"Isekai\"}}},{\"attributes\":{\"name\":{\"en\":\"Action\"}}}]},"
+                 "\"relationships\":[{\"type\":\"author\"},{\"type\":\"cover_art\",\"attributes\":"
+                 "{\"fileName\":\"c.png\"}}]}}",
+                 titles[id - 1], id == 2 ? "true" : "false");
+        return answer_text(text);
+    }
+    char *list = calloc(1, 20000);
+    CHECK(list);
+    if (id == 2) {
+        print_chapter(list, 20000, 21, "\"1\"", "\"1\"", "null", "en", 3, "null");
+        print_chapter(list, 20000, 22, "\"1\"", "\"2\"", "null", "en", 3, "null");
+        print_chapter(list, 20000, 23, "\"2\"", "\"1\"", "\"Again\"", "en", 3, "null");
+    } else {
+        print_chapter(list, 20000, 11, "\"1\"", "\"1\"", "\"One\"", "en", 3, "null");
+        print_chapter(list, 20000, 12, "\"1\"", "\"2\"", "\"\"", "en", 3, "null");
+        print_chapter(list, 20000, 13, "\"2\"", "\"2.5\"", "null", "en", 3, "null");
+        print_chapter(list, 20000, 14, "null", "\"10a\"", "\"Odd\"", "en", 3, "null");
+        print_chapter(list, 20000, 15, "null", "\"3\"", "\"Uno\"", "es-la", 3, "null");
+        print_chapter(list, 20000, 16, "null", "\"4\"", "null", "en", 0, "null");
+        print_chapter(list, 20000, 17, "null", "\"5\"", "null", "en", 0, "\"https://x.example\"");
+        if (more)
+            print_chapter(list, 20000, 18, "null", "\"6\"", "\"New\"", "en", 3, "null");
+    }
+    char *text = malloc(21000);
+    CHECK(text);
+    snprintf(text, 21000, "{\"result\":\"ok\",\"data\":[%s],\"total\":8}", list);
+    HttpAnswer a = answer_text(text);
+    free(text);
+    free(list);
+    return a;
+}
+
+#define WEB(change)                                                                       \
+    do {                                                                                  \
+        mutex_lock(&web.lock);                                                            \
+        change;                                                                           \
+        mutex_unlock(&web.lock);                                                          \
+    } while (0)
 
 // ---------------------------------------------------------------- Helpers
 
@@ -58,7 +234,7 @@ static DrawList list;
 
 static void draw(void)
 {
-    fake_time += 16000000;
+    pass_time(16000000);
     list.width = WIDTH;
     list.height = HEIGHT;
     list.scale = 1;
@@ -121,7 +297,7 @@ static void press(Key key)
 
 static void click_at(float x, float y)
 {
-    fake_time += 1000000000; // not a double click
+    pass_time(1000000000); // not a double click
     app_event(&(Event){.type = EVENT_CLICK, .x = x, .y = y});
     app_event(&(Event){.type = EVENT_RELEASE, .x = x, .y = y});
 }
@@ -241,7 +417,7 @@ static void test_offers(void)
     }
     // The folder made for a chapter is found again as that chapter.
     for (int i = 0; i < 3000; i++) {
-        Offer offer = {.title = "", .number = i / 10.0};
+        Offer offer = {.title = "", .number = i / 10.0, .volume = -1};
         char *folder = offer_folder(&offer);
         CHECK(chapter_number(folder) == offer.number);
         free(folder);
@@ -251,7 +427,7 @@ static void test_offers(void)
         {"End. ", "End"}, {" ", "Oneshot"},
     };
     for (size_t i = 0; i < sizeof titles / sizeof *titles; i++) {
-        char *folder = offer_folder(&(Offer){.title = titles[i][0], .number = -1});
+        char *folder = offer_folder(&(Offer){.title = titles[i][0], .number = -1, .volume = -1});
         CHECK(strcmp(folder, titles[i][1]) == 0);
         free(folder);
     }
@@ -374,7 +550,7 @@ static void test_options(void)
     }
     settle();
     CHECK(book->reading == 0 && color_at(x, 60, BLUE) && color_at(x, HEIGHT - 60, BLUE));
-    fake_time += 1000000000;
+    pass_time(1000000000);
     press(KEY_DOWN); // but after a rest it does
     settle();
     CHECK(book->reading == 2 && color_at(x, 60, YELLOW));
@@ -456,7 +632,7 @@ static void test_progress(void)
     CHECK(book->reading == 2 && book->chapters[0].progress.read);
 
     // Also the place on a long page counts.
-    fake_time += 2000000000;
+    pass_time(2000000000);
     for (int i = 0; i < 95; i++) {
         scroll(120, false, false);
         draw();
@@ -579,16 +755,16 @@ static void test_sources(void)
     CHECK(book->chapters[1].progress.read);
 
     static const SiteChapter first[] = {
-        {"a/1", "Start", "Team A", "en", 1},   {"a/2", "", "Team A", "en", 2},
-        {"a/3", "Three", "Team A", "en", 3},   {"a/3b", "Three", "Team B", "en", 3},
-        {"a/3.5", "Half", "", "en", 3.5},      {"a/x", "Extra", "", "en", -1},
-        {"a/1s", "Uno", "", "es", 1},          {"a/9s", "Nueve", "", "es", 9},
+        {"a/1", "Start", "Team A", "en", 1, -1},   {"a/2", "", "Team A", "en", 2, -1},
+        {"a/3", "Three", "Team A", "en", 3, -1},   {"a/3b", "Three", "Team B", "en", 3, -1},
+        {"a/3.5", "Half", "", "en", 3.5, -1},      {"a/x", "Extra", "", "en", -1, -1},
+        {"a/1s", "Uno", "", "es", 1, -1},          {"a/9s", "Nueve", "", "es", 9, -1},
     };
     static const SiteChapter second[] = {
-        {"b/3", "The third", "", "en", 3},
-        {"b/4", "Four", "", "en", 4},
-        {"b/x", "Extra", "", "en", -1},
-        {"b/9", "Nueve", "", "es", 9},
+        {"b/3", "The third", "", "en", 3, -1},
+        {"b/4", "Four", "", "en", 4, -1},
+        {"b/x", "Extra", "", "en", -1, -1},
+        {"b/9", "Nueve", "", "es", 9, -1},
     };
     static const char *const tags_a[] = {"Romance", "Action", "Comedy"};
     static const char *const tags_b[] = {"action", "Drama"};
@@ -691,8 +867,8 @@ static void test_sources(void)
 
     // Site A no longer lists chapter 3, renames another, and loses a tag.
     static const SiteChapter later[] = {
-        {"a/1", "Start", "Team A", "en", 1},
-        {"a/3.5", "Half way", "", "en", 3.5},
+        {"a/1", "Start", "Team A", "en", 1, -1},
+        {"a/3.5", "Half way", "", "en", 3.5, -1},
     };
     store_downloaded("B 2", "Chapter 2", book->stored.offers[1].id);
     store_sync("B 2", &(SiteManga){"Site A", "https://a.example/b2", tags_a, 1, later, 2});
@@ -736,7 +912,225 @@ static void test_sources(void)
 
     CHECK(ask("SELECT count(*) FROM pragma_foreign_key_check") == 0);
     CHECK(ask("SELECT count(*) FROM offer") == 12);
-    CHECK(ask("PRAGMA user_version") == 2);
+    CHECK(ask("PRAGMA user_version") == 3);
+}
+
+static void test_json(void)
+{
+    char text[] = " {\"a\" : [1, -2.5e1 ,\"x\\u00e9\\ud83d\\ude00\\n\"], \"b\":{\"c\":true}, \"d\":7 , "
+                  "\"e\":null,\"z\":\"\\u0000\\ud800\"} ";
+    JsonDoc doc = json_parse(text);
+    CHECK(doc.root);
+    const Json *a = json_get(doc.root, "a");
+    CHECK(json_number(a->first) == 1 && json_number(a->first->next) == -25);
+    CHECK(strcmp(json_text(a->first->next->next), "x\xC3\xA9\xF0\x9F\x98\x80\n") == 0);
+    CHECK(json_true(json_get(json_get(doc.root, "b"), "c")) && !json_true(json_get(NULL, "c")));
+    CHECK(json_number(json_get(doc.root, "d")) == 7);
+    CHECK(json_get(doc.root, "e")->type == JSON_NULL && !json_get(doc.root, "f"));
+    CHECK(strcmp(json_text(json_get(doc.root, "z")), "\xEF\xBF\xBD\xEF\xBF\xBD") == 0);
+    json_free(&doc);
+    static const char *const bad[] = {"", "{", "[1,]", "{\"a\"}", "\"", "\"\\u12", "[1 2]", "tru",
+                                      "{} x", "\"\\q\"", "-", "{\"a\":1,}", "]", "[\"a\":1]", "\"\\",
+                                      "{\"a\""};
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        char *copy = malloc(strlen(bad[i]) + 1); // exactly, to notice reading on
+        CHECK(copy);
+        strcpy(copy, bad[i]);
+        doc = json_parse(copy);
+        CHECK(!doc.root);
+        json_free(&doc);
+        free(copy);
+    }
+    char deep[2001] = "";
+    memset(deep, '[', 2000);
+    doc = json_parse(deep);
+    CHECK(!doc.root);
+    json_free(&doc);
+}
+
+static int counted(const int *number)
+{
+    mutex_lock(&web.lock);
+    int result = *number;
+    mutex_unlock(&web.lock);
+    return result;
+}
+
+static void paste(const char *text)
+{
+    app_event(&(Event){.type = EVENT_PASTE, .text = text});
+}
+
+// Draws until the condition holds.
+#define WAIT_FOR(condition)                                                               \
+    for (int tries = 0; !(condition); tries++) {                                          \
+        CHECK(tries < 20000);                                                             \
+        draw();                                                                           \
+        SLEEP_MS(1);                                                                      \
+    }
+
+static bool exists(const char *folder, const char *name)
+{
+    uint64_t size, modified;
+    return fs_stat(inside(folder, name), &size, &modified);
+}
+
+// Starts and ends in the library.
+static void test_downloads(const char *books)
+{
+    const int x = WIDTH / 2, y = HEIGHT / 2;
+    Book *book = book_update();
+    char folder[200];
+    snprintf(folder, sizeof folder, "%s/New Adventure", books);
+
+    // Things that are not links to a manga.
+    static const char *const wrong[] = {"", "hello", "https://mangadex.org/", "file:///etc/passwd",
+        "https://evil.example/title/" UUID(1), "https://mangadex.org/title/not-an-id",
+        "https://mangadex.org/title/" UUID(1) "../x", "https://mangadex.org/chapter/" UUID(1)};
+    for (size_t i = 0; i < sizeof wrong / sizeof *wrong; i++) {
+        paste(wrong[i]);
+        settle();
+        CHECK(!book->title);
+    }
+    CHECK(counted(&web.asked) == 0);
+
+    // The site is down, and then does not know it.
+    WEB(web.down = true);
+    paste(LINK(1));
+    for (int i = 0; i < 1500; i++) // about 24 seconds
+        draw();
+    settle();
+    CHECK(!book->title && !exists(books, "New Adventure"));
+    WEB(web.down = false);
+    int asked = counted(&web.asked);
+    paste(LINK(9));
+    WAIT_FOR(counted(&web.asked) > asked)
+    settle();
+    CHECK(!book->title);
+
+    // Now it works, after the site has asked for patience. There is space around it.
+    WEB(web.busy = 2);
+    paste("  https://www.mangadex.org/title/" UUID(1) "/new-adventure?tab=chapters\r\n");
+    WAIT_FOR(book->title)
+    settle();
+    CHECK(strcmp(book->title, "New Adventure") == 0 && exists(folder, "cover.bmp"));
+    CHECK(library_find("New Adventure") && library_find("New Adventure")->chapters == 0);
+    CHECK(book->stored.tag_count == 2 && book->stored.source_count == 1);
+    static const char *const titles[] = {"Chapter 1: One", "Chapter 2", "Chapter 2.5",
+                                         "Chapter 10a: Odd"};
+    CHECK(book->chapter_count == 4);
+    for (int i = 0; i < 4; i++)
+        CHECK(strcmp(book->chapters[i].title, titles[i]) == 0 && !book->chapters[i].path);
+    CHECK(strcmp(book->chapters[0].offer->team, "One & Two") == 0);
+    CHECK(book->stored.language_count == 2 &&
+          strcmp(book->stored.languages[1].code, "es-419") == 0);
+
+    // One chapter, by choosing it. A second time changes nothing.
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    press(KEY_ENTER);
+    CHECK(book->reading == -1);
+    WAIT_FOR(book->chapters[0].path)
+    settle();
+    CHECK(book->chapters[0].pages == 3 && counted(&web.pages) == 3);
+    CHECK(exists(folder, "Chapter 1/001.bmp") && exists(folder, "Chapter 1/003.bmp"));
+    CHECK(strcmp(site_of(&book->chapters[0]), "MangaDex") == 0);
+    WAIT_FOR(counted(&web.reports) == 3)
+    press(KEY_ENTER);
+    press(KEY_HOME);
+    settle();
+    CHECK(book->reading == 0 && color_at(x, y, RED));
+
+    // The next one arrives while this one is being read.
+    CHECK(download_chapter("New Adventure", "Chapter 2", "MangaDex",
+                           book->chapters[1].offer->url, book->chapters[1].offer->id));
+    WAIT_FOR(book->chapters[1].path)
+    press(KEY_END);
+    settle();
+    CHECK(color_at(x, y, BLUE));
+    press(KEY_RIGHT);
+    settle();
+    CHECK(book->reading == 1 && color_at(x, y, RED));
+    press(KEY_BACK);
+    settle();
+
+    // A page is missing: what is there stays, and the next attempt only gets the rest.
+    WEB(web.broken_page = 1);
+    press(KEY_HOME);
+    press(KEY_DOWN);
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    WAIT_FOR(download_info("New Adventure", "Chapter 2.5").state == DOWNLOAD_FAILED)
+    settle();
+    CHECK(!book->chapters[2].path && !exists(folder, "Chapter 2.5"));
+    WEB(web.broken_page = -1; web.pages = 0);
+    press(KEY_ENTER);
+    WAIT_FOR(book->chapters[2].path)
+    CHECK(counted(&web.pages) == 1 && exists(folder, "Chapter 2.5/002.bmp"));
+    CHECK(book->chapters[2].pages == 3);
+
+    // Stopping, in the middle of loading and before it.
+    WEB(web.slow = true);
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    WAIT_FOR(download_info("New Adventure", "Chapter 10a_ Odd").total == 3)
+    CHECK(download_busy("New Adventure"));
+    download_cancel("New Adventure", NULL);
+    CHECK(!download_busy("New Adventure"));
+    WEB(web.slow = false);
+    press(KEY_ENTER);
+    download_cancel("New Adventure", NULL);
+    settle();
+    CHECK(!book->chapters[3].path);
+
+    // After a while the site has more. What is on disk stays.
+    WEB(web.more = true);
+    press(KEY_F5);
+    WAIT_FOR(book->chapter_count == 5)
+    settle();
+    CHECK(strcmp(book->chapters[3].title, "Chapter 6: New") == 0);
+    CHECK(book->chapters[0].path && book->chapters[2].path && !book->chapters[3].path);
+    CHECK(strcmp(site_of(&book->chapters[2]), "MangaDex") == 0);
+
+    // Another source for the open manga, by way of the menu.
+    int before = pastes;
+    pick(KEY_S, KEY_END, 1);
+    CHECK(pastes == before + 1);
+    paste(LINK(2));
+    WAIT_FOR(book->stored.source_count == 2)
+    settle();
+    CHECK(strcmp(book->title, "New Adventure") == 0 && !exists(books, "Volumes"));
+    press(KEY_BACK);
+    settle();
+
+    // Volumes that all start with chapter 1.
+    paste(LINK(2));
+    WAIT_FOR(book->title)
+    settle();
+    CHECK(strcmp(book->title, "Volumes") == 0 && book->chapter_count == 3);
+    CHECK(strcmp(book->chapters[1].title, "Vol. 1 Chapter 2") == 0);
+    CHECK(strcmp(book->chapters[2].title, "Vol. 2 Chapter 1: Again") == 0);
+    CHECK(book->stored.languages[0].chapters == 3);
+    // All of it, with the button.
+    click_at(610, 195);
+    WAIT_FOR(book->chapters[0].path && book->chapters[1].path && book->chapters[2].path)
+    CHECK(exists(books, "Volumes/Vol. 2 Chapter 1/003.bmp"));
+    press(KEY_F5); // finds the folders again by their names
+    settle();
+    CHECK(book->chapter_count == 3 && strcmp(book->chapters[2].name, "Vol. 2 Chapter 1") == 0 &&
+          book->chapters[2].offer_count == 1);
+    press(KEY_BACK);
+    settle();
+    CHECK(library_find("Volumes")->chapters == 3);
+
+    // A title cannot lead out of the library.
+    paste(LINK(3));
+    WAIT_FOR(book->title)
+    settle();
+    CHECK(strcmp(book->title, "_._.._bad_title") == 0 && exists(books, book->title));
+    press(KEY_BACK);
+    settle();
+    WEB(web.more = false);
 }
 
 static void open_first(void)
@@ -896,7 +1290,7 @@ static void test_reading(const char *folder)
         scroll(-120, false, true);
     settle();
     CHECK(color_at(50, y, GREEN));
-    fake_time += 1000000000;
+    pass_time(1000000000);
     app_event(&(Event){.type = EVENT_CLICK, .x = x, .y = y});
     app_event(&(Event){.type = EVENT_POINTER, .x = 10, .y = 10});
     app_event(&(Event){.type = EVENT_RELEASE, .x = 10, .y = 10});
@@ -963,6 +1357,7 @@ int main(void)
 {
     test_order();
     test_offers();
+    test_json();
 
     char root[64];
     snprintf(root, sizeof root, "app-test-%llx", (unsigned long long)time(NULL));
@@ -1035,7 +1430,35 @@ int main(void)
     press(KEY_F5);
     settle();
     test_reading(book);
+    test_downloads(books);
     free(book);
+
+    // Ending the program in the middle of a download. The next time goes on from there.
+    char adventures[] = "New Adventure";
+    app_show_manga(adventures);
+    settle();
+    WEB(web.slow = true);
+    press(KEY_HOME);
+    press(KEY_END);
+    press(KEY_ENTER);
+    WAIT_FOR(download_info(adventures, "Chapter 10a_ Odd").total == 3)
+    app_stop();
+    WEB(web.slow = false);
+    app_start(books);
+    app_show_manga(adventures);
+    settle();
+    CHECK(!chapter_called("Chapter 10a: Odd")->path);
+    press(KEY_BACK);
+    settle();
+    // Gone again, for the counts below.
+    char gone[200];
+    for (int i = 0; i < 3; i++) {
+        static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
+        char *from = fs_join(books, names[i]);
+        snprintf(gone, sizeof gone, "%s/gone %d", root, i);
+        CHECK(fs_rename(from, gone));
+        free(from);
+    }
 
     // Many more manga, found by a rescan. Far away covers must be let go.
     for (int i = 0; i < 300; i++) {

@@ -30,9 +30,9 @@ static struct {
     Quad language; // the button
 } v = {.selected = -1, .columns = 1};
 
-// The language to read in, for every manga that has none of its own. Returns the
-// width of the button in the top right corner, whose right end is at x.
-static float draw_language(DrawList *list, float x, float offset)
+// In the top right corner, up to x: the language to read in, for every manga that
+// has none of its own, and a way to add one. Returns their width.
+static float draw_buttons(DrawList *list, float x, float offset)
 {
     float s = list->scale;
     const char *name = language_name(settings_get()->language);
@@ -41,7 +41,13 @@ static float draw_language(DrawList *list, float x, float offset)
                         .h = roundf(MENU_BUTTON * s)};
     if (ui_menu_button(list, "Language", name, v.language.x, v.language.y))
         ui_menu_open(v.language.x, v.language.y, w, v.language.h);
-    return w;
+    const char *add = "Add from copied link";
+    float add_w = ui_button_width(add, s), left = v.language.x - roundf(8 * s) - add_w;
+    if (left < MARGIN * s)
+        return w; // Ctrl+V does the same
+    if (ui_button(list, add, left, v.language.y))
+        app_paste(false);
+    return x - left;
 }
 
 static void draw_menu(DrawList *list)
@@ -73,6 +79,8 @@ static void draw_message(DrawList *list, const Library *library)
     snprintf(where, sizeof where, "Put each manga in its own folder inside %s", library->path);
     ui_centered(list, where, y + 10 * s, 14 * s, TEXT_NORMAL);
     ui_centered(list, "Then press F5", y + 34 * s, 14 * s, TEXT_DIM);
+    ui_centered(list, "Or copy the address of a manga on mangadex.org and press Ctrl+V here",
+                y + 72 * s, 14 * s, TEXT_NORMAL);
 }
 
 static void draw_card(DrawList *list, Manga *manga, int index, float x, float y, float w, float h,
@@ -113,7 +121,7 @@ void library_view_draw(DrawList *list, float dt)
     Library *library = library_update();
     if (library->count == 0) {
         draw_message(list, library);
-        draw_language(list, (float)list->width - MARGIN * list->scale, 0);
+        draw_buttons(list, (float)list->width - MARGIN * list->scale, 0);
         draw_menu(list);
         v.count = 0;
         v.scroll = (Scroll){0};
@@ -155,8 +163,9 @@ void library_view_draw(DrawList *list, float dt)
     snprintf(count, sizeof count, "%d manga", v.count);
     float count_x = left + text_width("Library", 28 * s) + 14 * s;
     float right = left + step_x * (float)v.columns - roundf(GAP * s);
-    right -= draw_language(list, right, offset);
-    text_draw(list, "Library", left, 52 * s - offset, 28 * s, TEXT_BRIGHT, 0);
+    right -= draw_buttons(list, right, offset);
+    if (left + text_width("Library", 28 * s) < right)
+        text_draw(list, "Library", left, 52 * s - offset, 28 * s, TEXT_BRIGHT, 0);
     if (count_x + text_width(count, 14 * s) + 14 * s < right)
         text_draw(list, count, count_x, 52 * s - offset, 14 * s, TEXT_DIM, 0);
 

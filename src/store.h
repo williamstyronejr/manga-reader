@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "offer.h"
+#include "pool.h"
 
 // Where the user is in a chapter.
 typedef struct {
@@ -46,7 +47,7 @@ typedef struct {
     const char **tags; // of all sources together, sorted
     int tag_count;
 
-    struct TextBlock *texts; // holds the strings
+    Pool *texts; // holds the strings
 } StoredManga;
 
 // The file is only opened once something is asked for.
@@ -76,7 +77,8 @@ void store_choose(const char *manga, const char *chapter, int64_t offer);
 typedef struct {
     const char *url; // of the chapter; tells it from the others
     const char *title, *team, *language;
-    double number;
+    double number; // -1: none
+    double volume; // -1, unless every volume starts with chapter 1 again
 } SiteChapter;
 
 typedef struct {

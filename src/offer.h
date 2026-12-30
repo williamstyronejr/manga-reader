@@ -21,12 +21,15 @@ typedef struct {
     const char *title;    // without the number; may be ""
     const char *team;     // who translated it; may be ""
     const char *language; // see language.h
+    const char *url;
     double number;        // below 0: it has none
+    double volume;        // below 0: chapters are counted across volumes
     bool listed;          // the site still had it when we last looked
 } Offer;
 
 // The number in the name of a chapter ("Vol. 2 Ch. 12.5 - Title"), or -1.
 double chapter_number(const char *name);
+double chapter_volume(const char *name); // the same for the volume
 
 // Both malloc'ed.
 char *offer_folder(const Offer *offer); // what to call the folder of that chapter

@@ -3,8 +3,13 @@
 #define PICTURE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 bool picture_is_supported(const char *name); // by extension
+bool picture_is_cover(const char *name);     // a picture called "cover"
+// The usual extension for the contents of a file, without the dot; NULL if it is
+// not a picture that can be shown.
+const char *picture_type(const unsigned char *file, size_t size);
 
 // Rows of red, green, blue bytes from the top (malloc'ed), or NULL.
 unsigned char *picture_load(const char *path, int *width, int *height);

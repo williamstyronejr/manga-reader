@@ -1,0 +1,56 @@
+// Gets manga and their chapters from websites, on background threads. These
+// functions are for the main thread and never wait.
+//
+// Pages go to a hidden folder next to the chapters, which is renamed once all of
+// them are there. Whatever stops a download, the next one goes on from there.
+#ifndef DOWNLOAD_H
+#define DOWNLOAD_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "extractor.h"
+
+void download_start(const char *library_path);
+// Soon, even if downloads are running. What is complete can still be taken.
+void download_stop(void);
+
+// Asks a site what it has of a manga: with `manga`, the name of its folder, for one
+// in the library; with NULL for another one, which gets a folder and a cover.
+// Returns false if there is no extractor for the link.
+bool download_look_up(const char *link, const char *manga, const char *language);
+
+// One after the other. `chapter` is the name of the folder it will get.
+bool download_chapter(const char *manga, const char *chapter, const char *site, const char *url,
+                      int64_t offer);
+void download_cancel(const char *manga, const char *chapter); // NULL: all of this manga
+
+typedef enum { DOWNLOAD_NONE, DOWNLOAD_WAITING, DOWNLOAD_RUNNING, DOWNLOAD_FAILED } DownloadState;
+
+typedef struct {
+    DownloadState state;
+    int done, total;   // pages; total is 0 until known
+    const char *error; // if it failed
+} DownloadInfo;
+
+DownloadInfo download_info(const char *manga, const char *chapter);
+bool download_busy(const char *manga); // is any chapter of it waiting or running?
+
+// What has come to an end. For chapters only if they are complete; those that
+// failed stay in the list above until they are cancelled or started again.
+typedef struct {
+    const Extractor *site;
+    const char *error; // look-ups only: what went wrong, or NULL
+    char *manga;
+    char *chapter;     // NULL: this was a look-up
+    int64_t offer;
+    int pages;
+    bool added;        // the manga is new in the library
+    bool asked_for_new; // whether `manga` was NULL
+    FoundManga found;
+} DownloadResult;
+
+bool download_take(DownloadResult *result); // free it with download_free
+void download_free(DownloadResult *result);
+
+#endif

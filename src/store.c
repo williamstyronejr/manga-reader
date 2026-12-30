@@ -72,6 +72,9 @@ static const char *const steps[] = {
     // The offer that the user wants, and the one that the pages on disk are from.
     "ALTER TABLE chapter ADD COLUMN choice INTEGER REFERENCES offer ON DELETE SET NULL;"
     "ALTER TABLE chapter ADD COLUMN origin INTEGER REFERENCES offer ON DELETE SET NULL;",
+
+    // Only where every volume starts with chapter 1 again; otherwise NULL.
+    "ALTER TABLE offer ADD COLUMN volume REAL;",
 };
 enum { VERSION = sizeof steps / sizeof *steps };
 
@@ -94,7 +97,7 @@ typedef struct Job {
     int64_t session;
     int64_t id;       // of a source or an offer
     SiteManga *found; // for SYNC
-    struct TextBlock *texts; // its strings
+    Pool *texts; // its strings
     char *chapter;    // or the language
     char manga[];     // the chapter follows
 } Job;
@@ -115,52 +118,6 @@ static struct {
 
 // ---------------------------------------------------------------- Memory
 
-// Strings that are all freed together.
-struct TextBlock {
-    struct TextBlock *next;
-    size_t used, size;
-    char text[];
-};
-
-static const char *keep(struct TextBlock **blocks, const char *text)
-{
-    size_t size = strlen(text) + 1;
-    struct TextBlock *block = *blocks;
-    if (!block || block->size - block->used < size) {
-        size_t room = size > 4000 ? size : 4000;
-        block = malloc(sizeof *block + room);
-        if (!block)
-            return NULL;
-        *block = (struct TextBlock){.next = *blocks, .size = room};
-        *blocks = block;
-    }
-    char *copy = memcpy(block->text + block->used, text, size);
-    block->used += size;
-    return copy;
-}
-
-static void free_texts(struct TextBlock *block)
-{
-    while (block) {
-        struct TextBlock *next = block->next;
-        free(block);
-        block = next;
-    }
-}
-
-// Makes room for one more. Arrays grow whenever their count is a power of two.
-static bool grow(void *array, int count, size_t size)
-{
-    if (count & (count - 1))
-        return true;
-    void *old;
-    memcpy(&old, array, sizeof old);
-    void *grown = realloc(old, (count ? (size_t)count * 2 : 1) * size);
-    if (grown)
-        memcpy(array, &grown, sizeof grown);
-    return grown != NULL;
-}
-
 static void free_job(Job *job)
 {
     if (job->found) {
@@ -168,7 +125,7 @@ static void free_job(Job *job)
         free((void *)job->found->chapters);
         free(job->found);
     }
-    free_texts(job->texts);
+    pool_free(job->texts);
     free(job);
 }
 
@@ -316,10 +273,11 @@ static bool write_offers(sqlite3 *db, const SiteManga *found, int64_t source)
 {
     sqlite3_stmt *add;
     bool ok = sqlite3_prepare_v2(
-                  db, "INSERT INTO offer(source, url, title, team, language, number, listed)"
-                      " VALUES(?5, ?1, ?2, ?3, ?4, ?6, 1) ON CONFLICT(source, url)"
+                  db, "INSERT INTO offer(source, url, title, team, language, number, volume, listed)"
+                      " VALUES(?5, ?1, ?2, ?3, ?4, ?6, ?7, 1) ON CONFLICT(source, url)"
                       " DO UPDATE SET title = excluded.title, team = excluded.team,"
-                      " language = excluded.language, number = excluded.number, listed = 1",
+                      " language = excluded.language, number = excluded.number,"
+                      " volume = excluded.volume, listed = 1",
                   -1, &add, NULL) == SQLITE_OK;
     for (int i = 0; ok && i < found->chapter_count; i++) {
         const SiteChapter *c = &found->chapters[i];
@@ -327,6 +285,10 @@ static bool write_offers(sqlite3 *db, const SiteManga *found, int64_t source)
             sqlite3_bind_double(add, 6, c->number);
         else
             sqlite3_bind_null(add, 6);
+        if (c->volume >= 0)
+            sqlite3_bind_double(add, 7, c->volume);
+        else
+            sqlite3_bind_null(add, 7);
         ok = repeat(add, 4, (const char *const[]){c->url, c->title, c->team, c->language}, source);
     }
     sqlite3_finalize(add);
@@ -420,7 +382,7 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
 static const char *column(StoredManga *manga, sqlite3_stmt *s, int index)
 {
     const char *text = (const char *)sqlite3_column_text(s, index);
-    return keep(&manga->texts, text ? text : "");
+    return pool_text(&manga->texts, text ? text : "");
 }
 
 static bool read_choices(StoredManga *manga, sqlite3_stmt *s)
@@ -433,7 +395,7 @@ static bool read_choices(StoredManga *manga, sqlite3_stmt *s)
 
 static bool read_chapter(StoredManga *manga, sqlite3_stmt *s)
 {
-    if (!grow(&manga->chapters, manga->chapter_count, sizeof *manga->chapters))
+    if (!array_grow(&manga->chapters, manga->chapter_count, sizeof *manga->chapters))
         return false;
     StoredChapter *chapter = &manga->chapters[manga->chapter_count];
     *chapter = (StoredChapter){
@@ -449,7 +411,7 @@ static bool read_chapter(StoredManga *manga, sqlite3_stmt *s)
 
 static bool read_source(StoredManga *manga, sqlite3_stmt *s)
 {
-    if (!grow(&manga->sources, manga->source_count, sizeof *manga->sources))
+    if (!array_grow(&manga->sources, manga->source_count, sizeof *manga->sources))
         return false;
     Source *source = &manga->sources[manga->source_count];
     *source = (Source){sqlite3_column_int64(s, 0), column(manga, s, 1), column(manga, s, 2)};
@@ -459,17 +421,18 @@ static bool read_source(StoredManga *manga, sqlite3_stmt *s)
 
 static bool read_offer(StoredManga *manga, sqlite3_stmt *s)
 {
-    if (!grow(&manga->offers, manga->offer_count, sizeof *manga->offers))
+    if (!array_grow(&manga->offers, manga->offer_count, sizeof *manga->offers))
         return false;
     int64_t source = sqlite3_column_int64(s, 1);
     Offer *offer = &manga->offers[manga->offer_count];
     *offer = (Offer){.id = sqlite3_column_int64(s, 0), .title = column(manga, s, 2),
                      .team = column(manga, s, 3), .language = column(manga, s, 4),
                      .number = sqlite3_column_double(s, 5),
-                     .listed = sqlite3_column_int(s, 6) != 0};
+                     .listed = sqlite3_column_int(s, 6) != 0, .url = column(manga, s, 7),
+                     .volume = sqlite3_column_double(s, 8)};
     while (offer->source < manga->source_count && manga->sources[offer->source].id != source)
         offer->source++;
-    bool ok = offer->title && offer->team && offer->language &&
+    bool ok = offer->title && offer->team && offer->language && offer->url &&
               offer->source < manga->source_count;
     manga->offer_count += ok;
     return ok;
@@ -477,7 +440,7 @@ static bool read_offer(StoredManga *manga, sqlite3_stmt *s)
 
 static bool read_language(StoredManga *manga, sqlite3_stmt *s)
 {
-    if (!grow(&manga->languages, manga->language_count, sizeof *manga->languages))
+    if (!array_grow(&manga->languages, manga->language_count, sizeof *manga->languages))
         return false;
     StoredLanguage *language = &manga->languages[manga->language_count];
     *language = (StoredLanguage){column(manga, s, 0), sqlite3_column_int(s, 1)};
@@ -487,7 +450,7 @@ static bool read_language(StoredManga *manga, sqlite3_stmt *s)
 
 static bool read_tag(StoredManga *manga, sqlite3_stmt *s)
 {
-    if (!grow(&manga->tags, manga->tag_count, sizeof *manga->tags))
+    if (!array_grow(&manga->tags, manga->tag_count, sizeof *manga->tags))
         return false;
     const char *tag = manga->tags[manga->tag_count] = column(manga, s, 0);
     manga->tag_count += tag != NULL;
@@ -505,10 +468,13 @@ static StoredManga read_manga(sqlite3 *db, const char *library, const Job *job)
         {read_chapter, "SELECT name, page, place, read, last_read, choice, origin FROM chapter"
                        " WHERE manga = " MANGA " ORDER BY name"},
         {read_source, "SELECT id, site, url FROM source WHERE manga = " MANGA " ORDER BY id"},
-        {read_offer, "SELECT id, source, title, team, language, coalesce(number, -1), listed"
+        {read_offer, "SELECT id, source, title, team, language, coalesce(number, -1), listed,"
+                     " url, coalesce(volume, -1)"
                      " FROM offer WHERE source IN (SELECT id FROM source WHERE manga = " MANGA ")"
                      " ORDER BY id"},
-        {read_language, "SELECT language, count(DISTINCT coalesce(number, title)) AS chapters"
+        {read_language, "SELECT language, "
+                        "count(DISTINCT ifnull(volume, '') || '/' || ifnull(number, title))"
+                        " AS chapters"
                         " FROM offer WHERE listed"
                         " AND source IN (SELECT id FROM source WHERE manga = " MANGA ")"
                         " GROUP BY language ORDER BY chapters DESC, language"},
@@ -676,7 +642,7 @@ void store_free(StoredManga *manga)
     free(manga->offers);
     free(manga->languages);
     free((void *)manga->tags);
-    free_texts(manga->texts);
+    pool_free(manga->texts);
     *manga = (StoredManga){0};
 }
 
@@ -692,8 +658,8 @@ StoredChapter *store_chapter(StoredManga *manga, const char *name)
         else
             low = middle + 1;
     }
-    const char *copy = keep(&manga->texts, name);
-    if (!copy || !grow(&manga->chapters, manga->chapter_count, sizeof *manga->chapters))
+    const char *copy = pool_text(&manga->texts, name);
+    if (!copy || !array_grow(&manga->chapters, manga->chapter_count, sizeof *manga->chapters))
         return NULL;
     StoredChapter *chapter = &manga->chapters[low];
     memmove(chapter + 1, chapter, (size_t)(manga->chapter_count++ - low) * sizeof *chapter);
@@ -771,16 +737,16 @@ static bool copy_site(Job *job, const SiteManga *from)
         return false;
     const char **tags = calloc((size_t)from->tag_count + 1, sizeof *tags);
     SiteChapter *chapters = calloc((size_t)from->chapter_count + 1, sizeof *chapters);
-    *to = (SiteManga){keep(&job->texts, from->site), keep(&job->texts, from->url), tags,
+    *to = (SiteManga){pool_text(&job->texts, from->site), pool_text(&job->texts, from->url), tags,
                       from->tag_count, chapters, from->chapter_count};
     bool ok = to->site && to->url && tags && chapters;
     for (int i = 0; ok && i < from->tag_count; i++)
-        ok = (tags[i] = keep(&job->texts, from->tags[i])) != NULL;
+        ok = (tags[i] = pool_text(&job->texts, from->tags[i])) != NULL;
     for (int i = 0; ok && i < from->chapter_count; i++) {
         const SiteChapter *c = &from->chapters[i];
-        chapters[i] = (SiteChapter){keep(&job->texts, c->url), keep(&job->texts, c->title),
-                                    keep(&job->texts, c->team), keep(&job->texts, c->language),
-                                    c->number};
+        chapters[i] = (SiteChapter){pool_text(&job->texts, c->url), pool_text(&job->texts, c->title),
+                                    pool_text(&job->texts, c->team), pool_text(&job->texts, c->language),
+                                    c->number, c->volume};
         ok = chapters[i].url && chapters[i].title && chapters[i].team && chapters[i].language;
     }
     return ok;

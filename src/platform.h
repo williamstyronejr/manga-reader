@@ -40,6 +40,7 @@ typedef enum {
     EVENT_RELEASE,       // main button let go, maybe outside the window
     EVENT_SCROLL,        // by amount, positive is down
     EVENT_KEY,           // key pressed, or repeated while held
+    EVENT_PASTE,         // text from the clipboard, after Ctrl+V or plat_paste
 } EventType;
 
 typedef struct {
@@ -49,6 +50,7 @@ typedef struct {
     bool smooth;  // the amount follows a finger, so apply it without animation
     bool zoom;    // scrolled with Ctrl held
     Key key;
+    const char *text; // only valid during the call
 } Event;
 
 typedef struct {
@@ -69,6 +71,7 @@ int plat_run(const AppDesc *app);
 // drawing gives another frame after this one, for animation.
 void plat_request_redraw(void);
 void plat_quit(void);
+void plat_paste(void); // asks for EVENT_PASTE; nothing comes if there is no text
 
 // Causes a new frame. Callable from any thread, also before plat_run().
 void plat_wake(void);

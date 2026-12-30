@@ -60,7 +60,7 @@ static char *first_picture(const char *folder, const FsList *list)
             continue;
         if (!best)
             best = e->name;
-        if (strncmp(e->name, "cover.", 6) == 0 || strncmp(e->name, "Cover.", 6) == 0) {
+        if (picture_is_cover(e->name)) {
             best = e->name;
             break;
         }
@@ -89,7 +89,11 @@ static void load_manga(const char *folder, Result *result)
         }
         free(chapter);
     }
-    if (result->chapters == 0 && picture)
+    int pages = 0;
+    for (int i = 0; i < list.count; i++)
+        pages += !list.entries[i].is_dir && picture_is_supported(list.entries[i].name) &&
+                 !picture_is_cover(list.entries[i].name);
+    if (result->chapters == 0 && pages)
         result->chapters = 1; // pages directly in the folder
     fs_list_free(&list);
     if (picture)
@@ -282,6 +286,16 @@ Manga *library_find(const char *title)
         if (strcmp(lib.view.manga[i].title, title) == 0)
             return &lib.view.manga[i];
     return NULL;
+}
+
+void library_reload(const char *title)
+{
+    Manga *manga = library_find(title);
+    if (!manga || manga->state != MANGA_LOADED)
+        return;
+    image_free(&manga->cover);
+    manga->cover = (Image){0};
+    manga->state = MANGA_UNLOADED;
 }
 
 void library_want(int first, int last, int keep_first, int keep_last)

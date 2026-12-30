@@ -48,6 +48,9 @@ void ui_cover(DrawList *list, Quad card, Image *cover, float fade, const char *t
 // positions are in physical pixels.
 bool ui_menu_button(DrawList *list, const char *label, const char *value, float x, float y);
 float ui_menu_button_width(const char *label, const char *value, float scale);
+// One of the same height that just does something.
+bool ui_button(DrawList *list, const char *text, float x, float y);
+float ui_button_width(const char *text, float scale);
 
 typedef struct {
     const char *text;
@@ -63,6 +66,11 @@ bool ui_menu_is_open(void);
 bool ui_menu_event(const Event *event); // true: nobody else should see the event
 // Draw it after everything else. Returns what was chosen, which closes it, or -1.
 int ui_menu(DrawList *list, const MenuItem *items, int count);
+
+// A line at the bottom of the window. It goes away after a while, or if `stays` is
+// set, with the next one.
+void ui_say(const char *text, bool stays);
+void ui_draw_message(DrawList *list, float dt); // on top of everything
 
 typedef struct {
     float position, target; // logical units

@@ -192,6 +192,15 @@ static bool replace_file(const char *from, const char *to)
     return ok;
 }
 
+static bool move(const char *from, const char *to)
+{
+    wchar_t *a = widen(from), *b = widen(to);
+    bool ok = a && b && MoveFileExW(a, b, 0);
+    free(a);
+    free(b);
+    return ok;
+}
+
 static unsigned long unique_id(void) { return GetCurrentThreadId(); }
 
 char *fs_absolute(const char *path)
@@ -277,6 +286,8 @@ static bool replace_file(const char *from, const char *to)
     return false;
 }
 
+static bool move(const char *from, const char *to) { return rename(from, to) == 0; }
+
 // Unique among running threads, as every thread has its own stack.
 static unsigned long unique_id(void)
 {
@@ -347,6 +358,31 @@ void fs_make_dirs(const char *path)
         }
     make_dir(partial);
     free(partial);
+}
+
+bool fs_rename(const char *from, const char *to)
+{
+    uint64_t size, modified;
+    return !fs_stat(to, &size, &modified) && move(from, to);
+}
+
+bool fs_make_safe(char *name)
+{
+    size_t length = strlen(name);
+    if (length > 120) {
+        length = 120;
+        while (length > 0 && ((unsigned char)name[length] >> 6) == 2)
+            length--; // not in the middle of a letter
+    }
+    for (size_t i = 0; i < length; i++)
+        if ((unsigned char)name[i] < ' ' || strchr("/\\:*?\"<>|", name[i]))
+            name[i] = '_';
+    while (length > 0 && (name[length - 1] == '.' || name[length - 1] == ' '))
+        length--;
+    name[length] = 0;
+    if (name[0] == '.')
+        name[0] = '_'; // would be hidden, or another folder
+    return length > 0;
 }
 
 static char *join_and_free(char *folder, const char *name)

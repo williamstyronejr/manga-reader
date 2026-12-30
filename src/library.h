@@ -37,6 +37,7 @@ void library_rescan(void);
 // the next call.
 Library *library_update(void);
 const char *library_path(void);
+void library_reload(const char *title); // its chapters or cover have changed
 Manga *library_find(const char *title); // NULL if there is none
 
 // Says which part of the list matters now: [first, last) is loaded, nearest to
