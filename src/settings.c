@@ -25,6 +25,8 @@ static void parse(char *text)
             continue;
         if (strcmp(name, "direction") == 0)
             current.right_to_left = strcmp(value, "right-to-left") == 0;
+        if (strcmp(name, "erotica") == 0)
+            current.erotica = strcmp(value, "show") == 0;
         if (strcmp(name, "language") == 0)
             set_language(value);
         for (int i = 0; strcmp(name, "view") == 0 && i < 3; i++)
@@ -62,10 +64,10 @@ void settings_set(Settings settings)
     loaded = true;
     char *folder = fs_config_dir(), *path = folder ? fs_join(folder, "settings.txt") : NULL;
     char text[128];
-    int size = snprintf(text, sizeof text, "view %s\ndirection %s\nlanguage %s\n",
+    int size = snprintf(text, sizeof text, "view %s\ndirection %s\nlanguage %s\nerotica %s\n",
                         views[current.view],
                         current.right_to_left ? "right-to-left" : "left-to-right",
-                        current.language);
+                        current.language, current.erotica ? "show" : "hide");
     if (path) {
         fs_make_dirs(folder);
         if (!fs_write(path, text, (size_t)size))

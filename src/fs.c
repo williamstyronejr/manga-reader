@@ -9,6 +9,8 @@
 #include <windows.h>
 #else
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -325,6 +327,42 @@ unsigned char *fs_read(const char *path, size_t limit, size_t *size)
     fclose(file);
     *size = (size_t)length;
     return data;
+}
+
+const unsigned char *fs_map(const char *path, size_t *size)
+{
+#ifdef _WIN32
+    wchar_t *wide = widen(path);
+    HANDLE file = !wide ? INVALID_HANDLE_VALUE
+                        : CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(wide);
+    if (file == INVALID_HANDLE_VALUE)
+        return NULL;
+    LARGE_INTEGER length;
+    HANDLE mapping = GetFileSizeEx(file, &length)
+                         ? CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL) : NULL;
+    CloseHandle(file);
+    if (!mapping)
+        return NULL;
+    void *data = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+    CloseHandle(mapping); // the memory holds on to it
+    *size = (size_t)length.QuadPart;
+    return data;
+#else
+    int file = open(path, O_RDONLY | O_CLOEXEC);
+    if (file < 0)
+        return NULL;
+    struct stat info;
+    void *data = MAP_FAILED;
+    if (fstat(file, &info) == 0 && info.st_size > 0)
+        data = mmap(NULL, (size_t)info.st_size, PROT_READ, MAP_PRIVATE, file, 0);
+    close(file);
+    if (data == MAP_FAILED)
+        return NULL;
+    *size = (size_t)info.st_size;
+    return data;
+#endif
 }
 
 bool fs_write(const char *path, const void *data, size_t size)

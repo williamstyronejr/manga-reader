@@ -1,4 +1,7 @@
 #include "text.h"
+#include "platform.h"
+#include "system_font.h"
+#include "thread.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -18,7 +21,12 @@
 
 extern const unsigned char font_data[];
 
-enum { ATLAS_SIZE = 1024, TABLE_SIZE = 4096 }; // table: power of two
+enum {
+    FIRST_SIZE = 1024, MAX_SIZE = 4096, // of the atlas
+    MAX_FONTS = 8,    // the built-in one, and those of the system
+    MAX_WANTED = 64,  // letters to look for at once
+    MAX_MISSING = 512
+};
 
 typedef struct {
     uint32_t codepoint;
@@ -30,23 +38,207 @@ typedef struct {
 
 static struct {
     bool ready, broken;
-    stbtt_fontinfo font;
+    stbtt_fontinfo fonts[MAX_FONTS]; // the built-in one is the first
+    int font_count;
     GlyphAtlas atlas;
     int x, y, row_height; // where the next glyph goes
     bool full;
-    Glyph table[TABLE_SIZE];
+    Glyph *table;
+    uint32_t table_size; // a power of two
     int count;
+    unsigned frame, emptied; // the latter is when the atlas was last emptied
+
+    uint32_t wanted[MAX_WANTED]; // that no font has so far
+    int wanted_count;
+    uint32_t missing[MAX_MISSING]; // that the system has no font for either
+    int missing_count;
 } t;
+
+// Looks for fonts with the letters that are wanted, in the background. While
+// `running` all of this belongs to the thread, but `done` always to the lock.
+static struct {
+    Thread thread;
+    bool running;
+    uint32_t letters[MAX_WANTED];
+    bool found[MAX_WANTED];
+    int count;
+    stbtt_fontinfo fonts[MAX_FONTS];
+    int font_count, room;
+    Mutex lock;
+    bool done;
+} finder = {.lock = MUTEX_INIT};
+
+// Room for letters; a larger one replaces the old. Everything has to be drawn again.
+static bool make_atlas(int size)
+{
+    uint32_t table_size = (uint32_t)size * (uint32_t)size / 256;
+    uint8_t *pixels = calloc((size_t)size, (size_t)size);
+    Glyph *table = calloc(table_size, sizeof *table);
+    if (!pixels || !table) {
+        free(pixels);
+        free(table);
+        return false;
+    }
+    free(t.atlas.pixels);
+    free(t.table);
+    t.atlas = (GlyphAtlas){.pixels = pixels, .size = size, .dirty_bottom = size};
+    t.table = table;
+    t.table_size = table_size;
+    return true;
+}
 
 static bool setup(void)
 {
     if (t.ready || t.broken)
         return t.ready;
-    t.atlas = (GlyphAtlas){.pixels = calloc(ATLAS_SIZE, ATLAS_SIZE), .size = ATLAS_SIZE};
-    t.ready = t.atlas.pixels && stbtt_InitFont(&t.font, font_data, 0);
+    t.ready = make_atlas(FIRST_SIZE) && stbtt_InitFont(&t.fonts[0], font_data, 0);
+    t.font_count = 1;
     t.broken = !t.ready;
     return t.ready;
 }
+
+// ---------------------------------------------------------------- Other fonts
+
+static bool any_font_has(const stbtt_fontinfo *fonts, int count, uint32_t letter)
+{
+    for (int i = 0; i < count; i++)
+        if (stbtt_FindGlyphIndex(&fonts[i], (int)letter))
+            return true;
+    return false;
+}
+
+THREAD_FUNCTION(find_fonts)
+{
+    (void)arg;
+    for (int i = 0; i < finder.count; i++) {
+        uint32_t letter = finder.letters[i];
+        finder.found[i] = any_font_has(finder.fonts, finder.font_count, letter);
+        SystemFont file;
+        for (int k = 0; !finder.found[i] && finder.font_count < finder.room &&
+                        system_font(letter, k, &file); k++) {
+            stbtt_fontinfo *font = &finder.fonts[finder.font_count];
+            int start = stbtt_GetFontOffsetForIndex(file.data, file.index);
+            if (start < 0 || !stbtt_InitFont(font, file.data, start) ||
+                !stbtt_FindGlyphIndex(font, (int)letter))
+                continue;
+            finder.font_count++;
+            finder.found[i] = true;
+        }
+    }
+    mutex_lock(&finder.lock);
+    finder.done = true;
+    mutex_unlock(&finder.lock);
+    plat_wake();
+    return 0;
+}
+
+static void add_missing(uint32_t letter)
+{
+    if (t.missing_count < MAX_MISSING)
+        t.missing[t.missing_count++] = letter;
+}
+
+static void start_finder(void)
+{
+    memcpy(finder.letters, t.wanted, sizeof t.wanted);
+    finder.count = t.wanted_count;
+    finder.font_count = 0;
+    finder.room = MAX_FONTS - t.font_count;
+    finder.done = false;
+    finder.running = thread_start(&finder.thread, find_fonts, NULL);
+    for (int i = 0; !finder.running && i < t.wanted_count; i++)
+        add_missing(t.wanted[i]);
+}
+
+// Returns whether there is news.
+static bool finish_finder(void)
+{
+    mutex_lock(&finder.lock);
+    bool done = finder.done;
+    mutex_unlock(&finder.lock);
+    if (!finder.running || !done)
+        return false;
+    thread_join(finder.thread);
+    finder.running = false;
+    for (int i = 0; i < finder.font_count; i++)
+        t.fonts[t.font_count++] = finder.fonts[i];
+    for (int i = 0; i < finder.count; i++)
+        if (!finder.found[i])
+            add_missing(finder.letters[i]);
+    t.wanted_count = 0; // those that came later are asked for again when drawn
+    return true;
+}
+
+static bool contains(const uint32_t *letters, int count, uint32_t letter)
+{
+    for (int i = 0; i < count; i++)
+        if (letters[i] == letter)
+            return true;
+    return false;
+}
+
+typedef struct {
+    const stbtt_fontinfo *font;
+    int index;   // 0 is the picture for unknown letters
+    bool wanted; // a font for it is being looked for
+} Letter;
+
+static Letter find_letter(uint32_t c)
+{
+    for (int i = 0; i < t.font_count; i++) {
+        int index = stbtt_FindGlyphIndex(&t.fonts[i], (int)c);
+        if (index)
+            return (Letter){&t.fonts[i], index, false};
+    }
+    bool wanted = !contains(t.missing, t.missing_count, c) && t.missing_count < MAX_MISSING;
+    if (wanted && t.wanted_count < MAX_WANTED && !contains(t.wanted, t.wanted_count, c)) {
+        t.wanted[t.wanted_count++] = c;
+        plat_request_redraw(); // so that text_begin_frame can start looking
+    }
+    // Titles often have Japanese punctuation. Something similar will do for it.
+    static const uint32_t similar[][2] = {
+        {0x3000, ' '}, {0x3001, ','}, {0x3002, '.'}, {0x300C, '"'}, {0x300D, '"'}, {0x300E, '"'},
+        {0x300F, '"'}, {0x3010, '['}, {0x3011, ']'}, {0x301C, '~'}, {0x30FB, 0xB7}};
+    if (c >= 0xFF01 && c <= 0xFF5E) // the same as ASCII, but wider
+        c = c - 0xFF01 + '!';
+    for (size_t i = 0; i < sizeof similar / sizeof *similar; i++)
+        if (similar[i][0] == c)
+            c = similar[i][1];
+    return (Letter){&t.fonts[0], stbtt_FindGlyphIndex(&t.fonts[0], (int)c), wanted};
+}
+
+void text_begin_frame(void)
+{
+    if (!setup())
+        return;
+    t.frame++;
+    bool news = finish_finder();
+    if (news || t.full) {
+        // If it was only just emptied, a single frame needs more than there is.
+        bool larger = t.full && t.frame - t.emptied <= 2 && t.atlas.size < MAX_SIZE;
+        if (!larger || !make_atlas(t.atlas.size * 2)) {
+            memset(t.atlas.pixels, 0, (size_t)t.atlas.size * (size_t)t.atlas.size);
+            memset(t.table, 0, t.table_size * sizeof *t.table);
+            t.atlas.dirty_top = 0;
+            t.atlas.dirty_bottom = t.atlas.size;
+        }
+        t.x = t.y = t.row_height = t.count = 0;
+        t.full = false;
+        t.emptied = t.frame;
+    }
+    if (t.wanted_count && !finder.running)
+        start_finder();
+}
+
+void text_stop(void)
+{
+    if (finder.running)
+        thread_join(finder.thread);
+    finder.running = false;
+    t.wanted_count = 0;
+}
+
+// ---------------------------------------------------------------- Letters
 
 static uint32_t next_codepoint(const char **text)
 {
@@ -64,52 +256,45 @@ static uint32_t next_codepoint(const char **text)
     return extra < 0 ? 0xFFFD : c;
 }
 
-// Which picture of the font shows this letter; 0 is the one for unknown letters.
-// Titles often have Japanese punctuation, for which something similar will do.
-static int find_letter(uint32_t c)
-{
-    static const uint32_t similar[][2] = {
-        {0x3000, ' '}, {0x3001, ','}, {0x3002, '.'}, {0x300C, '"'}, {0x300D, '"'}, {0x300E, '"'},
-        {0x300F, '"'}, {0x3010, '['}, {0x3011, ']'}, {0x301C, '~'}, {0x30FB, 0xB7}};
-    int index = stbtt_FindGlyphIndex(&t.font, (int)c);
-    if (index)
-        return index;
-    if (c >= 0xFF01 && c <= 0xFF5E) // the same as ASCII, but wider
-        return stbtt_FindGlyphIndex(&t.font, (int)(c - 0xFF01 + '!'));
-    for (size_t i = 0; i < sizeof similar / sizeof *similar; i++)
-        if (similar[i][0] == c)
-            return stbtt_FindGlyphIndex(&t.font, (int)similar[i][1]);
-    return 0;
-}
-
 // Finds a glyph, drawing it into the atlas the first time.
 static const Glyph *glyph(uint32_t codepoint, int size)
 {
-    uint32_t slot = (codepoint * 2654435761u ^ (uint32_t)size * 40503u) & (TABLE_SIZE - 1);
+    uint32_t slot = (codepoint * 2654435761u ^ (uint32_t)size * 40503u) & (t.table_size - 1);
     while (t.table[slot].size) {
         if (t.table[slot].codepoint == codepoint && t.table[slot].size == size)
             return &t.table[slot];
-        slot = (slot + 1) & (TABLE_SIZE - 1);
+        slot = (slot + 1) & (t.table_size - 1);
     }
 
-    float scale = stbtt_ScaleForMappingEmToPixels(&t.font, (float)size);
-    int index = find_letter(codepoint);
+    Letter letter = find_letter(codepoint);
+    const stbtt_fontinfo *font = letter.font;
+    int index = letter.index, atlas_size = t.atlas.size;
+    float scale = stbtt_ScaleForMappingEmToPixels(font, (float)size);
     int advance, bearing, x0, y0, x1, y1;
-    stbtt_GetGlyphHMetrics(&t.font, index, &advance, &bearing);
-    stbtt_GetGlyphBitmapBox(&t.font, index, scale, scale, &x0, &y0, &x1, &y1);
+    stbtt_GetGlyphHMetrics(font, index, &advance, &bearing);
+    float width = (float)advance * scale;
+    stbtt_GetGlyphBitmapBox(font, index, scale, scale, &x0, &y0, &x1, &y1);
+    if (letter.wanted && !index) { // leave a gap for now
+        x0 = y0 = x1 = y1 = 0;
+        width = (float)size;
+    }
     int w = x1 - x0, h = y1 - y0;
 
-    if (t.x + w + 1 > ATLAS_SIZE) {
+    if (t.x + w + 1 > atlas_size) {
         t.x = 0;
         t.y += t.row_height + 1;
         t.row_height = 0;
     }
-    if (t.y + h + 1 > ATLAS_SIZE || w + 1 > ATLAS_SIZE || t.count > TABLE_SIZE * 3 / 4) {
-        t.full = true; // start over with the next frame
+    if (t.y + h + 1 > atlas_size || w + 1 > atlas_size ||
+        (uint32_t)t.count > t.table_size * 3 / 4) {
+        // Start over with the next frame, unless that will not help.
+        if (!t.full && (atlas_size < MAX_SIZE || t.emptied != t.frame))
+            plat_request_redraw();
+        t.full = true;
         return NULL;
     }
     if (w > 0 && h > 0) {
-        stbtt_MakeGlyphBitmap(&t.font, t.atlas.pixels + t.y * ATLAS_SIZE + t.x, w, h, ATLAS_SIZE,
+        stbtt_MakeGlyphBitmap(font, t.atlas.pixels + t.y * atlas_size + t.x, w, h, atlas_size,
                               scale, scale, index);
         if (t.atlas.dirty_top == t.atlas.dirty_bottom)
             t.atlas.dirty_top = t.y;
@@ -119,7 +304,7 @@ static const Glyph *glyph(uint32_t codepoint, int size)
             t.atlas.dirty_bottom = t.y + h;
     }
     t.table[slot] = (Glyph){codepoint, (uint16_t)size, (int16_t)t.x, (int16_t)t.y, (int16_t)w,
-                            (int16_t)h, (int16_t)x0, (int16_t)y0, (float)advance * scale};
+                            (int16_t)h, (int16_t)x0, (int16_t)y0, width};
     t.count++;
     t.x += w + 1;
     if (h > t.row_height)
@@ -147,10 +332,23 @@ float text_width(const char *utf8, float size)
 
 bool text_is_known(const char *utf8)
 {
-    while (setup() && *utf8)
-        if (!find_letter(next_codepoint(&utf8)))
+    while (setup() && *utf8) {
+        Letter letter = find_letter(next_codepoint(&utf8));
+        if (!letter.index && !letter.wanted)
             return false;
+    }
     return true;
+}
+
+// Japanese and Chinese have no spaces: a line can end before any letter, except those
+// that belong to the one before.
+static bool can_start_line(uint32_t c)
+{
+    static const uint32_t cannot[] = {0x3001, 0x3002, 0x300D, 0x300F, 0x3011, 0x3063, 0x30C3,
+                                      0x30FC, 0xFF01, 0xFF09, 0xFF0C, 0xFF0E, 0xFF1F};
+    bool letter = (c >= 0x3000 && c < 0xA000) || (c >= 0xF900 && c < 0xFB00) ||
+                  (c >= 0xFF00 && c < 0xFFF0) || (c >= 0x20000 && c < 0x32000);
+    return letter && !contains(cannot, sizeof cannot / sizeof *cannot, c);
 }
 
 size_t text_fit(const char *utf8, float size, float width, bool words)
@@ -163,7 +361,7 @@ size_t text_fit(const char *utf8, float size, float width, bool words)
         const char *next = s;
         uint32_t c = next_codepoint(&next);
         const Glyph *g = glyph(c, pixel_size(size));
-        if (words && c == ' ' && s > utf8 && s[-1] != ' ')
+        if (words && s > utf8 && ((c == ' ' && s[-1] != ' ') || can_start_line(c)))
             word = s;
         used += g ? g->advance : 0;
         if (used > width && !(words && c == ' '))
@@ -178,15 +376,6 @@ void text_draw(DrawList *list, const char *utf8, float x, float y, float size, u
 {
     if (!setup())
         return;
-    if (t.full && list->glyphs == NULL) {
-        // Nothing in this frame uses the atlas yet, so it is safe to empty it.
-        memset(t.atlas.pixels, 0, ATLAS_SIZE * ATLAS_SIZE);
-        memset(t.table, 0, sizeof t.table);
-        t.x = t.y = t.row_height = t.count = 0;
-        t.full = false;
-        t.atlas.dirty_top = 0;
-        t.atlas.dirty_bottom = ATLAS_SIZE;
-    }
     list->glyphs = &t.atlas;
 
     int pixels = pixel_size(size);

@@ -77,7 +77,7 @@ static void update_search(const Search *search, float dt)
     bool blank = !v.typed[strspn(v.typed, " ")];
     if (blank && v.searched[0]) {
         v.searched[0] = 0;
-        search_for(extractors[0], "", "");
+        search_for(extractors[0], "", "", false);
     }
     if (v.now || (v.wait > 0 && (v.wait -= dt) <= 0)) {
         // A single letter would find nearly everything.
@@ -85,7 +85,8 @@ static void update_search(const Search *search, float dt)
         bool again = v.now && search->state == SEARCH_FAILED;
         if (!blank && enough && (again || strcmp(v.typed, v.searched) != 0)) {
             strcpy(v.searched, v.typed);
-            search_for(extractors[0], v.typed, settings_get()->language);
+            search_for(extractors[0], v.typed, settings_get()->language,
+                       settings_get()->erotica);
         }
         v.wait = 0;
         v.now = false;
@@ -263,6 +264,23 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
     return !*use && ui_clicked(x, y, w, h);
 }
 
+// Whether to show erotica, in the top right corner. Returns the width.
+static float draw_switch(DrawList *list, float right)
+{
+    float s = list->scale;
+    Settings settings = *settings_get();
+    const char *text = settings.erotica ? "Erotica: shown" : "Erotica: hidden";
+    float w = ui_button_width(text, s);
+    if (ui_button(list, text, roundf(right - w), roundf(24 * s))) {
+        settings.erotica = !settings.erotica;
+        settings_set(settings);
+        v.searched[0] = 0; // the same words find something else now
+        v.now = true;
+        plat_request_redraw();
+    }
+    return w;
+}
+
 static void draw_header(DrawList *list, float left, float w)
 {
     float s = list->scale;
@@ -272,7 +290,8 @@ static void draw_header(DrawList *list, float left, float w)
     char text[200];
     snprintf(text, sizeof text, "\xE2\x86\x90  %.150s", book && book->title ? book->title : "Library");
     float x = left - 10 * s, y = 22 * s, h = 34 * s;
-    float text_w = fminf(text_width(text, 14 * s), w), back_w = text_w + 20 * s;
+    float room = fmaxf(w - draw_switch(list, left + w) - 30 * s, 1);
+    float text_w = fminf(text_width(text, 14 * s), room), back_w = text_w + 20 * s;
     bool hover = ui_hover(x, y, back_w, h);
     if (hover)
         draw_quad(list, (Quad){.x = x, .y = y, .w = back_w, .h = h, .radius = 8 * s,
