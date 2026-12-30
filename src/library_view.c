@@ -2,6 +2,7 @@
 #include "app.h"
 #include "language.h"
 #include "library.h"
+#include "remove.h"
 #include "settings.h"
 #include "text.h"
 #include "ui.h"
@@ -22,6 +23,8 @@ static struct {
     int selected;       // -1: none
     bool show_selected; // scroll until the selected card is visible
     bool drawn;         // at least one frame
+    bool ask_delete;    // for the selected manga, once it is in view
+    char deleting[1024]; // the manga that the menu is about, "": it is about languages
 
     // From the last frame, for events.
     float height;
@@ -35,6 +38,12 @@ void library_view_reset(void)
     v.scroll = (Scroll){0};
     v.selected = -1;
     v.drawn = false;
+}
+
+static void open_language_menu(void)
+{
+    v.deleting[0] = 0;
+    ui_menu_open(v.language.x, v.language.y, v.language.w, v.language.h);
 }
 
 // In the top right corner, up to right: the settings, the language to read in, for every
@@ -53,7 +62,7 @@ static float draw_buttons(DrawList *list, float right, float offset)
     v.language = (Quad){.x = roundf(x - w), .y = roundf(26 * s) - offset, .w = w,
                         .h = roundf(MENU_BUTTON * s)};
     if (ui_menu_button(list, "Language", name, v.language.x, v.language.y))
-        ui_menu_open(v.language.x, v.language.y, w, v.language.h);
+        open_language_menu();
     float left = v.language.x - gap - ui_button_width("Search", s);
     if (left < MARGIN * s)
         return right - v.language.x; // F does the same
@@ -70,6 +79,13 @@ static float draw_buttons(DrawList *list, float right, float offset)
 
 static void draw_menu(DrawList *list)
 {
+    if (ui_menu_is_open() && v.deleting[0]) {
+        if (!library_find(v.deleting))
+            ui_menu_close();
+        else if (ui_delete_menu(list, "this manga"))
+            app_remove(v.deleting, NULL);
+        return;
+    }
     MenuItem items[80];
     int count = 0;
     for (; ui_menu_is_open() && count < language_count && count < 80; count++)
@@ -102,10 +118,10 @@ static void draw_message(DrawList *list, const Library *library)
 }
 
 static void draw_card(DrawList *list, Manga *manga, int index, float x, float y, float w, float h,
-                      float dt)
+                      bool going, float dt)
 {
     float s = list->scale;
-    bool hover = ui_hover(x, y, w, h);
+    bool hover = !going && ui_hover(x, y, w, h);
     bool selected = index == v.selected;
     manga->grow = ui_approach(manga->grow, hover, 18, dt, 0.01f);
     if (manga->cover.width)
@@ -125,7 +141,9 @@ static void draw_card(DrawList *list, Manga *manga, int index, float x, float y,
 
     text_draw(list, manga->title, x, y + h + 22 * s, 14 * s,
               hover || selected ? TEXT_BRIGHT : TEXT_NORMAL, w);
-    if (manga->state == MANGA_LOADED) {
+    if (going) {
+        text_draw(list, "Deleting", x, y + h + 39 * s, 12 * s, TEXT_DIM, w);
+    } else if (manga->state == MANGA_LOADED) {
         char chapters[32];
         snprintf(chapters, sizeof chapters, manga->chapters == 1 ? "%d chapter" : "%d chapters",
                  manga->chapters);
@@ -196,12 +214,19 @@ void library_view_draw(DrawList *list, float dt)
     for (int i = first_row * v.columns; i < last_row * v.columns && i < v.count; i++) {
         float x = left + (float)(i % v.columns) * step_x;
         float y = top + (float)(i / v.columns) * step - offset;
-        if (ui_clicked(x, y, w, h)) {
+        bool going = remove_is_going(library->manga[i].title, NULL);
+        if (i == v.selected && v.ask_delete && v.scroll.position == v.scroll.target) {
+            v.ask_delete = false;
+            snprintf(v.deleting, sizeof v.deleting, "%s", library->manga[i].title);
+            if (!going)
+                ui_menu_open(x, roundf(y + h / 2), w, 0); // there may be no room below
+        }
+        if (!going && ui_clicked(x, y, w, h)) {
             v.selected = i;
             app_show_manga(library->manga[i].title);
             return;
         }
-        draw_card(list, &library->manga[i], i, x, y, w, h, dt);
+        draw_card(list, &library->manga[i], i, x, y, w, h, going, dt);
     }
     ui_scroll_bar(list, &v.scroll, limit);
     draw_menu(list);
@@ -260,8 +285,12 @@ static void on_key(Key key)
         v.scroll.target = (float)(v.count / v.columns + 2) * v.row; // cut down when drawing
         break;
     case KEY_ENTER:
-        if (v.selected >= 0 && v.selected < v.count)
+        if (v.selected >= 0 && v.selected < v.count &&
+            !remove_is_going(library_update()->manga[v.selected].title, NULL))
             app_show_manga(library_update()->manga[v.selected].title);
+        break;
+    case KEY_DELETE:
+        v.ask_delete = v.show_selected = v.selected >= 0 && v.selected < v.count;
         break;
     case KEY_BACK:
         v.selected = -1;
@@ -274,7 +303,7 @@ static void on_key(Key key)
         break;
     case KEY_L:
         if (v.scroll.position < HEADER)
-            ui_menu_open(v.language.x, v.language.y, v.language.w, v.language.h);
+            open_language_menu();
         break;
     case KEY_F5:
         v.selected = -1;

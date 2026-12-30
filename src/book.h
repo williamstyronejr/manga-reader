@@ -78,6 +78,8 @@ void book_set_source(int source);         // position in the list
 void book_reload(void);
 // A chapter has come to be on disk. Nothing happens if it is not of this book.
 void book_add_pages(const char *manga, const char *chapter, int pages, int64_t offer);
+// It is not on disk any more, but may still be on websites.
+void book_remove_pages(const char *manga, const char *chapter);
 void book_choose(int chapter, const Offer *offer); // NULL: the best one
 int64_t book_choice(int chapter); // the id of the offer chosen before, or 0
 

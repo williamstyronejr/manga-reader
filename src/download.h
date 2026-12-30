@@ -26,6 +26,10 @@ bool download_is_asking(const char *link); // whether it is still at that
 bool download_chapter(const char *manga, const char *chapter, const char *site, const char *url,
                       int64_t offer);
 void download_cancel(const char *manga, const char *chapter); // NULL: all of this manga
+void download_forget(const char *manga); // the same, and also stops asking sites about it
+// Whether files may still appear in the folder of this manga, or with a name, of this
+// chapter. After cancelling, that is over soon. Callable from any thread.
+bool download_is_inside(const char *manga, const char *chapter);
 
 typedef enum { DOWNLOAD_NONE, DOWNLOAD_WAITING, DOWNLOAD_RUNNING, DOWNLOAD_FAILED } DownloadState;
 

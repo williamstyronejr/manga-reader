@@ -41,6 +41,13 @@ Downloads that are not finished wait until their folder is chosen again.
 Manga that MangaDex rates as erotica are left out of the results. The button at the top
 right of the search shows them, and the app remembers that.
 
+To delete a chapter, move the pointer over it and click the trash can. "Delete" above the
+chapters does the same with the whole manga. Or select one with the arrow keys and press
+the Delete key. The files go to the trash of your system, so you can put them back from
+there and press F5; the space on the disk is only free once you empty it. On a network
+drive Windows has no Recycle Bin and asks before it deletes for good. What you have read,
+sources and choices are kept, in case you add the manga again.
+
 Click a manga to see its chapters, and a chapter to read it. Escape, Backspace or
 the back button of the mouse go back.
 
@@ -57,6 +64,7 @@ the back button of the mouse go back.
 | `F`, Ctrl+F | library: search | |
 | `S` | library: settings; chapters: choose the source, or find one | dual pages: move on by one, if the wrong two are together |
 | `L` | choose the language | |
+| Delete | move to the trash, after asking | |
 | F5 | look for changes; for a manga, also on its websites | |
 | Ctrl+V | add the manga whose address was copied | |
 
@@ -149,6 +157,8 @@ CPU. `--cpu` forces that.
 | `src/library.c` | Finds manga and loads covers on background threads |
 | `src/store.c` | The database: progress, sources, tags, choices, downloads to come. Extractors hand over what they find with `store_sync` |
 | `src/download.c` | Looks up manga and downloads chapters on background threads |
+| `src/remove.c` | Deletes manga and chapters on a background thread, once no download is busy there |
+| `src/trash.c` | The trash of each system |
 | `src/search.c` | Searches a website and loads the covers of what it finds, on background threads |
 | `src/extractor.h` | What every website needs; `src/extractor.c` has the list of them |
 | `src/extractor_mangadex.c` | MangaDex |

@@ -6,12 +6,14 @@
 #include "library.h"
 #include "library_view.h"
 #include "reader_view.h"
+#include "remove.h"
 #include "search.h"
 #include "search_view.h"
 #include "settings.h"
 #include "settings_view.h"
 #include "store.h"
 #include "text.h"
+#include "trash.h"
 #include "ui.h"
 
 #include <stdio.h>
@@ -59,6 +61,10 @@ void app_show_library(void)
 
 void app_show_manga(const char *title)
 {
+    if (title && remove_is_going(title, NULL)) {
+        app_show_library(); // it will be gone in a moment
+        return;
+    }
     if (title) {
         manga_from = screen == &search_screen ? &search_screen : &library_screen;
         book_open(library_path(), title);
@@ -212,6 +218,8 @@ static void resume_downloads(void)
     int count = 0;
     for (int i = 0; i < left.count; i++) {
         const StoredDownload *l = &left.items[i];
+        if (remove_is_going(l->manga, NULL))
+            continue;
         count += download_chapter(l->manga, l->chapter, l->site, l->url, l->offer);
     }
     store_free_downloads(&left);
@@ -222,6 +230,66 @@ static void resume_downloads(void)
         ui_say(text, false);
 }
 
+// ---------------------------------------------------------------- Deleting
+
+void app_remove(const char *manga, const char *chapter)
+{
+    if (chapter && !chapter[0])
+        chapter = NULL;
+    if (chapter)
+        download_cancel(manga, chapter); // it may have failed before
+    else
+        download_forget(manga);
+    store_remove_download(manga, chapter);
+    remove_add(manga, chapter);
+    const Book *book = book_update();
+    if (!chapter && book->title && strcmp(book->title, manga) == 0)
+        app_leave_manga();
+    plat_request_redraw();
+}
+
+static void after_removal(const Removal *removal)
+{
+    const char *manga = removal->manga, *chapter = removal->chapter;
+    char text[256];
+    if (removal->error)
+        snprintf(text, sizeof text, "%.120s was not deleted: %s", chapter ? chapter : manga,
+                 removal->error);
+    else
+        snprintf(text, sizeof text, "Moved %.180s to %s", chapter ? chapter : manga, trash_name);
+    ui_say(text, false);
+    if (removal->error) {
+        if (!chapter)
+            library_rescan(); // to show what is there
+        return;
+    }
+    if (!chapter) {
+        download_forget(manga); // what has failed in the meantime
+        library_remove(manga);
+        return;
+    }
+    const Book *book = book_update();
+    if (screen == &reader_screen && book->reading >= 0 && strcmp(book->title, manga) == 0 &&
+        strcmp(book->chapters[book->reading].name, chapter) == 0) {
+        reader_view_close();
+        app_show_manga(NULL);
+    }
+    book_remove_pages(manga, chapter);
+    library_reload(manga);
+}
+
+static void take_removals(bool show_it)
+{
+    Removal removal;
+    while (remove_take(&removal)) {
+        if (!removal.error && !removal.chapter)
+            store_removed(removal.manga);
+        if (show_it)
+            after_removal(&removal);
+        remove_free(&removal);
+    }
+}
+
 // ---------------------------------------------------------------- Library
 
 static void open_library(char *path) // which is ours from now on
@@ -230,6 +298,7 @@ static void open_library(char *path) // which is ours from now on
     library_start(folder);
     store_start(folder);
     download_start(folder);
+    remove_start(folder);
 }
 
 // Saves everything.
@@ -246,6 +315,8 @@ static void close_library(void)
             store_sync(result.manga, &result.found.manga);
         download_free(&result);
     }
+    remove_stop();
+    take_removals(false);
     book_stop();
     store_stop();
     library_stop();
@@ -294,6 +365,7 @@ void app_draw(DrawList *list)
 {
     resume_downloads();
     take_downloads();
+    take_removals(true);
     const Screen *drawn;
     do { // again if a click has led to another screen
         drawn = screen;

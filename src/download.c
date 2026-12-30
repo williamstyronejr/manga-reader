@@ -530,14 +530,22 @@ bool download_chapter(const char *manga, const char *chapter, const char *site, 
     return true;
 }
 
-void download_cancel(const char *manga, const char *chapter)
+// Is this item about the manga, or if one is given, about its chapter? With the lock held.
+// Look-ups for new manga never are: these have no name yet, or only their thread knows it.
+static bool is_about(const Item *item, const char *manga, const char *chapter)
+{
+    const DownloadResult *r = &item->result;
+    return !r->asked_for_new && strcmp(r->manga, manga) == 0 &&
+           (!chapter || (r->chapter && strcmp(r->chapter, chapter) == 0));
+}
+
+static void cancel(const char *manga, const char *chapter, bool look_ups)
 {
     mutex_lock(&d.lock);
     for (Item *item = d.items, *next; item; item = next) {
         next = item->next;
-        if (!item->result.chapter || item->state == DONE || item->state == FINISHING ||
-            strcmp(item->result.manga, manga) != 0 ||
-            (chapter && strcmp(item->result.chapter, chapter) != 0))
+        if (item->state == DONE || item->state == FINISHING || !is_about(item, manga, chapter) ||
+            (!item->result.chapter && !look_ups))
             continue;
         item->cancelled = true;
         if (item->state == WAITING || item->state == FAILED ||
@@ -545,6 +553,26 @@ void download_cancel(const char *manga, const char *chapter)
             remove_item(item); // no thread knows it
     }
     mutex_unlock(&d.lock);
+}
+
+void download_cancel(const char *manga, const char *chapter)
+{
+    cancel(manga, chapter, false);
+}
+
+void download_forget(const char *manga)
+{
+    cancel(manga, NULL, true);
+}
+
+bool download_is_inside(const char *manga, const char *chapter)
+{
+    bool inside = false;
+    mutex_lock(&d.lock);
+    for (const Item *item = d.items; item && !inside; item = item->next)
+        inside = item->state != FAILED && is_about(item, manga, chapter);
+    mutex_unlock(&d.lock);
+    return inside;
 }
 
 DownloadInfo download_info(const char *manga, const char *chapter)
