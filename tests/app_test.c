@@ -10,6 +10,7 @@
 #include "../src/language.h"
 #include "../src/library.h"
 #include "../src/picture.h"
+#include "../src/remove.h"
 #include "../src/settings.h"
 #include "../src/render_cpu.h"
 #include "../src/search.h"
@@ -916,7 +917,7 @@ static void test_sources(void)
 
     // One chapter from elsewhere, chosen with the pointer: its button, then the
     // third entry, which is Team A.
-    const float row_y = 72 + 72 + 30 + 6 + 30 + 16 + 12 + 2 * 44 + 22, button_x = 720;
+    const float row_y = 72 + 72 + 30 + 6 + 30 + 16 + 12 + 2 * 44 + 22, button_x = 690;
     app_event(&(Event){.type = EVENT_POINTER, .x = button_x, .y = row_y});
     draw();
     click_at(button_x, row_y);
@@ -1025,7 +1026,7 @@ static void test_sources(void)
 
     CHECK(ask("SELECT count(*) FROM pragma_foreign_key_check") == 0);
     CHECK(ask("SELECT count(*) FROM offer") == 12);
-    CHECK(ask("PRAGMA user_version") == 4);
+    CHECK(ask("PRAGMA user_version") == 5);
 }
 
 static void test_json(void)
@@ -1866,7 +1867,7 @@ static void test_remembering(const char *books)
     snprintf(folder, sizeof folder, "%s/New Adventure", books);
     snprintf(other, sizeof other, "%s/../away", books);
     CHECK(ask("SELECT count(*) FROM download") == 0); // all of those before are over
-    CHECK(ask("PRAGMA user_version") == 4);
+    CHECK(ask("PRAGMA user_version") == 5);
     char *full = fs_absolute(books);
     CHECK(full && exists(full, "New Adventure/cover.bmp")); // also in what is a full path
     free(full);
@@ -2159,6 +2160,212 @@ static void test_library_folder(const char *root)
     free(top);
 }
 
+// Presses Delete and answers the question.
+static void delete_selected(bool yes)
+{
+    press(KEY_DELETE);
+    settle();
+    CHECK(ui_menu_is_open());
+    if (!yes)
+        press(KEY_DOWN);
+    press(KEY_ENTER);
+    draw();
+    CHECK(!ui_menu_is_open());
+}
+
+// Whether the trash has this file, and if so, whether the text is in it.
+static bool in_trash(const char *name, const char *text)
+{
+#if defined(_WIN32) || defined(__APPLE__)
+    (void)name, (void)text; // out of reach
+    return true;
+#else
+    char *folder = fs_join(getenv("XDG_DATA_HOME"), "Trash"), *path = fs_join(folder, name);
+    uint64_t length, modified;
+    bool found = fs_stat(path, &length, &modified);
+    size_t size = 0;
+    char *file = found && text ? (char *)fs_read(path, 5000, &size) : NULL;
+    if (text) {
+        char copy[5001] = "";
+        memcpy(copy, file ? file : "", size);
+        found = strstr(copy, text) != NULL;
+    }
+    free(file);
+    free(path);
+    free(folder);
+    return found;
+#endif
+}
+
+static void open_manga(const char *title)
+{
+    app_show_manga(title);
+    settle();
+    CHECK(strcmp(book_update()->title, title) == 0);
+}
+
+// In a library of its own.
+static void test_deleting(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/deleting", root);
+    write_picture(inside(books, "Own 100%/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, "Own 100%/Chapter 2"), "1.bmp", GREEN);
+    write_picture(inside(books, "Own 100%/Chapter 3"), "1.bmp", BLUE);
+    write_picture(inside(books, "Loose"), "1.bmp", RED);
+    write_picture(inside(books, "Keep/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, "Gone/Chapter 1"), "1.bmp", RED);
+    app_start(books);
+    Library *library = settle();
+    Book *book = book_update();
+    CHECK(library->count == 4);
+
+    // A chapter that is nowhere else goes from the list. Not if the user thinks better of it.
+    open_manga("Own 100%");
+    press(KEY_HOME);
+    press(KEY_DOWN);
+    delete_selected(false);
+    settle();
+    CHECK(exists(books, "Own 100%/Chapter 2") && book->chapter_count == 3);
+    delete_selected(true);
+    WAIT_FOR(!exists(books, "Own 100%/Chapter 2") && book->chapter_count == 2)
+    settle();
+    CHECK(strcmp(book->chapters[1].name, "Chapter 3") == 0);
+    CHECK(in_trash("files/Chapter 2/1.bmp", NULL));
+    CHECK(in_trash("info/Chapter 2.trashinfo", "/deleting/Own%20100%25/Chapter%202\n"));
+    CHECK(in_trash("info/Chapter 2.trashinfo", "\nDeletionDate=20"));
+    CHECK(library_find("Own 100%")->chapters == 2);
+
+    // With the mouse: the button in the row of the first chapter.
+    app_event(&(Event){.type = EVENT_POINTER, .x = 700, .y = FIRST_ROW + 20});
+    settle();
+    float right = 872 + 12, can = 0;
+    can = right - text_width("Mark as unread", 13) - 24 - 15;
+    click_at(can, FIRST_ROW + 20);
+    draw();
+    CHECK(ui_menu_is_open() && book->reading < 0);
+    press(KEY_BACK);
+    settle();
+    CHECK(book->chapter_count == 2);
+
+    // It is being read when it goes.
+    app_remove("Own 100%", "Chapter 1");
+    app_show_chapter(0);
+    WAIT_FOR(!exists(books, "Own 100%/Chapter 1") && book->chapter_count == 1)
+    settle();
+    CHECK(book->reading < 0 && strcmp(book->chapters[0].name, "Chapter 3") == 0);
+    press(KEY_BACK);
+    settle();
+
+    // Pages without a folder of their own are all there is, so the manga goes.
+    open_manga("Loose");
+    press(KEY_HOME);
+    delete_selected(true);
+    WAIT_FOR(!exists(books, "Loose"))
+    settle();
+    CHECK(!book->title && library->count == 3 && !library_find("Loose"));
+    // Those behind it have moved up, with their covers.
+    for (int i = 0; i < 3; i++)
+        CHECK(library->manga[i].cover.width &&
+              near_color(library->manga[i].cover.pixels[COVER_W * COVER_H / 2],
+                         strcmp(library->manga[i].title, "Own 100%") == 0 ? BLUE : RED));
+    CHECK(in_trash("files/Loose/1.bmp", NULL));
+    CHECK(ask("SELECT count(*) FROM manga WHERE deleted AND name = 'Loose'") == 1);
+
+    // Somebody else was faster.
+    char away[100];
+    snprintf(away, sizeof away, "%s/away", root);
+    CHECK(fs_rename(inside(books, "Gone"), away));
+    app_remove("Gone", NULL);
+    WAIT_FOR(!library_find("Gone"))
+    settle();
+    CHECK(library->count == 2 && !remove_is_going("Gone", NULL));
+
+    // From a website: a chapter stays in the list, and can be downloaded again.
+    WEB(web.slow = false);
+    paste(LINK(1));
+    WAIT_FOR(book->title && book->listed && book->chapter_count == 4)
+    settle();
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    WAIT_FOR(book->chapters[0].path)
+    settle();
+    book_mark(0, true);
+    delete_selected(true);
+    WAIT_FOR(!book->chapters[0].path)
+    settle();
+    CHECK(!exists(books, "New Adventure/Chapter 1") && book->chapter_count == 4);
+    CHECK(book->chapters[0].progress.read && book->chapters[0].offer);
+    CHECK(in_trash("files/Chapter 1/1.bmp", NULL) && in_trash("files/Chapter 1.2/001.bmp", NULL));
+    press(KEY_DELETE); // there is nothing to delete
+    settle();
+    CHECK(!ui_menu_is_open());
+    press(KEY_ENTER);
+    WAIT_FOR(book->chapters[0].path)
+
+    // All of it, while the rest is on its way. Nothing may bring it back.
+    WEB(web.slow = true);
+    for (int i = 1; i < 4; i++) {
+        press(KEY_DOWN);
+        press(KEY_ENTER);
+    }
+    WAIT_FOR(download_info("New Adventure", "Chapter 2").total == 3)
+    press(KEY_F5);
+    settle();
+    app_remove("New Adventure", NULL);
+    CHECK(!book->title);
+    app_show_manga("New Adventure"); // too late
+    CHECK(!book->title);
+    WAIT_FOR(!library_find("New Adventure"))
+    WEB(web.slow = false);
+    settle();
+    SLEEP_MS(100);
+    settle();
+    CHECK(!exists(books, "New Adventure") && !download_busy("New Adventure"));
+    CHECK(in_trash("files/New Adventure/Chapter 1/001.bmp", NULL));
+    CHECK(library->count == 2);
+    press(KEY_F5);
+    settle();
+    CHECK(library->count == 2);
+    for (int i = 0; ask("SELECT count(*) FROM download") > 0; i++) {
+        CHECK(i < 1000);
+        SLEEP_MS(1);
+    }
+
+    // Added once more, it knows what was read.
+    paste(LINK(1));
+    WAIT_FOR(book->title && book->listed && book->chapter_count == 4)
+    settle();
+    CHECK(book->chapters[0].progress.read && !book->chapters[0].path);
+    CHECK(ask("SELECT deleted FROM manga WHERE name = 'New Adventure'"
+              " ORDER BY id DESC") == 0);
+
+    // The program ends right after the question was answered. In the library this time.
+    press(KEY_BACK);
+    settle();
+    open_manga("Keep");
+    book_mark(0, true);
+    press(KEY_BACK);
+    press(KEY_HOME);
+    settle();
+    press(KEY_BACK);
+    press(KEY_RIGHT);
+    press(KEY_RIGHT);
+    delete_selected(true); // Keep, New Adventure, Own 100%
+    app_stop();
+    CHECK(!exists(books, "New Adventure") && exists(books, "Keep") && exists(books, "Own 100%"));
+
+    // What was deleted does not count when the library moves.
+    char moved[100];
+    snprintf(moved, sizeof moved, "%s/moved again", root);
+    CHECK(fs_rename(books, moved));
+    app_start(moved);
+    settle();
+    open_manga("Keep");
+    CHECK(book->chapters[0].progress.read);
+    app_stop();
+}
+
 static void remove_downloads(const char *root, const char *books)
 {
     static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
@@ -2307,6 +2514,7 @@ int main(void)
 
     test_restart(books);
     test_library_folder(root);
+    test_deleting(root);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;

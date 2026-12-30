@@ -66,6 +66,8 @@ bool ui_menu_is_open(void);
 bool ui_menu_event(const Event *event); // true: nobody else should see the event
 // Draw it after everything else. Returns what was chosen, which closes it, or -1.
 int ui_menu(DrawList *list, const MenuItem *items, int count);
+// The same, to ask whether this may go to the trash. Returns whether it may.
+bool ui_delete_menu(DrawList *list, const char *what);
 
 // A line at the bottom of the window. It goes away after a while, or if `stays` is
 // set, with the next one.

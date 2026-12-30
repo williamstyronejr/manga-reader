@@ -305,6 +305,32 @@ void library_reload(const char *title)
     manga->state = MANGA_UNLOADED;
 }
 
+void library_remove(const char *title)
+{
+    if (lib.scanning) { // may have been seen just before
+        library_rescan();
+        return;
+    }
+    Manga *manga = library_find(title);
+    if (!manga)
+        return;
+    int index = (int)(manga - lib.view.manga);
+    // Those behind it get other positions, so what is under way has to start over.
+    mutex_lock(&lib.lock);
+    clear_queue();
+    lib.generation++;
+    mutex_unlock(&lib.lock);
+    for (int i = 0; i < lib.view.count; i++)
+        if (lib.view.manga[i].state == MANGA_LOADING) {
+            lib.view.manga[i].state = MANGA_UNLOADED;
+            lib.view.manga[i].outdated = false;
+        }
+    free(manga->title);
+    image_free(&manga->cover);
+    memmove(manga, manga + 1, (size_t)(--lib.view.count - index) * sizeof *manga);
+    lib.kept_first -= index < lib.kept_first;
+}
+
 void library_want(int first, int last, int keep_first, int keep_last)
 {
     if (lib.scanning)

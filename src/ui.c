@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "text.h"
+#include "trash.h"
 
 #include <limits.h>
 #include <math.h>
@@ -308,6 +309,13 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
     ui.clicked = false;
     menu.drawing = false;
     return chosen;
+}
+
+bool ui_delete_menu(DrawList *list, const char *what)
+{
+    char text[200];
+    snprintf(text, sizeof text, "Move %s to %s", what, trash_name);
+    return ui_menu(list, (MenuItem[]){{.text = text}, {.text = "Cancel"}}, 2) == 0;
 }
 
 // ---------------------------------------------------------------- Message

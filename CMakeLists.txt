@@ -64,6 +64,7 @@ set(app_sources
   src/picture.c
   src/pool.c
   src/reader_view.c
+  src/remove.c
   src/render_cpu.c
   src/search.c
   src/search_view.c
@@ -72,6 +73,7 @@ set(app_sources
   src/store.c
   src/text.c
   src/textbox.c
+  src/trash.c
   src/ui.c
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
@@ -125,7 +127,7 @@ if(WIN32)
 elseif(APPLE)
   target_sources(manga-reader PRIVATE src/present_macos.c)
   target_link_libraries(manga-reader PRIVATE
-    "-framework CoreGraphics" "-framework QuartzCore" objc)
+    "-framework CoreGraphics" "-framework QuartzCore" "-framework Foundation" objc)
 else()
   find_package(PkgConfig REQUIRED)
   # EGL is only needed for its headers; the library is loaded at runtime.
@@ -208,6 +210,9 @@ target_include_directories(app_test SYSTEM PRIVATE third_party/stb)
 target_link_libraries(app_test PRIVATE Threads::Threads sqlite3 webpdecoder)
 if(UNIX)
   target_link_libraries(app_test PRIVATE m)
+endif()
+if(APPLE) # for the trash
+  target_link_libraries(app_test PRIVATE "-framework Foundation" objc)
 endif()
 if(MSVC)
   target_compile_options(app_test PRIVATE /W4)

@@ -33,6 +33,7 @@ static struct {
     char *path; // main thread only
     bool folders_listed;   // main thread only; the chapters on disk are in the view
     bool reloading;        // main thread only; the database has been asked again
+    bool outdated;         // main thread only; the list has to be put together again
     bool by_volume;        // main thread only; for sorting
     const Offer **offers;  // main thread only; the chapters point into this
     int keep_first, keep_last; // pages; main thread only
@@ -297,7 +298,7 @@ void book_close(void)
     b.view = (Book){.reading = -1};
     b.offers = NULL;
     b.path = NULL;
-    b.folders_listed = b.reloading = false;
+    b.folders_listed = b.reloading = b.outdated = false;
 }
 
 static char *copy_text(const char *text)
@@ -463,6 +464,7 @@ static Chapter *chapter_of(const Offer *offer)
 // every choice of the user.
 static void combine(void)
 {
+    b.outdated = false;
     Book *book = &b.view;
     int kept = 0;
     for (int i = 0; i < book->chapter_count; i++) {
@@ -581,6 +583,8 @@ Book *book_update(void)
             combine();
         }
     }
+    if (b.outdated && b.view.listed && b.view.reading < 0)
+        combine();
     return &b.view;
 }
 
@@ -693,6 +697,23 @@ void book_add_pages(const char *manga, const char *name, int pages, int64_t offe
     }
     if (b.reloading)
         store_load(b.view.title); // the answer on its way does not have this yet
+}
+
+void book_remove_pages(const char *manga, const char *name)
+{
+    if (!b.view.title || strcmp(b.view.title, manga) != 0)
+        return;
+    for (int i = 0; i < b.view.chapter_count; i++) {
+        Chapter *chapter = &b.view.chapters[i];
+        if (!chapter->path || strcmp(chapter->name, name) != 0)
+            continue;
+        free(chapter->path);
+        chapter->path = NULL;
+        chapter->pages = 0;
+        chapter->offer = chapter->offer_count ? chapter->offers[0] : NULL;
+        b.outdated = true; // if nobody else has it, it goes from the list
+        break;
+    }
 }
 
 int64_t book_choice(int chapter)

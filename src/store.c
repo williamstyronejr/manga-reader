@@ -84,6 +84,9 @@ static const char *const steps[] = {
     "  chapter TEXT NOT NULL,"
     "  offer INTEGER NOT NULL REFERENCES offer ON DELETE CASCADE,"
     "  UNIQUE(manga, chapter));",
+
+    // Whether the user has deleted it in the app. The rest is kept in case it comes back.
+    "ALTER TABLE manga ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;",
 };
 enum { VERSION = sizeof steps / sizeof *steps };
 
@@ -98,6 +101,7 @@ typedef enum {
     SYNC,
     ADD_DOWNLOAD,
     REMOVE_DOWNLOAD,
+    REMOVED,
     LOAD_DOWNLOADS,
 } JobKind;
 
@@ -355,7 +359,8 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
     }
     execute(db, "INSERT INTO library(path) VALUES(?1) ON CONFLICT DO NOTHING", library, job);
     execute(db, "INSERT INTO manga(library, name)"
-                " SELECT id, ?2 FROM library WHERE path = ?1 ON CONFLICT DO NOTHING",
+                " SELECT id, ?2 FROM library WHERE path = ?1"
+                " ON CONFLICT(library, name) DO UPDATE SET deleted = 0 WHERE deleted",
             library, job);
     bool ok = true;
     switch (job->kind) {
@@ -405,6 +410,9 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
     case REMOVE_DOWNLOAD:
         execute(db, "DELETE FROM download WHERE manga = " MANGA " AND (?3 = '' OR chapter = ?3)",
                 library, job);
+        break;
+    case REMOVED:
+        execute(db, "UPDATE manga SET deleted = 1 WHERE id = " MANGA, library, job);
         break;
     case SYNC:
         ok = write_source(db, library, job); // all of it or nothing
@@ -546,13 +554,13 @@ static bool folder_exists(const char *manga, const char *chapter)
 }
 
 // If this library is new, but has most of the manga of one whose folder is gone, it is
-// that one: the user has moved it.
+// that one: the user has moved it. Those that the user has deleted do not count.
 static void follow_library(sqlite3 *db, const char *library)
 {
     sqlite3_stmt *s;
     if (sqlite3_prepare_v2(db, "SELECT library.id, library.path, manga.name FROM library"
                                " JOIN manga ON manga.library = library.id"
-                               " WHERE NOT EXISTS (SELECT 1 FROM library WHERE path = ?1)"
+                               " WHERE NOT manga.deleted AND NOT EXISTS (SELECT 1 FROM library WHERE path = ?1)"
                                " ORDER BY library.id",
                            -1, &s, NULL) != SQLITE_OK)
         return;
@@ -899,6 +907,11 @@ void store_choose(const char *manga, const char *chapter, int64_t offer)
 void store_downloaded(const char *manga, const char *chapter, int64_t offer)
 {
     add_choice(DOWNLOADED, manga, chapter, offer);
+}
+
+void store_removed(const char *manga)
+{
+    add_choice(REMOVED, manga, "", 0);
 }
 
 void store_add_download(const char *manga, const char *chapter, int64_t offer)

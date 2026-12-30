@@ -95,6 +95,9 @@ void store_sync(const char *manga, const SiteManga *found);
 // The pages of the chapter now come from this offer.
 void store_downloaded(const char *manga, const char *chapter, int64_t offer);
 
+// The user has deleted it. All that is known is kept, in case it comes back.
+void store_removed(const char *manga);
+
 // Chapters that are still to be downloaded, for the next time the program runs. One that
 // is there already moves to the end. store_downloaded takes it away.
 void store_add_download(const char *manga, const char *chapter, int64_t offer);
