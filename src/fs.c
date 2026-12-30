@@ -112,6 +112,10 @@ static wchar_t *widen(const char *s)
     wchar_t *out = n > 0 ? malloc((size_t)n * sizeof *out) : NULL;
     if (out)
         MultiByteToWideChar(CP_UTF8, 0, s, -1, out, n);
+    // Paths from fs_absolute start like this. In those Windows knows no other separator.
+    for (wchar_t *c = out; c && wcsncmp(out, L"\\\\?\\", 4) == 0 && *c; c++)
+        if (*c == L'/')
+            *c = L'\\';
     return out;
 }
 
