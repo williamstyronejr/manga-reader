@@ -1,7 +1,5 @@
 #include "app.h"
-#include "book.h"
 #include "fs.h"
-#include "library.h"
 #include "platform.h"
 
 #include <stdio.h>
@@ -55,10 +53,9 @@ int main(int argc, char **argv)
     char *fallback = folder ? NULL : fs_default_library();
     // Started before the window, so the library is usually there in time for
     // the first frame.
-    library_start(folder ? folder : fallback ? fallback : "Manga");
+    app_start(folder ? folder : fallback ? fallback : "Manga");
     int exit_code = plat_run(&app);
-    book_stop();
-    library_stop();
+    app_stop();
     free(fallback);
     return exit_code;
 }

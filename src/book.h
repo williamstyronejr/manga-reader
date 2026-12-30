@@ -7,11 +7,14 @@
 #include <stdbool.h>
 
 #include "draw.h"
+#include "store.h"
 
 typedef struct {
     char *title;
     char *path;
-    int pages; // -1 until counted
+    bool loose; // the pages are directly in the folder of the manga
+    int pages;  // -1 until counted
+    Progress progress; // once Book.progress_known
 } Chapter;
 
 typedef enum { PAGE_UNLOADED, PAGE_LOADING, PAGE_LOADED, PAGE_BROKEN } PageState;
@@ -34,6 +37,7 @@ typedef struct {
     bool listed; // the chapters are known
     Chapter *chapters;
     int chapter_count;
+    bool progress_known; // where the user is in each chapter; implies listed
 
     int reading;       // chapter whose pages are below, or -1
     bool pages_listed; // the pages are known
@@ -49,6 +53,13 @@ void book_stop(void);        // before the program ends
 // Takes in what the background threads have finished. The result is valid until
 // the next call to any of these functions.
 Book *book_update(void);
+
+// Remembers where the user is in the chapter being read, for good. See store.h.
+void book_save(Progress progress, int64_t session);
+void book_mark(int chapter, bool read);
+// The chapter to go on with, or -1 if there is nothing left to read. `started`
+// tells whether any of this manga was read before.
+int book_next(const Book *book, bool *started);
 
 // Loads the pages from first to last, then this many before and after them, and
 // drops pages further away.

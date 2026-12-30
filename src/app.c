@@ -4,6 +4,7 @@
 #include "library.h"
 #include "library_view.h"
 #include "reader_view.h"
+#include "store.h"
 #include "ui.h"
 
 #define DOUBLE_CLICK_NS 300000000u
@@ -69,4 +70,20 @@ void app_event(const Event *event)
         return;
     ui_event(event);
     screen->event(event);
+}
+
+void app_start(const char *library_path)
+{
+    library_start(library_path);
+    store_start(library_path);
+}
+
+void app_stop(void)
+{
+    if (screen == &reader_screen)
+        reader_view_close();
+    book_stop();
+    store_stop();
+    library_stop();
+    screen = &library_screen;
 }

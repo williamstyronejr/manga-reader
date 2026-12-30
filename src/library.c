@@ -204,6 +204,9 @@ void library_stop(void)
     }
     free_manga();
     free(lib.cache_dir);
+    lib.cache_dir = NULL;
+    lib.thread_count = 0;
+    lib.quit = false; // the tests start over
 }
 
 void library_rescan(void)

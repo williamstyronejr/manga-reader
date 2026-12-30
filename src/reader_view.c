@@ -23,6 +23,7 @@
 #define MAX_ZOOM 8.0f
 #define MIN_STRIP_ZOOM 0.3f
 #define FINGER_PAUSE_NS 150000000u // without scrolling: the next one is a new gesture
+#define SAVE_NS 1000000000u // between two saves while scrolling
 #define EDGE_PAUSE_NS 250000000u // rest needed at the edge before scrolling on turns the page
 
 // What is on screen is called the sheet: a page, two pages side by side, or, as a
@@ -35,11 +36,19 @@ static struct {
     bool ending;  // the sheet was reached going backwards: `page` is the last page on
                   // it, and it starts at the bottom
     bool alone;   // show no second page next to this one
+    float start;  // otherwise, how far down the page the window starts, 0 to 1
     bool placed;  // x and y are right for this sheet
     float zoom;   // 1: the sheet fits the window, or its width if it scrolls
     float x, y, target_y; // top left corner of the window; y moves to target_y
     float shape;          // strip: height by width of pages that have yet to load
     float top_shape;      // strip: what that was for `page`, 0 if unknown
+
+    bool resume;     // go where the user left off, once that is known
+    int64_t session; // when the chapter was opened
+    bool jumped;     // to the end of the chapter, which does not make it read
+    Progress now;    // where we are
+    bool unsaved;    // which has yet to be saved
+    uint64_t saved;  // when that was last done
 
     // How visible the title bar and the page number are. They fade below 1.
     float bar, note;
@@ -65,6 +74,7 @@ static void show_page(int page, bool ending)
     v.page = v.first = v.last = page;
     v.ending = ending;
     v.alone = v.placed = false;
+    v.start = 0;
     v.top_shape = 0;
     v.limit_x = v.min_y = v.max_y = 0;
     v.scale = 0;
@@ -72,14 +82,36 @@ static void show_page(int page, bool ending)
     v.message = NULL;
 }
 
+static void save(void)
+{
+    if (v.unsaved)
+        book_save(v.now, v.session);
+    v.unsaved = false;
+    v.saved = plat_now_ns();
+}
+
+static void open_chapter(int chapter)
+{
+    save();
+    v.session = store_now();
+    v.now = (Progress){.page = -1}; // nowhere yet
+    book_read(chapter);
+}
+
 void reader_view_open(int chapter)
 {
     memset(&v, 0, sizeof v);
     v.zoom = 1;
     v.shape = USUAL_SHAPE;
-    book_read(chapter);
+    open_chapter(chapter);
     show_page(0, false);
+    v.resume = true;
     v.bar = 3;
+}
+
+void reader_view_close(void)
+{
+    save();
 }
 
 static float between(float value, float low, float high)
@@ -189,6 +221,7 @@ static void draw_sheet(DrawList *list, Book *book, float dt)
     if (book->pages[first].state == PAGE_BROKEN) { // alone, then
         draw_page(list, book, first, 0, 0, v.window_w, v.window_h);
         v.ending = false;
+        v.placed = true;
         return;
     }
 
@@ -209,7 +242,7 @@ static void draw_sheet(DrawList *list, Book *book, float dt)
     v.max_y = fmaxf(h - v.window_h / v.scale, 0);
     if (!v.placed) {
         v.x = start_x();
-        v.y = v.target_y = v.ending ? v.max_y : 0;
+        v.y = v.target_y = v.ending ? v.max_y : v.start * h;
         v.placed = true;
         v.ending = false;
     }
@@ -276,7 +309,7 @@ static void draw_strip(DrawList *list, Book *book, float dt)
     v.max_y = fmaxf(v.max_y - window, v.min_y);
     if (!v.placed) {
         v.x = start_x();
-        v.y = v.target_y = v.ending ? v.max_y : fminf(0, v.max_y);
+        v.y = v.target_y = v.ending ? v.max_y : fminf(v.start * shape, v.max_y);
         v.placed = !v.ending; // see below
     }
     move(dt);
@@ -346,6 +379,39 @@ static int current_page(const Book *book)
     return page;
 }
 
+// ---------------------------------------------------------------- Progress
+
+// Notes where we are. Turning a page is saved at once; scrolling now and then,
+// and when leaving.
+static void track(const Book *book)
+{
+    if (v.resume || !v.placed || !book->progress_known)
+        return;
+    const Page *page = &book->pages[v.first];
+    Progress now = book->chapters[book->reading].progress;
+    now.page = v.first;
+    now.place = 0;
+    if (v.scale > 0 && page->state == PAGE_LOADED) {
+        float height = settings_get()->view == VIEW_STRIP ? shape_of(book, v.first)
+                                                          : (float)page->height;
+        now.place = between(v.y / height, 0, 1);
+    }
+    bool done = v.last == book->page_count - 1 && settled(&book->pages[v.last]) && at_edge(1);
+    if (done && (now.read || !v.jumped)) {
+        now.read = true;
+        now.page = 0; // next time, from the start
+        now.place = 0;
+    }
+    bool turned = now.page != v.now.page || now.read != v.now.read;
+    if (!turned && fabsf(now.place - v.now.place) < 0.001f)
+        return;
+    now.last_read = store_now();
+    v.now = now;
+    v.unsaved = true;
+    if (turned || plat_now_ns() - v.saved > SAVE_NS)
+        save();
+}
+
 // ---------------------------------------------------------------- Options
 
 static void change(Settings settings)
@@ -378,6 +444,7 @@ static void turn_around(void)
 // Back to the list of chapters, at the one that was being read.
 static void leave(void)
 {
+    save();
     detail_view_select(book_update()->reading);
     app_show_manga(NULL);
 }
@@ -496,13 +563,20 @@ void reader_view_draw(DrawList *list, float dt)
 
     if (book->pages_listed && book->page_count == 0) {
         ui_centered(list, "This chapter has no pages", v.window_h / 2, 18 * v.s, TEXT_NORMAL);
-    } else if (book->pages_listed) {
+    } else if (book->pages_listed && (!v.resume || book->progress_known)) {
+        if (v.resume) {
+            const Progress *progress = &book->chapters[book->reading].progress;
+            show_page(progress->page, false);
+            v.start = progress->place;
+            v.resume = false;
+        }
         if (v.page >= book->page_count)
             v.page = book->page_count - 1;
         if (settings_get()->view == VIEW_STRIP)
             draw_strip(list, book, dt);
         else
             draw_sheet(list, book, dt);
+        track(book);
     }
     draw_note(list, book, dt);
     draw_title_bar(list, book, dt); // may lead to another screen
@@ -513,6 +587,11 @@ void reader_view_draw(DrawList *list, float dt)
 static void turn_chapter(int step)
 {
     Book *book = book_update();
+    if (step > 0) { // past the end, so this one is done
+        v.jumped = false;
+        if (book->page_count)
+            track(book);
+    }
     int chapter = book->reading + step;
     while (chapter >= 0 && chapter < book->chapter_count && book->chapters[chapter].pages == 0)
         chapter += step;
@@ -521,8 +600,9 @@ static void turn_chapter(int step)
         v.note = 2.5f;
         return;
     }
-    book_read(chapter);
+    open_chapter(chapter);
     show_page(step > 0 ? 0 : INT_MAX, step < 0);
+    v.jumped = step < 0;
     v.bar = 2.5f; // shows the name of the chapter
 }
 
@@ -544,6 +624,7 @@ static void turn_in_strip(const Book *book, int step)
     while (step < 0 && page > 0 && top >= v.target_y - near)
         top -= shape_of(book, --page);
     v.target_y = between(top, v.min_y, v.max_y);
+    v.jumped = v.jumped && step < 0;
     v.placed = true;
     v.ending = false;
     v.note = 2;
@@ -553,7 +634,7 @@ static void turn_in_strip(const Book *book, int step)
 static void turn(int step) // +1 or -1
 {
     Book *book = book_update();
-    if (!book->pages_listed)
+    if (!book->pages_listed || v.resume)
         return;
     int count = book->page_count;
     if (settings_get()->view == VIEW_STRIP && count > 0) {
@@ -562,10 +643,12 @@ static void turn(int step) // +1 or -1
     }
     int from = step > 0 ? v.last : v.first;
     int page = (from < count ? from : count - 1) + step;
-    if (page >= 0 && page < count)
+    if (page >= 0 && page < count) {
         show_page(page, step < 0);
-    else
+        v.jumped = v.jumped && step < 0;
+    } else {
         turn_chapter(step);
+    }
 }
 
 // Down for positive amounts, in screen pixels. Turns the page at the edge.
@@ -577,6 +660,7 @@ static void scroll(float amount)
         v.placed = true;
         v.ending = false;
         v.last_move = now;
+        v.jumped = v.jumped && amount < 0;
     } else if (now - v.last_move > EDGE_PAUSE_NS) {
         turn(amount > 0 ? 1 : -1);
     } else {
@@ -647,10 +731,13 @@ static void on_key(Key key)
         scroll(-screen);
         break;
     case KEY_HOME:
+        v.resume = false;
         show_page(0, false);
         break;
     case KEY_END:
+        v.resume = false;
         show_page(INT_MAX, true);
+        v.jumped = true;
         break;
     case KEY_ZOOM_IN:
         zoom(1.25f, v.window_w / 2, v.window_h / 2);
