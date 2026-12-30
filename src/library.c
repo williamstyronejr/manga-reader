@@ -1,6 +1,7 @@
 #include "library.h"
 #include "cover.h"
 #include "fs.h"
+#include "picture.h"
 #include "platform.h"
 #include "thread.h"
 
@@ -55,7 +56,7 @@ static char *first_picture(const char *folder, const FsList *list)
     const char *best = NULL;
     for (int i = 0; i < list->count; i++) {
         const FsEntry *e = &list->entries[i];
-        if (e->is_dir || !cover_is_picture(e->name))
+        if (e->is_dir || !picture_is_supported(e->name))
             continue;
         if (!best)
             best = e->name;
@@ -207,6 +208,7 @@ void library_stop(void)
 
 void library_rescan(void)
 {
+    lib.view.state = LIBRARY_SCANNING;
     mutex_lock(&lib.lock);
     clear_queue();
     lib.generation++;
@@ -264,6 +266,19 @@ Library *library_update(void)
         results = next;
     }
     return &lib.view;
+}
+
+const char *library_path(void)
+{
+    return lib.view.path;
+}
+
+Manga *library_find(const char *title)
+{
+    for (int i = 0; i < lib.view.count; i++)
+        if (strcmp(lib.view.manga[i].title, title) == 0)
+            return &lib.view.manga[i];
+    return NULL;
 }
 
 void library_want(int first, int last, int keep_first, int keep_last)

@@ -180,13 +180,11 @@ bool gl_render(const DrawList *list)
                  (float)(list->background >> 8 & 255) / 255,
                  (float)(list->background & 255) / 255, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    if (list->count == 0)
-        return true;
-
     if (list->glyphs)
         upload_glyphs(list->glyphs);
     // The first frame may replace one drawn by the CPU, so it must be complete.
     int budget = r.started ? UPLOADS_PER_FRAME : list->count;
+    const int all = budget;
     r.started = true;
 
     glUniform2f(r.view, (float)list->width, (float)list->height);
@@ -219,6 +217,16 @@ bool gl_render(const DrawList *list)
             complete = complete && !image->pixels;
             start = i + 1; // leave it out for now
         }
+    }
+    // One at a time, so that an animation in progress stays smooth.
+    for (int i = 0; i < list->upcoming_count; i++) {
+        Image *image = list->upcoming[i];
+        if (image->texture || !image->pixels)
+            continue;
+        if (budget < all)
+            return false;
+        upload_image(image);
+        budget--;
     }
     return complete;
 }

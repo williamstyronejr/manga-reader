@@ -36,6 +36,8 @@ void library_rescan(void);
 // Takes in what the background threads have finished. The result is valid until
 // the next call.
 Library *library_update(void);
+const char *library_path(void);
+Manga *library_find(const char *title); // NULL if there is none
 
 // Says which part of the list matters now: [first, last) is loaded, nearest to
 // the start first, and covers outside [keep_first, keep_last) are dropped.

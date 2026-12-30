@@ -24,19 +24,25 @@ FetchContent_Declare(glfw
   URL_HASH SHA256=ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0)
 FetchContent_MakeAvailable(glfw)
 
-add_executable(manga-reader
-  src/main.c
+# Everything that does not need a window; shared with the tests.
+set(app_sources
+  src/app.c
+  src/book.c
   src/cover.c
+  src/detail_view.c
   src/draw.c
   src/fs.c
   src/library.c
   src/library_view.c
-  src/platform.c
-  src/platform_glfw.c
+  src/picture.c
+  src/reader_view.c
   src/render_cpu.c
-  src/render_gl.c
+  src/settings.c
   src/text.c
+  src/ui.c
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
+add_executable(manga-reader
+  src/main.c src/platform.c src/platform_glfw.c src/render_gl.c ${app_sources})
 target_link_libraries(manga-reader PRIVATE glfw)
 target_compile_definitions(manga-reader PRIVATE GLFW_INCLUDE_NONE)
 target_include_directories(manga-reader SYSTEM PRIVATE
@@ -135,18 +141,16 @@ if(MANGA_EXPERIMENTS)
 endif()
 
 enable_testing()
-add_executable(library_test tests/library_test.c
-  src/cover.c src/draw.c src/fs.c src/library.c src/library_view.c src/render_cpu.c src/text.c
-  ${CMAKE_CURRENT_BINARY_DIR}/font.c)
-target_include_directories(library_test SYSTEM PRIVATE third_party/stb)
-target_link_libraries(library_test PRIVATE Threads::Threads)
+add_executable(app_test tests/app_test.c ${app_sources})
+target_include_directories(app_test SYSTEM PRIVATE third_party/stb)
+target_link_libraries(app_test PRIVATE Threads::Threads)
 if(UNIX)
-  target_link_libraries(library_test PRIVATE m)
+  target_link_libraries(app_test PRIVATE m)
 endif()
 if(MSVC)
-  target_compile_options(library_test PRIVATE /W4)
-  target_compile_definitions(library_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+  target_compile_options(app_test PRIVATE /W4)
+  target_compile_definitions(app_test PRIVATE _CRT_SECURE_NO_WARNINGS)
 else()
-  target_compile_options(library_test PRIVATE -Wall -Wextra -Wshadow)
+  target_compile_options(app_test PRIVATE -Wall -Wextra -Wshadow)
 endif()
-add_test(NAME library COMMAND library_test)
+add_test(NAME app COMMAND app_test)

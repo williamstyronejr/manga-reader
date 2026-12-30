@@ -47,6 +47,12 @@ void draw_quad(DrawList *list, Quad quad)
     list->quads[list->count++] = quad;
 }
 
+void draw_prepare(DrawList *list, Image *image)
+{
+    if (image->pixels && list->upcoming_count < MAX_UPCOMING)
+        list->upcoming[list->upcoming_count++] = image;
+}
+
 void draw_list_free(DrawList *list)
 {
     free(list->quads);

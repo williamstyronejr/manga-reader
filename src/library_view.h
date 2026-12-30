@@ -4,7 +4,7 @@
 
 #include "platform.h"
 
-void library_view_draw(DrawList *list);
+void library_view_draw(DrawList *list, float dt);
 void library_view_event(const Event *event);
 
 #endif

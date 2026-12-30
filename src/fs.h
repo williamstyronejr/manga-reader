@@ -30,6 +30,7 @@ void fs_make_dirs(const char *path);
 char *fs_join(const char *folder, const char *name); // malloc'ed
 char *fs_default_library(void);                      // malloc'ed; may not exist
 char *fs_cache_dir(void);                            // malloc'ed, or NULL
+char *fs_config_dir(void);                           // malloc'ed, or NULL
 
 int fs_natural_compare(const char *a, const char *b);
 

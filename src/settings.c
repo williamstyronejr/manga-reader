@@ -1,0 +1,65 @@
+#include "settings.h"
+#include "fs.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { MAX_FILE = 4096 };
+
+static const char *const views[] = {"single", "dual", "strip"}; // by ReaderView
+static Settings current;
+static bool loaded;
+
+// One "name value" per line. Lines that make no sense are ignored.
+static void parse(char *text)
+{
+    for (char *line = strtok(text, "\r\n"); line; line = strtok(NULL, "\r\n")) {
+        char name[32], value[32];
+        if (sscanf(line, "%31s %31s", name, value) != 2)
+            continue;
+        if (strcmp(name, "direction") == 0)
+            current.right_to_left = strcmp(value, "right-to-left") == 0;
+        for (int i = 0; strcmp(name, "view") == 0 && i < 3; i++)
+            if (strcmp(value, views[i]) == 0)
+                current.view = (ReaderView)i;
+    }
+}
+
+const Settings *settings_get(void)
+{
+    if (loaded)
+        return &current;
+    loaded = true;
+    char *folder = fs_config_dir(), *path = folder ? fs_join(folder, "settings.txt") : NULL;
+    size_t size = 0;
+    char *file = path ? (char *)fs_read(path, MAX_FILE, &size) : NULL;
+    char *text = file ? malloc(size + 1) : NULL;
+    if (text) {
+        memcpy(text, file, size);
+        text[size] = 0;
+        parse(text);
+    }
+    free(text);
+    free(file);
+    free(path);
+    free(folder);
+    return &current;
+}
+
+void settings_set(Settings settings)
+{
+    current = settings;
+    loaded = true;
+    char *folder = fs_config_dir(), *path = folder ? fs_join(folder, "settings.txt") : NULL;
+    char text[128];
+    int size = snprintf(text, sizeof text, "view %s\ndirection %s\n", views[current.view],
+                        current.right_to_left ? "right-to-left" : "left-to-right");
+    if (path) {
+        fs_make_dirs(folder);
+        if (!fs_write(path, text, (size_t)size))
+            fprintf(stderr, "manga-reader: could not save %s\n", path);
+    }
+    free(path);
+    free(folder);
+}
