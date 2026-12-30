@@ -38,11 +38,12 @@ typedef struct {
 DownloadInfo download_info(const char *manga, const char *chapter);
 bool download_busy(const char *manga); // is any chapter of it waiting or running?
 
-// What has come to an end. For chapters only if they are complete; those that
-// failed stay in the list above until they are cancelled or started again.
+// What has come to an end. Chapters that failed also stay in the list above, until they
+// are cancelled or started again. If the site could not be reached they are not here: then
+// they are worth another attempt the next time the program runs.
 typedef struct {
     const Extractor *site;
-    const char *error; // look-ups only: what went wrong, or NULL
+    const char *error; // what went wrong, or NULL
     char *manga;
     char *chapter;     // NULL: this was a look-up
     int64_t offer;

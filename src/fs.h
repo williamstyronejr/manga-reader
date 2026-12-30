@@ -31,6 +31,10 @@ bool fs_write(const char *path, const void *data, size_t size);
 void fs_make_dirs(const char *path);
 // Fails if there already is something else with the new name.
 bool fs_rename(const char *from, const char *to);
+// Keeps other windows of this program from locking the same number in this file, until
+// fs_unlock or the end of the program. Returns false if one of them has it.
+bool fs_lock(const char *path, uint32_t number, intptr_t *lock);
+void fs_unlock(intptr_t lock);
 // Changes a title into something that every system takes as the name of a folder.
 // Returns false if nothing is left of it.
 bool fs_make_safe(char *name);

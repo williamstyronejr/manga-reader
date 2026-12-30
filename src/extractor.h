@@ -130,5 +130,7 @@ void make_paragraph(char *text, size_t limit);
 
 extern const char out_of_memory[];
 extern const char was_stopped[];
+// Whether it may well work at another time: the connection or the site is down.
+bool error_is_temporary(const char *error);
 
 #endif

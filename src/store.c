@@ -75,6 +75,15 @@ static const char *const steps[] = {
 
     // Only where every volume starts with chapter 1 again; otherwise NULL.
     "ALTER TABLE offer ADD COLUMN volume REAL;",
+
+    // Chapters that are still to be downloaded, in the order of their ids. The chapter is
+    // the name of the folder it will get.
+    "CREATE TABLE download("
+    "  id INTEGER PRIMARY KEY,"
+    "  manga INTEGER NOT NULL REFERENCES manga ON DELETE CASCADE,"
+    "  chapter TEXT NOT NULL,"
+    "  offer INTEGER NOT NULL REFERENCES offer ON DELETE CASCADE,"
+    "  UNIQUE(manga, chapter));",
 };
 enum { VERSION = sizeof steps / sizeof *steps };
 
@@ -87,6 +96,9 @@ typedef enum {
     CHOOSE,
     DOWNLOADED,
     SYNC,
+    ADD_DOWNLOAD,
+    REMOVE_DOWNLOAD,
+    LOAD_DOWNLOADS,
 } JobKind;
 
 typedef struct Job {
@@ -114,9 +126,23 @@ static struct {
     int question; // goes up with every store_load; older answers are thrown away
     bool answered;
     StoredManga answer;
+    StoredDownloads downloads;
 } st = {.lock = MUTEX_INIT, .work = CONDITION_INIT};
 
 // ---------------------------------------------------------------- Memory
+
+static Job *new_job(JobKind kind, const char *manga, const char *chapter)
+{
+    size_t a = strlen(manga) + 1, b = strlen(chapter) + 1;
+    Job *job = calloc(1, sizeof *job + a + b);
+    if (!job)
+        return NULL;
+    job->kind = kind;
+    memcpy(job->manga, manga, a);
+    job->chapter = job->manga + a;
+    memcpy(job->chapter, chapter, b);
+    return job;
+}
 
 static void free_job(Job *job)
 {
@@ -334,6 +360,7 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
     bool ok = true;
     switch (job->kind) {
     case LOAD:
+    case LOAD_DOWNLOADS:
         break;
     case MARK:
         // Keeps the time: marking is not reading.
@@ -367,6 +394,16 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
     case DOWNLOADED:
         execute(db, "INSERT INTO chapter(manga, name, origin) VALUES(" MANGA ", ?3, nullif(?9, 0))"
                     " ON CONFLICT(manga, name) DO UPDATE SET origin = excluded.origin",
+                library, job);
+        execute(db, "DELETE FROM download WHERE manga = " MANGA " AND chapter = ?3", library, job);
+        break;
+    case ADD_DOWNLOAD:
+        execute(db, "INSERT OR REPLACE INTO download(manga, chapter, offer)"
+                    " VALUES(" MANGA ", ?3, ?9)",
+                library, job);
+        break;
+    case REMOVE_DOWNLOAD:
+        execute(db, "DELETE FROM download WHERE manga = " MANGA " AND (?3 = '' OR chapter = ?3)",
                 library, job);
         break;
     case SYNC:
@@ -494,6 +531,82 @@ static StoredManga read_manga(sqlite3 *db, const char *library, const Job *job)
     return manga;
 }
 
+static bool folder_exists(const char *library, const char *manga, const char *chapter)
+{
+    uint64_t size, modified;
+    char *folder = fs_join(library, manga);
+    char *path = folder && chapter ? fs_join(folder, chapter) : folder;
+    bool found = path && fs_stat(path, &size, &modified);
+    if (path != folder)
+        free(path);
+    free(folder);
+    return found;
+}
+
+static StoredDownloads read_downloads(sqlite3 *db, const char *library)
+{
+    StoredDownloads all = {0};
+    Job *none = new_job(LOAD_DOWNLOADS, "", "");
+    sqlite3_stmt *s = !none ? NULL : execute(db,
+        "SELECT manga.name, download.chapter, source.site, offer.url, offer.id FROM download"
+        " JOIN manga ON manga.id = download.manga JOIN library ON library.id = manga.library"
+        " JOIN offer ON offer.id = download.offer JOIN source ON source.id = offer.source"
+        " WHERE library.path = ?1 ORDER BY download.id", library, none);
+    bool more = s != NULL;
+    while (more && array_grow(&all.items, all.count, sizeof *all.items)) {
+        const char *texts[4];
+        bool ok = true;
+        for (int i = 0; i < 4; i++) {
+            const char *text = (const char *)sqlite3_column_text(s, i);
+            ok = (texts[i] = pool_text(&all.texts, text ? text : "")) != NULL && ok;
+        }
+        if (!ok)
+            break;
+        all.items[all.count++] = (StoredDownload){texts[0], texts[1], texts[2], texts[3],
+                                                  sqlite3_column_int64(s, 4)};
+        more = sqlite3_step(s) == SQLITE_ROW;
+    }
+    sqlite3_finalize(s);
+    free(none);
+
+    int kept = 0;
+    for (int i = 0; i < all.count; i++) {
+        const StoredDownload *d = &all.items[i];
+        // The user has deleted this manga, or the disk is not there. It must not come back.
+        if (!folder_exists(library, d->manga, NULL))
+            continue;
+        // Folders of chapters only appear once they are complete, so the program must have
+        // ended before it could take note of this one.
+        if (folder_exists(library, d->manga, d->chapter)) {
+            Job *job = new_job(DOWNLOADED, d->manga, d->chapter);
+            if (job) {
+                job->id = d->offer;
+                write_job(db, library, job);
+            }
+            free(job);
+            continue;
+        }
+        all.items[kept++] = *d;
+    }
+    all.count = kept;
+    if (!kept)
+        store_free_downloads(&all);
+    return all;
+}
+
+// Returns false if another window looks after the downloads of this library.
+static bool lock_downloads(const char *library, intptr_t *lock)
+{
+    char *folder = fs_data_dir(), *path = folder ? fs_join(folder, "downloads.lock") : NULL;
+    uint32_t number = 2166136261u; // different libraries do not get in each other's way
+    for (const char *c = library; *c; c++)
+        number = (number ^ (unsigned char)*c) * 16777619u;
+    bool ok = !path || fs_lock(path, number >> 2, lock);
+    free(path);
+    free(folder);
+    return ok;
+}
+
 THREAD_FUNCTION(database)
 {
     (void)arg;
@@ -501,6 +614,10 @@ THREAD_FUNCTION(database)
     char *full = fs_absolute(st.library);
     const char *library = full ? full : st.library;
     sqlite3 *db = open_database();
+    // A window that was just closed may need a moment to end.
+    enum { PAUSE = 20, TRIES = 3000 / PAUSE };
+    int tries = 0; // that are left to get at the downloads
+    intptr_t lock = -1;
 
     mutex_lock(&st.lock);
     for (;;) {
@@ -508,6 +625,26 @@ THREAD_FUNCTION(database)
         if (!job) {
             if (st.quit)
                 break;
+            if (tries > 0) {
+                tries--;
+                mutex_unlock(&st.lock);
+                StoredDownloads downloads = {0};
+                if (lock_downloads(library, &lock)) {
+                    tries = 0;
+                    downloads = read_downloads(db, library);
+                } else {
+                    thread_sleep(PAUSE);
+                }
+                bool any = downloads.count > 0;
+                mutex_lock(&st.lock);
+                store_free_downloads(&st.downloads);
+                st.downloads = downloads;
+                mutex_unlock(&st.lock);
+                if (any)
+                    plat_wake();
+                mutex_lock(&st.lock);
+                continue;
+            }
             condition_wait(&st.work, &st.lock);
             continue;
         }
@@ -518,6 +655,8 @@ THREAD_FUNCTION(database)
         StoredManga manga = {0};
         if (db && job->kind == LOAD)
             manga = read_manga(db, library, job);
+        else if (db && job->kind == LOAD_DOWNLOADS)
+            tries = TRIES; // once there is nothing else to do
         else if (db)
             write_job(db, library, job);
 
@@ -535,6 +674,7 @@ THREAD_FUNCTION(database)
     }
     mutex_unlock(&st.lock);
     sqlite3_close(db);
+    fs_unlock(lock);
     free(full);
     return 0;
 }
@@ -572,21 +712,9 @@ void store_stop(void)
     }
     st.last = NULL;
     discard_answer();
+    store_free_downloads(&st.downloads);
     free(st.library);
     st.library = NULL;
-}
-
-static Job *new_job(JobKind kind, const char *manga, const char *chapter)
-{
-    size_t a = strlen(manga) + 1, b = strlen(chapter) + 1;
-    Job *job = calloc(1, sizeof *job + a + b);
-    if (!job)
-        return NULL;
-    job->kind = kind;
-    memcpy(job->manga, manga, a);
-    job->chapter = job->manga + a;
-    memcpy(job->chapter, chapter, b);
-    return job;
 }
 
 static void add_job(Job *job)
@@ -727,6 +855,37 @@ void store_choose(const char *manga, const char *chapter, int64_t offer)
 void store_downloaded(const char *manga, const char *chapter, int64_t offer)
 {
     add_choice(DOWNLOADED, manga, chapter, offer);
+}
+
+void store_add_download(const char *manga, const char *chapter, int64_t offer)
+{
+    add_choice(ADD_DOWNLOAD, manga, chapter, offer);
+}
+
+void store_remove_download(const char *manga, const char *chapter)
+{
+    add_choice(REMOVE_DOWNLOAD, manga, chapter ? chapter : "", 0);
+}
+
+void store_load_downloads(void)
+{
+    add_choice(LOAD_DOWNLOADS, "", "", 0);
+}
+
+bool store_take_downloads(StoredDownloads *downloads)
+{
+    mutex_lock(&st.lock);
+    *downloads = st.downloads;
+    st.downloads = (StoredDownloads){0};
+    mutex_unlock(&st.lock);
+    return downloads->count > 0;
+}
+
+void store_free_downloads(StoredDownloads *downloads)
+{
+    free(downloads->items);
+    pool_free(downloads->texts);
+    *downloads = (StoredDownloads){0};
 }
 
 // Copies all of it, because the thread gets to it later.

@@ -9,6 +9,7 @@
 #include <windows.h>
 #else
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -402,6 +403,55 @@ bool fs_rename(const char *from, const char *to)
 {
     uint64_t size, modified;
     return !fs_stat(to, &size, &modified) && move(from, to);
+}
+
+// Where files cannot be locked at all, nobody has it.
+bool fs_lock(const char *path, uint32_t number, intptr_t *lock)
+{
+    *lock = -1;
+#ifdef _WIN32
+    wchar_t *wide = widen(path);
+    HANDLE file = !wide ? INVALID_HANDLE_VALUE
+                        : CreateFileW(wide, GENERIC_READ | GENERIC_WRITE,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                      OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(wide);
+    if (file == INVALID_HANDLE_VALUE)
+        return true;
+    OVERLAPPED where = {0};
+    where.Offset = number;
+    if (LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &where)) {
+        *lock = (intptr_t)file;
+        return true;
+    }
+    DWORD error = GetLastError();
+    CloseHandle(file);
+    return error != ERROR_LOCK_VIOLATION && error != ERROR_IO_PENDING;
+#else
+    int file = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (file < 0)
+        return true;
+    struct flock range = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = (off_t)number,
+                          .l_len = 1};
+    if (fcntl(file, F_SETLK, &range) == 0) {
+        *lock = file;
+        return true;
+    }
+    bool taken = errno == EACCES || errno == EAGAIN;
+    close(file);
+    return !taken;
+#endif
+}
+
+void fs_unlock(intptr_t lock)
+{
+    if (lock == -1)
+        return;
+#ifdef _WIN32
+    CloseHandle((HANDLE)lock);
+#else
+    close((int)lock);
+#endif
 }
 
 bool fs_make_safe(char *name)

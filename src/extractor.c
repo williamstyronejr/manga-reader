@@ -11,6 +11,9 @@ const int extractor_count = sizeof extractors / sizeof *extractors;
 
 const char out_of_memory[] = "There is not enough memory";
 const char was_stopped[] = "Stopped";
+static const char too_many[] = "The site wants us to come back later";
+static const char has_problem[] = "The site has a problem";
+static const char not_reached[] = "The site cannot be reached";
 
 enum { MAX_JSON = 64 << 20, MAX_WAIT = 90 }; // the latter in seconds
 
@@ -126,6 +129,12 @@ void make_paragraph(char *text, size_t limit)
     strcpy(to, "...");
 }
 
+bool error_is_temporary(const char *error)
+{
+    return error == was_stopped || error == too_many || error == has_problem ||
+           error == not_reached;
+}
+
 void session_wait(Session *session, int milliseconds)
 {
     uint64_t end = plat_now_ns() + (uint64_t)milliseconds * 1000000u;
@@ -172,12 +181,12 @@ const char *session_json(Session *session, Pace *pace, const char *url, JsonAnsw
         }
         free(got.data);
         if (got.status == 429) { // too many requests
-            error = "The site wants us to come back later";
+            error = too_many;
             if (got.wait > MAX_WAIT)
                 break;
             postpone(pace, got.wait ? got.wait + 1 : 5);
         } else if (got.status == 0 || got.status >= 500) {
-            error = got.status ? "The site has a problem" : "The site cannot be reached";
+            error = got.status ? has_problem : not_reached;
             postpone(pace, 1 << attempt);
         } else {
             return got.status == 404   ? "The site does not have this"

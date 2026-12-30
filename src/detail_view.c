@@ -46,15 +46,26 @@ void detail_view_reset(void)
     v.fade = 1; // usually the library has just shown the same cover
 }
 
+static void stop_download(const Book *book, const char *chapter) // NULL: all of them
+{
+    download_cancel(book->title, chapter);
+    store_remove_download(book->title, chapter);
+}
+
 static void download(const Book *book, int index)
 {
     const Chapter *chapter = &book->chapters[index];
     if (chapter->path || !chapter->offer)
         return;
+    DownloadState state = download_info(book->title, chapter->name).state;
+    if (state == DOWNLOAD_WAITING || state == DOWNLOAD_RUNNING)
+        return;
     const char *site = book->stored.sources[chapter->offer->source].site;
     if (download_chapter(book->title, chapter->name, site, chapter->offer->url,
-                         chapter->offer->id))
+                         chapter->offer->id)) {
+        store_add_download(book->title, chapter->name, chapter->offer->id);
         return;
+    }
     char text[160];
     snprintf(text, sizeof text, "Chapters cannot be downloaded from %.100s", site);
     ui_say(text, false);
@@ -141,7 +152,8 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
     DownloadInfo info = chapter->path ? (DownloadInfo){0}
                                       : download_info(book->title, chapter->name);
     bool loading = info.state == DOWNLOAD_WAITING || info.state == DOWNLOAD_RUNNING;
-    if (info.state == DOWNLOAD_FAILED) {
+    bool failed = info.state == DOWNLOAD_FAILED;
+    if (failed) {
         snprintf(text, sizeof text, "Failed, try again");
         color = 0xFFE88C8C;
     } else if (info.total > 0) {
@@ -164,14 +176,15 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
         float w = text_width("Mark as unread", size) + 24 * s;
         float x = right - w;
         if (ui_clicked(x, y, w, h)) {
-            if (loading)
-                download_cancel(book->title, chapter->name);
+            if (loading || failed)
+                stop_download(book, chapter->name);
             else
                 book_mark(index, !progress->read);
             ui.clicked = false; // or it would open the chapter
             plat_request_redraw(); // what is above has already been drawn
         }
-        const char *action = loading          ? "Stop"
+        const char *action = failed           ? "Stop trying"
+                             : loading        ? "Stop"
                              : progress->read ? "Mark as unread" : "Mark as read";
         bool hover = ui_hover(x, y, w, h);
         if (hover)
@@ -292,7 +305,7 @@ static float draw_buttons(DrawList *list, const Book *book, float left, float y,
         }
         if (ui_button(list, text, x, y)) {
             if (busy)
-                download_cancel(book->title, NULL);
+                stop_download(book, NULL);
             for (int i = 0; !busy && i < book->chapter_count; i++)
                 download(book, i);
             plat_request_redraw();
