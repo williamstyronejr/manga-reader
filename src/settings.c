@@ -21,6 +21,11 @@ static void parse(char *text)
 {
     for (char *line = strtok(text, "\r\n"); line; line = strtok(NULL, "\r\n")) {
         char name[32], value[32];
+        if (strncmp(line, "library ", 8) == 0) { // may have spaces in it
+            if (strlen(line + 8) < sizeof current.library)
+                strcpy(current.library, line + 8);
+            continue;
+        }
         if (sscanf(line, "%31s %31s", name, value) != 2)
             continue;
         if (strcmp(name, "direction") == 0)
@@ -63,11 +68,13 @@ void settings_set(Settings settings)
     set_language(settings.language);
     loaded = true;
     char *folder = fs_config_dir(), *path = folder ? fs_join(folder, "settings.txt") : NULL;
-    char text[128];
-    int size = snprintf(text, sizeof text, "view %s\ndirection %s\nlanguage %s\nerotica %s\n",
+    char text[512];
+    int size = snprintf(text, sizeof text, "view %s\ndirection %s\nlanguage %s\nerotica %s\n%s%s%s",
                         views[current.view],
                         current.right_to_left ? "right-to-left" : "left-to-right",
-                        current.language, current.erotica ? "show" : "hide");
+                        current.language, current.erotica ? "show" : "hide",
+                        current.library[0] ? "library " : "", current.library,
+                        current.library[0] ? "\n" : "");
     if (path) {
         fs_make_dirs(folder);
         if (!fs_write(path, text, (size_t)size))

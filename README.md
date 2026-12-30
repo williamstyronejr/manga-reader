@@ -10,7 +10,9 @@ tests have run so far, on machines without a GPU.
 
     manga-reader [library folder]
 
-The library folder is `Manga` in your home folder unless you name another. Each
+The library folder is `Manga` in your home folder. To use another, for example on a larger
+disk, press `S` in the library, or "Settings", and type or paste its path. The app
+remembers it; one named on the command line only counts until the app is closed. Each
 manga is a folder with chapter folders, or just pages, inside:
 
     Manga/
@@ -32,6 +34,10 @@ Close the app whenever you like: what is still to be downloaded goes on the next
 runs. So do chapters that failed because the site could not be reached. With two windows
 open, only the first does that.
 
+Choosing another library folder moves no files. To take your manga along, move the folder
+yourself first and choose it after that: what you have read, sources and choices are kept.
+Downloads that are not finished wait until their folder is chosen again.
+
 Manga that MangaDex rates as erotica are left out of the results. The button at the top
 right of the search shows them, and the app remembers that.
 
@@ -49,7 +55,7 @@ the back button of the mouse go back.
 | `1` `2` `3` | | single page, dual pages, or one long strip |
 | `D` | | direction: left to right, or right to left |
 | `F`, Ctrl+F | library: search | |
-| `S` | chapters: choose the source, or find one | dual pages: move on by one, if the wrong two are together |
+| `S` | library: settings; chapters: choose the source, or find one | dual pages: move on by one, if the wrong two are together |
 | `L` | choose the language | |
 | F5 | look for changes; for a manga, also on its websites | |
 | Ctrl+V | add the manga whose address was copied | |
@@ -137,6 +143,7 @@ CPU. `--cpu` forces that.
 | `src/detail_view.c` | The screen with the chapters of a manga |
 | `src/reader_view.c` | The screen that shows pages |
 | `src/search_view.c` | The search screen |
+| `src/settings_view.c` | The settings screen |
 | `src/textbox.c` | One line of text to type in |
 | `src/ui.c` | What the screens share: colors, animation, scrolling, menus |
 | `src/library.c` | Finds manga and loads covers on background threads |
@@ -179,8 +186,10 @@ To move a system to Vulkan, Metal or Direct3D, add a renderer next to
 | Covers, safe to delete | `~/.cache/manga-reader` | `~/Library/Caches/manga-reader` | `%LOCALAPPDATA%\manga-reader\cache` |
 
 Progress belongs to the names of folders, so it is lost when a manga or a chapter is
-renamed. The layout of the database is at the top of `src/store.c`, together with
-the rules for changing it.
+renamed. The library folder itself can be moved or renamed: a library that is not known
+yet takes over from one whose folder is gone, if it has most of the same manga. The
+layout of the database is at the top of `src/store.c`, together with the rules for
+changing it.
 
 ## Adding a website
 

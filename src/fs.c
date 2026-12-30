@@ -484,13 +484,59 @@ static char *join_and_free(char *folder, const char *name)
     return out;
 }
 
-char *fs_default_library(void)
+static char *home_folder(void)
 {
 #ifdef _WIN32
-    return join_and_free(ENV_PATH("USERPROFILE"), "Manga");
+    return ENV_PATH("USERPROFILE");
 #else
-    return join_and_free(ENV_PATH("HOME"), "Manga");
+    return ENV_PATH("HOME");
 #endif
+}
+
+char *fs_typed_folder(const char *typed)
+{
+    char *path = copy(typed + strspn(typed, " "));
+    if (!path)
+        return NULL;
+    size_t length = strlen(path);
+    while (length > 0 && path[length - 1] == ' ')
+        length--;
+    if (length > 1 && strchr("\"'", path[0]) && path[length - 1] == path[0]) {
+        length -= 2;
+        memmove(path, path + 1, length);
+    }
+    path[length] = 0;
+    if (path[0] == '~' && (!path[1] || path[1] == '/' || path[1] == '\\')) {
+        char *full = join_and_free(home_folder(), path + 1 + (path[1] != 0));
+        free(path);
+        if (!full)
+            return NULL;
+        path = full;
+        length = strlen(path);
+    }
+    size_t root = 1; // the part that is not a folder inside another one
+#ifdef _WIN32
+    for (char *p = path; *p; p++)
+        if (*p == '\\')
+            *p = '/';
+    bool drive = lower(path[0]) >= 'a' && lower(path[0]) <= 'z' && path[1] == ':' && path[2] == '/';
+    bool whole = drive || (path[0] == '/' && path[1] == '/' && path[2]);
+    root = drive ? 3 : 2;
+#else
+    bool whole = path[0] == '/';
+#endif
+    if (!whole) {
+        free(path);
+        return NULL;
+    }
+    while (length > root && path[length - 1] == '/')
+        path[--length] = 0;
+    return path;
+}
+
+char *fs_default_library(void)
+{
+    return join_and_free(home_folder(), "Manga");
 }
 
 char *fs_cache_dir(void)
