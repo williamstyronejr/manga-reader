@@ -836,7 +836,7 @@ void reader_view_event(const Event *event)
         v.pressed = false;
         break;
     case EVENT_SCROLL:
-        if (event->zoom)
+        if (event->control)
             zoom(powf(1.2f, -event->amount / 120), ui.pointer_x, ui.pointer_y);
         else if (event->smooth)
             scroll_smoothly(event->amount);

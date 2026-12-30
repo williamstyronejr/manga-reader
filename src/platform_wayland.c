@@ -8,6 +8,7 @@
 #include "render_cpu.h"
 #include "render_gl.h"
 #include "wayland_shm.h"
+#include "wayland_text.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -37,6 +38,9 @@ enum {
     MAIN_BUTTON = 0x110, // BTN_LEFT in linux/input-event-codes.h
     SIDE_BUTTON = 0x113, // BTN_SIDE and BTN_BACK: mice differ in what they send
     BACK_BUTTON = 0x116,
+    KEY_CODE_A = 30,
+    KEY_CODE_D = 32,
+    KEY_CODE_F = 33,
     KEY_CODE_V = 47,
     MAX_PASTE = 64 * 1024,
     CONTROL = 4          // bit for Ctrl, the same in every keyboard layout
@@ -89,8 +93,7 @@ static struct {
     } pending; // what the current pointer frame has brought so far
 
     bool control; // whether Ctrl is held down
-    Key held;     // key to repeat, or KEY_NONE
-    uint32_t held_code;
+    uint32_t held; // code of the key to repeat, or 0
     uint64_t repeat_at;                  // ns
     uint64_t repeat_delay, repeat_every; // ns; every is 0 if switched off
 
@@ -459,10 +462,10 @@ static void on_pointer_frame(void *data, struct wl_pointer *pointer)
         plat_event((Event){.type = EVENT_KEY, .key = KEY_BACK});
     if (p.wheel && p.steps)
         plat_event((Event){.type = EVENT_SCROLL, .amount = (float)(p.steps * WHEEL_STEP),
-                           .zoom = w.control});
+                           .control = w.control});
     else if (p.scroll != 0)
         plat_event((Event){.type = EVENT_SCROLL, .amount = p.scroll, .smooth = !p.wheel,
-                           .zoom = w.control});
+                           .control = w.control});
 }
 
 static const struct wl_pointer_listener pointer_listener = {
@@ -478,7 +481,8 @@ static const struct wl_pointer_listener pointer_listener = {
 };
 
 // Codes from linux/input-event-codes.h. These keys mean the same in every
-// keyboard layout, so the layout does not have to be loaded.
+// keyboard layout, so the layout does not have to be loaded before something is
+// typed.
 static Key translate_key(uint32_t code)
 {
     switch (code) {
@@ -491,8 +495,10 @@ static Key translate_key(uint32_t code)
     case 109: return KEY_PAGE_DOWN;
     case 102: return KEY_HOME;
     case 107: return KEY_END;
+    case 96: // on the number pad
     case 28: return KEY_ENTER;
-    case 14: // backspace
+    case 14: return KEY_BACKSPACE;
+    case 111: return KEY_DELETE;
     case 1: return KEY_BACK;
     case 63: return KEY_F5;
     // These are places on the keyboard, named after the US layout. For zooming,
@@ -500,7 +506,9 @@ static Key translate_key(uint32_t code)
     case 2: return KEY_1;
     case 3: return KEY_2;
     case 4: return KEY_3;
-    case 32: return KEY_D;
+    case KEY_CODE_A: return KEY_A;
+    case KEY_CODE_D: return KEY_D;
+    case KEY_CODE_F: return KEY_F;
     case 38: return KEY_L;
     case 19: return KEY_R;
     case 31: return KEY_S;
@@ -517,8 +525,11 @@ static Key translate_key(uint32_t code)
 static void on_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int32_t fd,
                       uint32_t size)
 {
-    (void)data, (void)keyboard, (void)format, (void)size;
-    close(fd);
+    (void)data, (void)keyboard;
+    if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1)
+        wayland_text_keymap(fd, size);
+    else
+        close(fd);
 }
 
 static void on_keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
@@ -531,8 +542,42 @@ static void on_keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t
                               struct wl_surface *surface)
 {
     (void)data, (void)keyboard, (void)serial, (void)surface;
-    w.held = KEY_NONE;
+    w.held = 0;
     w.control = false;
+    wayland_text_modifiers(0, 0, 0, 0); // sent again when we get the keyboard back
+}
+
+// Returns whether the key does anything.
+static bool press_key(uint32_t code, bool repeated)
+{
+    if (plat.text_input && !w.control) {
+        char text[64];
+        if (wayland_text_type(code, text, sizeof text)) {
+            if (text[0])
+                plat_event((Event){.type = EVENT_TEXT, .text = text});
+            return true;
+        }
+    }
+    if (w.control) { // go by the letter that is on the key
+        static const struct {
+            char letter;
+            uint32_t code;
+        } letters[] = {{'a', KEY_CODE_A}, {'d', KEY_CODE_D}, {'f', KEY_CODE_F}, {'v', KEY_CODE_V}};
+        char letter = wayland_text_letter(code);
+        uint32_t place = code;
+        for (size_t i = 0; letter && i < sizeof letters / sizeof *letters; i++)
+            if (letters[i].code == place)
+                code = 0; // unless that letter really is there
+        for (size_t i = 0; letter && i < sizeof letters / sizeof *letters; i++)
+            if (letters[i].letter == letter)
+                code = letters[i].code;
+        if (code == KEY_CODE_V && !repeated)
+            plat_paste();
+    }
+    Key key = translate_key(code);
+    if (key)
+        plat_event((Event){.type = EVENT_KEY, .key = key, .control = w.control});
+    return key != KEY_NONE;
 }
 
 static void on_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time,
@@ -540,25 +585,23 @@ static void on_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, ui
 {
     (void)data, (void)keyboard, (void)serial, (void)time;
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED) {
-        if (code == w.held_code)
-            w.held = KEY_NONE;
+        if (code == w.held)
+            w.held = 0;
         return;
     }
-    if (code == KEY_CODE_V && w.control)
-        plat_paste();
-    w.held = translate_key(code);
-    w.held_code = code;
+    bool text_input = plat.text_input;
     w.repeat_at = plat_now_ns() + w.repeat_delay;
-    if (w.held)
-        plat_event((Event){.type = EVENT_KEY, .key = w.held});
+    w.held = press_key(code, false) ? code : 0;
+    if (plat.text_input != text_input)
+        w.held = 0; // it would mean something else now
 }
 
 static void on_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial,
                          uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
 {
     (void)data, (void)keyboard, (void)serial;
-    (void)latched, (void)locked, (void)group;
     w.control = depressed & CONTROL;
+    wayland_text_modifiers(depressed, latched, locked, group);
 }
 
 static void on_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay)
@@ -585,7 +628,8 @@ static int repeat_key(void)
         return -1;
     uint64_t now = plat_now_ns();
     if (now >= w.repeat_at) {
-        plat_event((Event){.type = EVENT_KEY, .key = w.held});
+        if (!press_key(w.held, true))
+            w.held = 0;
         // After a hiccup, carry on from now instead of catching up.
         w.repeat_at = now + w.repeat_every;
     }
@@ -732,7 +776,7 @@ static void on_seat_capabilities(void *data, struct wl_seat *seat, uint32_t capa
     } else if (!has_keyboard && w.keyboard) {
         wl_keyboard_release(w.keyboard);
         w.keyboard = NULL;
-        w.held = KEY_NONE;
+        w.held = 0;
     }
 }
 
@@ -931,6 +975,7 @@ bool wayland_run(int *exit_code)
 
     plat_set_poke(NULL);
     end_paste();
+    wayland_text_close();
     close(w.wake[0]);
     close(w.wake[1]);
 

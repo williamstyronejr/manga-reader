@@ -255,9 +255,14 @@ static float draw_tags(DrawList *list, const Book *book, float left, float y, fl
 static float draw_buttons(DrawList *list, const Book *book, float left, float y, float room)
 {
     memset(v.buttons, 0, sizeof v.buttons);
-    if (!book->listed || book->stored.source_count == 0)
+    if (!book->listed)
         return 0;
     float s = list->scale, h = roundf(MENU_BUTTON * s), gap = roundf(8 * s), x = left, top = y;
+    if (book->stored.source_count == 0) { // only has what is on disk
+        if (ui_button(list, "Find more chapters", x, y))
+            app_show_search(book->title, true);
+        return h + 2 * gap;
+    }
     const char *const labels[] = {"Language", "Source"};
     const char *const values[] = {language_name(book->language),
                                   book->stored.sources[book->source].site};
@@ -319,8 +324,10 @@ static void draw_menu(DrawList *list, const Book *book)
         for (int i = 0; i < stored->source_count && count < MAX_ITEMS; i++, count++)
             items[count] = (MenuItem){.text = stored->sources[i].site,
                                       .checked = i == book->source};
-        if (count < MAX_ITEMS)
+        if (count < MAX_ITEMS - 1) {
+            items[count++] = (MenuItem){.text = "Search for another"};
             items[count++] = (MenuItem){.text = "Add from copied link"};
+        }
     } else {
         // Marked as chosen only if the user did that.
         bool any = false;
@@ -337,8 +344,11 @@ static void draw_menu(DrawList *list, const Book *book)
     int chosen = ui_menu(list, items, count);
     if (chosen < 0)
         return;
-    if (v.menu == MENU_SOURCE && chosen == stored->source_count) {
-        app_paste(true);
+    if (v.menu == MENU_SOURCE && chosen >= stored->source_count) {
+        if (chosen == stored->source_count)
+            app_show_search(book->title, true);
+        else
+            app_paste(true);
         return;
     }
     if (v.menu != MENU_CHAPTER)
@@ -413,15 +423,17 @@ void detail_view_draw(DrawList *list, float dt)
     // In a wide window only the right column moves.
     float still = wide ? 0 : offset;
     float back_x = (MARGIN - 10) * s, back_y = 22 * s - still, back_h = 34 * s;
-    float back_w = text_width("\xE2\x86\x90  Library", 14 * s) + 20 * s;
+    char back_text[40];
+    snprintf(back_text, sizeof back_text, "\xE2\x86\x90  %s", app_manga_is_from());
+    float back_w = text_width(back_text, 14 * s) + 20 * s;
     bool back = ui_hover(back_x, back_y, back_w, back_h);
     if (back)
         draw_quad(list, (Quad){.x = back_x, .y = back_y, .w = back_w, .h = back_h,
                                .radius = 8 * s, .color = CARD});
-    text_draw(list, "\xE2\x86\x90  Library", back_x + 10 * s, ui_baseline(back_y, back_h, 14 * s),
+    text_draw(list, back_text, back_x + 10 * s, ui_baseline(back_y, back_h, 14 * s),
               14 * s, back ? TEXT_BRIGHT : TEXT_NORMAL, 0);
     if (ui_clicked(back_x, back_y, back_w, back_h)) {
-        app_show_library();
+        app_leave_manga();
         return;
     }
 
@@ -550,6 +562,11 @@ void detail_view_event(const Event *event)
     case KEY_S: {
         Menu menu = event->key == KEY_L ? MENU_LANGUAGE : MENU_SOURCE;
         const Quad *button = &v.buttons[menu];
+        const Book *book = book_update();
+        if (menu == MENU_SOURCE && book->listed && book->stored.source_count == 0) {
+            app_show_search(book->title, true);
+            break;
+        }
         if (button->w > 0 && button->y >= 0) {
             v.menu = menu;
             ui_menu_open(button->x, button->y, button->w, button->h);
@@ -563,7 +580,7 @@ void detail_view_event(const Event *event)
         break;
     }
     case KEY_BACK:
-        app_show_library();
+        app_leave_manga();
         break;
     case KEY_F5:
         app_refresh();

@@ -73,6 +73,11 @@ void plat_paste(void)
     plat.paste = true;
 }
 
+void plat_text_input(bool on)
+{
+    plat.text_input = on;
+}
+
 void plat_quit(void)
 {
     plat.quit = true;

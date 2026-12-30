@@ -65,9 +65,12 @@ set(app_sources
   src/pool.c
   src/reader_view.c
   src/render_cpu.c
+  src/search.c
+  src/search_view.c
   src/settings.c
   src/store.c
   src/text.c
+  src/textbox.c
   src/ui.c
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
@@ -125,6 +128,8 @@ else()
   find_package(PkgConfig REQUIRED)
   # EGL is only needed for its headers; the library is loaded at runtime.
   pkg_check_modules(EGL REQUIRED egl)
+  # The same goes for the one that knows keyboard layouts.
+  pkg_check_modules(XKBCOMMON REQUIRED xkbcommon)
   pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client wayland-egl)
   pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
   pkg_get_variable(WAYLAND_SCANNER wayland-scanner wayland_scanner)
@@ -153,11 +158,12 @@ else()
   endforeach()
 
   target_sources(manga-reader PRIVATE
-    src/platform_wayland.c src/present_unix.c src/wayland_shm.c)
+    src/platform_wayland.c src/present_unix.c src/wayland_shm.c src/wayland_text.c)
   target_compile_definitions(manga-reader PRIVATE HAVE_WAYLAND_BACKEND
     # GLFW 3.5 exports a symbol of this name too; rename ours.
     wp_fractional_scale_manager_v1_interface=app_fractional_scale_manager_v1_interface)
-  target_include_directories(manga-reader PRIVATE ${protocol_dir} ${EGL_INCLUDE_DIRS})
+  target_include_directories(manga-reader PRIVATE ${protocol_dir} ${EGL_INCLUDE_DIRS}
+    ${XKBCOMMON_INCLUDE_DIRS})
   target_link_libraries(manga-reader PRIVATE PkgConfig::WAYLAND ${CMAKE_DL_LIBS})
 endif()
 if(UNIX)

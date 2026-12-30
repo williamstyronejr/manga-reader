@@ -12,7 +12,10 @@
 #include "../src/picture.h"
 #include "../src/settings.h"
 #include "../src/render_cpu.h"
+#include "../src/search.h"
 #include "../src/store.h"
+#include "../src/textbox.h"
+#include "../src/text.h"
 #include "../src/thread.h"
 #include "../src/ui.h"
 
@@ -41,7 +44,7 @@
 // ---------------------------------------------------------------- Stand-in platform
 
 static Mutex wake_lock = MUTEX_INIT;
-static bool woken, redraw;
+static bool woken, redraw, typing;
 static uint64_t fake_time = 1;
 static int pastes;
 
@@ -53,6 +56,7 @@ void plat_wake(void)
 }
 void plat_request_redraw(void) { redraw = true; }
 void plat_paste(void) { pastes++; }
+void plat_text_input(bool on) { typing = on; }
 uint64_t plat_now_ns(void)
 {
     mutex_lock(&wake_lock);
@@ -76,8 +80,15 @@ static struct {
     int broken_page; // the server does not have this one; -1: it has them all
     bool more;       // one more chapter than before
     bool slow;       // pages never come
-    int pages, asked, reports; // counted
+    int pages, asked, reports, searches; // counted
 } web = {.lock = MUTEX_INIT, .broken_page = -1};
+
+#define WEB(change)                                                                       \
+    do {                                                                                  \
+        mutex_lock(&web.lock);                                                            \
+        change;                                                                           \
+        mutex_unlock(&web.lock);                                                          \
+    } while (0)
 
 struct Http {
     int nothing;
@@ -126,6 +137,43 @@ static HttpAnswer page_picture(int page)
     for (int i = 0; i < W * H * 3; i++)
         bmp[54 + i] = (unsigned char)(colors[page % 3] >> i % 3 * 8);
     return answer(200, bmp, SIZE);
+}
+
+// 25 of them for "many", in two pages, of which the second repeats one; the usual one
+// and one with little known about it for "new adv"; else nothing.
+static HttpAnswer find_answer(int skip, const char *words)
+{
+    WEB(web.searches++);
+    CHECK(strstr(words, "&includes%5B%5D=cover_art&includes%5B%5D=author"));
+    char text[12000] = "{\"data\":[";
+    bool many = strncmp(words, "many&", 5) == 0;
+    int total = many ? 25 : strncmp(words, "new%20adv&", 10) == 0 ? 2 : 0;
+    int first = skip ? skip - 1 : 0, last = skip + 20 < total ? skip + 20 : total;
+    for (int i = first; i < last; i++) {
+        size_t used = strlen(text);
+        const char *comma = i > first ? "," : "";
+        if (many)
+            snprintf(text + used, sizeof text - used,
+                     "%s{\"id\":\"000000%02d-0000-4000-8000-00000000000b\",\"attributes\":{"
+                     "\"title\":{\"en\":\"Many %d\"}},\"relationships\":[]}", comma, i, i);
+        else if (i == 0)
+            snprintf(text + used, sizeof text - used,
+                     "{\"id\":\"" UUID(1) "\",\"attributes\":{\"title\":{\"en\":\"New Adventure\"},"
+                     "\"altTitles\":[{\"en\":\"Other\"}],\"description\":{\"en\":\"A **bold**\\n\\n"
+                     "[tale](https://x.example).\\n---\\nLinks\"},\"status\":\"hiatus\",\"year\":1999,"
+                     "\"availableTranslatedLanguages\":[\"fr\",\"en\"]},\"relationships\":["
+                     "{\"type\":\"author\",\"attributes\":{\"name\":\"Ann (\xE9\x80\xB2)\"}},"
+                     "{\"type\":\"author\",\"attributes\":{\"name\":\"Bob (Circle)\"}},"
+                     "{\"type\":\"cover_art\",\"attributes\":{\"fileName\":\"c.png\"}}]}");
+        else
+            snprintf(text + used, sizeof text - used,
+                     "%s{\"id\":\"" UUID(2) "\",\"attributes\":{\"title\":{\"ja-ro\":\"Shin\"},"
+                     "\"altTitles\":[{\"ja\":\"x\"},{\"en\":\"A new kind of ADVENTURE\"}],"
+                     "\"description\":{\"ja\":\"y\"},\"status\":null,\"year\":null}}", comma);
+    }
+    size_t used = strlen(text);
+    snprintf(text + used, sizeof text - used, "],\"total\":%d}", total);
+    return answer_text(text);
 }
 
 HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limit,
@@ -177,6 +225,9 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
     if (strncmp(path, server, sizeof server - 1) == 0)
         return answer_text("{\"result\":\"ok\",\"baseUrl\":\"https:\\/\\/node.example\",\"chapter\":"
                            "{\"hash\":\"hash\",\"data\":[\"1-a.png\",\"2-b.png\",\"3-c.png\"]}}");
+    static const char find[] = "/manga?limit=20&offset=";
+    if (strncmp(path, find, sizeof find - 1) == 0)
+        return find_answer(atoi(path + sizeof find - 1), strstr(path, "&title=") + 7);
     int id = atoi(path + 7);
     if (!strstr(path, "/feed?")) {
         // 1: a usual one; 2: every volume starts with chapter 1; 3: with a bad title.
@@ -219,16 +270,9 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
     return a;
 }
 
-#define WEB(change)                                                                       \
-    do {                                                                                  \
-        mutex_lock(&web.lock);                                                            \
-        change;                                                                           \
-        mutex_unlock(&web.lock);                                                          \
-    } while (0)
-
 // ---------------------------------------------------------------- Helpers
 
-enum { WIDTH = 900, HEIGHT = 700 };
+enum { WIDTH = 900, HEIGHT = 700, FIRST_ROW = 224 }; // of the chapters, without a source
 static uint32_t pixels[WIDTH * HEIGHT];
 static DrawList list;
 
@@ -304,7 +348,7 @@ static void click_at(float x, float y)
 
 static void scroll(float amount, bool smooth, bool zoom)
 {
-    app_event(&(Event){.type = EVENT_SCROLL, .amount = amount, .smooth = smooth, .zoom = zoom});
+    app_event(&(Event){.type = EVENT_SCROLL, .amount = amount, .smooth = smooth, .control = zoom});
 }
 
 // The color at a point of the last frame.
@@ -659,9 +703,9 @@ static void test_progress(void)
     CHECK(!book->chapters[2].progress.read);
     press(KEY_R);
     CHECK(book->chapters[2].progress.read && book->chapters[2].progress.page == 0);
-    app_event(&(Event){.type = EVENT_POINTER, .x = WIDTH - 60, .y = 178});
+    app_event(&(Event){.type = EVENT_POINTER, .x = WIDTH - 60, .y = FIRST_ROW});
     draw();
-    click_at(WIDTH - 60, 178);
+    click_at(WIDTH - 60, FIRST_ROW);
     settle();
     CHECK(book->reading == -1 && !book->chapters[0].progress.read);
     app_event(&(Event){.type = EVENT_POINTER_LEFT});
@@ -748,8 +792,11 @@ static void test_sources(void)
     app_show_manga("B 2");
     settle();
     CHECK(book->stored.source_count == 0 && book->source == -1 && book->chapter_count == 2);
-    press(KEY_S); // nothing to choose from
-    CHECK(!ui_menu_is_open());
+    press(KEY_S); // nothing to choose from, so it looks for a source
+    CHECK(!ui_menu_is_open() && typing);
+    press(KEY_BACK);
+    settle();
+    CHECK(book->title && !typing);
     // From the old database.
     CHECK(book->chapters[0].progress.page == 1 && book->chapters[0].progress.last_read == 1234);
     CHECK(book->chapters[1].progress.read);
@@ -973,6 +1020,285 @@ static bool exists(const char *folder, const char *name)
 {
     uint64_t size, modified;
     return fs_stat(inside(folder, name), &size, &modified);
+}
+
+static void type(const char *text)
+{
+    CHECK(typing);
+    app_event(&(Event){.type = EVENT_TEXT, .text = text});
+}
+
+static void key_to(TextBox *box, Key key, bool control)
+{
+    textbox_event(box, &(Event){.type = EVENT_KEY, .key = key, .control = control});
+}
+
+static void test_textbox(void)
+{
+    TextBox box = {0};
+    const Event e = {.type = EVENT_TEXT, .text = "\xC3\xA9"}; // two bytes
+    CHECK(textbox_event(&box, &e) && textbox_event(&box, &e));
+    key_to(&box, KEY_LEFT, false);
+    CHECK(box.cursor == 2);
+    CHECK(textbox_event(&box, &(Event){.type = EVENT_TEXT, .text = "x"}));
+    CHECK(strcmp(box.text, "\xC3\xA9x\xC3\xA9") == 0 && box.cursor == 3);
+    key_to(&box, KEY_DELETE, false);
+    key_to(&box, KEY_DELETE, false); // nothing is left there
+    key_to(&box, KEY_BACKSPACE, false);
+    CHECK(strcmp(box.text, "\xC3\xA9") == 0 && box.cursor == 2);
+    key_to(&box, KEY_HOME, false);
+    key_to(&box, KEY_BACKSPACE, false);
+    CHECK(strcmp(box.text, "\xC3\xA9") == 0 && box.cursor == 0);
+
+    // Pasting: one line, without the space around it.
+    textbox_set(&box, "");
+    textbox_event(&box, &(Event){.type = EVENT_PASTE, .text = "\n one  two\nthree\r\n"});
+    CHECK(strcmp(box.text, "one  two three") == 0);
+    key_to(&box, KEY_BACKSPACE, true);
+    CHECK(strcmp(box.text, "one  two ") == 0);
+    key_to(&box, KEY_LEFT, true);
+    CHECK(box.cursor == 5);
+    key_to(&box, KEY_LEFT, true);
+    CHECK(box.cursor == 0);
+    key_to(&box, KEY_RIGHT, true);
+    CHECK(box.cursor == 5);
+    key_to(&box, KEY_A, true); // typing replaces everything
+    CHECK(box.all);
+    textbox_event(&box, &(Event){.type = EVENT_TEXT, .text = "z"});
+    CHECK(strcmp(box.text, "z") == 0 && !box.all && box.cursor == 1);
+    key_to(&box, KEY_A, true);
+    key_to(&box, KEY_BACKSPACE, false);
+    CHECK(!box.text[0] && !textbox_event(&box, &(Event){.type = EVENT_KEY, .key = KEY_UP}));
+
+    // More than there is room for ends with a whole letter.
+    for (int i = 0; i < 300; i++)
+        textbox_event(&box, &e);
+    CHECK(strlen(box.text) == 254 && box.cursor == 254);
+    char large[1000];
+    for (int i = 0; i < 999; i++)
+        large[i] = "\xE9\x80\xB2"[i % 3];
+    large[999] = 0;
+    textbox_set(&box, large);
+    CHECK(strlen(box.text) == 255);
+    for (int width = 1; width < 300; width += 37) { // whatever the size and the place
+        list.count = 0;
+        list.scale = 1;
+        key_to(&box, width % 2 ? KEY_HOME : KEY_END, false);
+        textbox_draw(&list, &box, "hint", 0, 0, (float)width, 44);
+    }
+}
+
+static void test_words(void)
+{
+    CHECK(contains_words("Attack on Titan", "titan  ATT") && !contains_words("Attack", "attacks"));
+    CHECK(contains_words("aab", "ab") && contains_words("x", " ") && !contains_words("", "x"));
+    Pool *pool = NULL;
+    CHECK(strcmp(encode_words(&pool, "a b&c=\xC3\xA9"), "a%20b%26c%3D%C3%A9") == 0);
+    pool_free(pool);
+    static const char *const texts[][2] = {
+        {"", ""}, {" \n\n ", ""}, {"[a](b) [c] [d", "a c d"}, {"[a](b", "a(b"},
+        {"one two three four five", "one two three..."}, {"\xE9\x80\xB2\xE9\x80\xB2\xE9\x80\xB2"
+         "\xE9\x80\xB2\xE9\x80\xB2\xE9\x80\xB2", "\xE9\x80\xB2\xE9\x80\xB2\xE9\x80\xB2"
+         "\xE9\x80\xB2\xE9\x80\xB2..."}};
+    for (size_t i = 0; i < sizeof texts / sizeof *texts; i++) {
+        char text[100];
+        strcpy(text, texts[i][0]);
+        make_paragraph(text, 16);
+        CHECK(strcmp(text, texts[i][1]) == 0);
+    }
+    CHECK(text_fit("one two three", 14, 1e6f, true) == 13 && text_fit("a\nb", 14, 99, true) == 1);
+    CHECK(text_fit("one two three", 14, text_width("one two t", 14), true) == 7);
+    CHECK(text_is_known("Bakuman\xE3\x80\x82 \xEF\xBC\xA1") && !text_is_known("\xE9\x80\xB2"));
+    CHECK(text_fit("one", 14, 1, true) == 0 && text_fit("one two", 14, 1e6f, false) == 7);
+}
+
+// Starts and ends in the library, which has nothing that is on the site.
+static void test_search(const char *books)
+{
+    Book *book = book_update();
+    CHECK(!typing);
+    press(KEY_F);
+    press(KEY_BACKSPACE); // what was typed before, all of which is selected
+    settle();
+    const Search *search = search_update();
+    const int before = counted(&web.searches);
+    CHECK(typing && search->state == SEARCH_NONE);
+
+    // One letter is only looked for in the library; more, once there is a pause.
+    type("b");
+    settle();
+    CHECK(counted(&web.searches) == before);
+    press(KEY_DOWN);
+    press(KEY_ENTER); // the first match
+    settle();
+    CHECK(book->title && strcmp(book->title, "A book") == 0 && !typing);
+    press(KEY_BACK); // back to the search, with everything selected
+    settle();
+    CHECK(!book->title && typing);
+    type("n");
+    draw();
+    type("ew");
+    draw();
+    type(" adv");
+    CHECK(counted(&web.searches) == before);
+    WAIT_FOR(search->state == SEARCH_DONE)
+    CHECK(counted(&web.searches) == before + 1 && search->count == 2 && !search->more);
+    const FoundEntry *a = &search->results[0].about, *b = &search->results[1].about;
+    CHECK(strcmp(a->title, "New Adventure") == 0 && strcmp(a->url, LINK(1)) == 0);
+    CHECK(!a->other_title[0] && strcmp(a->authors, "Ann, Bob (Circle)") == 0);
+    CHECK(strcmp(a->about, "A bold tale.") == 0 && strcmp(a->status, "On hiatus") == 0);
+    CHECK(a->year == 1999 && a->in_language && strstr(a->cover, ".256.jpg"));
+    CHECK(strcmp(b->title, "Shin") == 0 && !b->in_language && !b->cover && b->year == 0);
+    CHECK(strcmp(b->other_title, "A new kind of ADVENTURE") == 0 && !b->about[0]);
+    WAIT_FOR(search->results[0].cover.width)
+    settle();
+    CHECK(on_screen(0x00C000)); // the cover
+
+    // The same words again ask nobody.
+    press(KEY_BACKSPACE);
+    draw();
+    type("v");
+    settle();
+    CHECK(counted(&web.searches) == before + 1);
+
+    // Adding needs the button, or Enter. Then it opens.
+    press(KEY_ENTER); // nothing is selected
+    press(KEY_DOWN);
+    settle();
+    CHECK(!exists(books, "New Adventure"));
+    press(KEY_ENTER);
+    draw();
+    CHECK(download_is_asking(LINK(1)));
+    WAIT_FOR(book->title)
+    settle();
+    CHECK(strcmp(book->title, "New Adventure") == 0 && book->chapter_count == 7);
+    // With the source that was linked to this name before.
+    CHECK(!download_is_asking(LINK(1)));
+    press(KEY_BACKSPACE); // the same as Escape where there is no text box
+    settle();
+    CHECK(typing && !book->title && search->count == 2);
+
+    // Now it is there twice, and both only open it.
+    int asked = counted(&web.asked);
+    for (int i = 1; i <= 2; i++) {
+        for (int k = 0; k < i; k++)
+            press(KEY_DOWN);
+        settle();
+        press(KEY_ENTER);
+        settle();
+        CHECK(book->title && strcmp(book->title, "New Adventure") == 0);
+        press(KEY_BACK);
+        settle();
+    }
+    CHECK(counted(&web.asked) == asked);
+
+    // Whoever goes on typing is not taken elsewhere.
+    for (int i = 0; i < 3; i++)
+        press(KEY_DOWN);
+    draw();
+    press(KEY_ENTER); // "Volumes"
+    draw();
+    type("many");
+    WAIT_FOR(exists(books, "Volumes"))
+    WAIT_FOR(library_find("Volumes"))
+    settle();
+    CHECK(typing && !book->title);
+
+    // More results come when the end is near, without what is there already.
+    WAIT_FOR(search->state == SEARCH_DONE)
+    CHECK(search->count == 20 && search->more);
+    for (int i = 0; i < 22; i++) {
+        press(KEY_DOWN);
+        draw();
+    }
+    WAIT_FOR(search->count == 25)
+    CHECK(!search->more);
+    settle();
+    for (int i = 0; i < 25; i++) {
+        char title[20];
+        snprintf(title, sizeof title, "Many %d", i);
+        CHECK(strcmp(search->results[i].about.title, title) == 0);
+    }
+
+    // Typing on while the site is busy: only the last words count.
+    WEB(web.busy = 1);
+    app_event(&(Event){.type = EVENT_KEY, .key = KEY_A, .control = true});
+    type("nothing at all");
+    int searches = counted(&web.searches);
+    for (int i = 0; i < 30; i++)
+        draw();
+    CHECK(search->state == SEARCH_RUNNING && search->count == 25); // still there
+    app_event(&(Event){.type = EVENT_KEY, .key = KEY_A, .control = true});
+    type("new adv");
+    WAIT_FOR(search->state == SEARCH_DONE)
+    CHECK(search->count == 2 && counted(&web.searches) <= searches + 2);
+    app_event(&(Event){.type = EVENT_KEY, .key = KEY_A, .control = true});
+    type("nothing at all");
+    WAIT_FOR(search->state == SEARCH_DONE && search->count == 0)
+
+    // Without the site, Enter tries again.
+    WEB(web.down = true);
+    type("x");
+    WAIT_FOR(search->state == SEARCH_FAILED)
+    CHECK(search->error);
+    settle();
+    WEB(web.down = false);
+    press(KEY_ENTER);
+    WAIT_FOR(search->state == SEARCH_DONE)
+    app_event(&(Event){.type = EVENT_KEY, .key = KEY_BACKSPACE, .control = true});
+    for (int i = 0; i < 30; i++)
+        press(KEY_BACKSPACE);
+    settle();
+    CHECK(search->state == SEARCH_NONE);
+
+    // Pasted words are looked for, a pasted link is added.
+    paste("new adv\n");
+    WAIT_FOR(search->state == SEARCH_DONE)
+    CHECK(search->count == 2);
+    paste(LINK(3));
+    WAIT_FOR(book->title)
+    settle();
+    CHECK(strcmp(book->title, "_._.._bad_title") == 0);
+    press(KEY_BACK);
+    press(KEY_BACK);
+    settle();
+    CHECK(!typing);
+
+    // A manga that is only on disk gets a source.
+    app_show_manga("C cover");
+    settle();
+    CHECK(strcmp(book->title, "C cover") == 0 && book->stored.source_count == 0);
+    int chapters = book->chapter_count;
+    press(KEY_S);
+    WAIT_FOR(search->state == SEARCH_DONE && counted(&web.searches) > searches)
+    CHECK(typing && strcmp(book->title, "C cover") == 0);
+    press(KEY_BACK); // not now
+    settle();
+    CHECK(!typing && strcmp(book->title, "C cover") == 0 && book->stored.source_count == 0);
+    press(KEY_S);
+    draw();
+    type("new adv");
+    WAIT_FOR(search->state == SEARCH_DONE && search->count == 2)
+    settle();
+    click_at(400, 250); // the first result only opens up
+    settle();
+    CHECK(typing && on_screen(0x7C9CFF) && !download_is_asking(LINK(1)));
+    scroll(5000, false, false);
+    settle();
+    click_at(820, 90); // nothing but the search box is there
+    settle();
+    CHECK(typing);
+    scroll(-5000, false, false);
+    settle();
+    click_at(820, 184); // its button
+    WAIT_FOR(!typing)
+    WAIT_FOR(book->stored.source_count == 1)
+    settle();
+    CHECK(strcmp(book->title, "C cover") == 0 && book->chapter_count >= chapters);
+    CHECK(strcmp(book->stored.sources[0].url, LINK(1)) == 0);
+    press(KEY_BACK);
+    settle();
+    CHECK(!book->title && !typing);
 }
 
 // Starts and ends in the library.
@@ -1243,12 +1569,12 @@ static void test_reading(const char *folder)
     press(KEY_BACK);
     click_at(100, 200);
     draw();
-    app_event(&(Event){.type = EVENT_CLICK, .x = 400, .y = 178});
+    app_event(&(Event){.type = EVENT_CLICK, .x = 400, .y = FIRST_ROW});
     settle();
     CHECK(book->reading == -1);
 
     // Clicking the first chapter opens it.
-    click_at(400, 178);
+    click_at(400, FIRST_ROW);
     settle();
     CHECK(book->reading == 0 && book->page_count == 3);
     CHECK(color_at(x, y, RED));
@@ -1370,11 +1696,27 @@ static void test_reading(const char *folder)
     settle();
 }
 
+// Takes away what the tests have added to the library.
+static void remove_downloads(const char *root, const char *books)
+{
+    static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
+    static int count;
+    char gone[200];
+    for (int i = 0; i < 3; i++) {
+        char *from = fs_join(books, names[i]);
+        snprintf(gone, sizeof gone, "%s/gone %d", root, count++);
+        CHECK(fs_rename(from, gone));
+        free(from);
+    }
+}
+
 int main(void)
 {
     test_order();
     test_offers();
     test_json();
+    test_words();
+    test_textbox();
 
     char root[64];
     snprintf(root, sizeof root, "app-test-%llx", (unsigned long long)time(NULL));
@@ -1467,15 +1809,11 @@ int main(void)
     CHECK(!chapter_called("Chapter 10a: Odd")->path);
     press(KEY_BACK);
     settle();
-    // Gone again, for the counts below.
-    char gone[200];
-    for (int i = 0; i < 3; i++) {
-        static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
-        char *from = fs_join(books, names[i]);
-        snprintf(gone, sizeof gone, "%s/gone %d", root, i);
-        CHECK(fs_rename(from, gone));
-        free(from);
-    }
+    remove_downloads(root, books);
+    press(KEY_F5);
+    settle();
+    test_search(books);
+    remove_downloads(root, books);
 
     // Many more manga, found by a rescan. Far away covers must be let go.
     for (int i = 0; i < 300; i++) {

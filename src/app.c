@@ -5,6 +5,8 @@
 #include "library.h"
 #include "library_view.h"
 #include "reader_view.h"
+#include "search.h"
+#include "search_view.h"
 #include "settings.h"
 #include "store.h"
 #include "ui.h"
@@ -17,22 +19,29 @@
 typedef struct {
     void (*draw)(DrawList *list, float dt);
     void (*event)(const Event *event);
+    bool types; // has a text box
 } Screen;
 
-static const Screen library_screen = {library_view_draw, library_view_event};
-static const Screen detail_screen = {detail_view_draw, detail_view_event};
-static const Screen reader_screen = {reader_view_draw, reader_view_event};
+static const Screen library_screen = {library_view_draw, library_view_event, false};
+static const Screen detail_screen = {detail_view_draw, detail_view_event, false};
+static const Screen reader_screen = {reader_view_draw, reader_view_event, false};
+
+static const Screen search_screen = {search_view_draw, search_view_event, true};
 
 static const Screen *screen = &library_screen;
+static const Screen *manga_from = &library_screen; // where the open manga was chosen
 static uint64_t switched; // when the screen last changed
 static bool link_to_open; // see app_paste; for the next EVENT_PASTE
+static bool open_added;   // open the next manga that gets added
 
 static void show(const Screen *next)
 {
     screen = next;
     switched = plat_now_ns();
-    ui.clicked = false;
+    ui.clicked = open_added = false;
     ui_menu_close();
+    plat_text_input(next->types);
+    plat_request_redraw();
 }
 
 void app_show_library(void)
@@ -44,6 +53,7 @@ void app_show_library(void)
 void app_show_manga(const char *title)
 {
     if (title) {
+        manga_from = screen == &search_screen ? &search_screen : &library_screen;
         book_open(library_path(), title);
         detail_view_reset();
     } else {
@@ -58,6 +68,27 @@ void app_show_chapter(int chapter)
     show(&reader_screen);
 }
 
+void app_show_search(const char *words, bool for_open_manga)
+{
+    search_view_open(words, for_open_manga);
+    show(&search_screen);
+}
+
+void app_leave_manga(void)
+{
+    if (manga_from == &library_screen) {
+        app_show_library();
+        return;
+    }
+    book_close();
+    app_show_search(NULL, false);
+}
+
+const char *app_manga_is_from(void)
+{
+    return manga_from == &library_screen ? "Library" : "Search";
+}
+
 // ---------------------------------------------------------------- Downloads
 
 void app_paste(bool to_open_manga)
@@ -66,20 +97,39 @@ void app_paste(bool to_open_manga)
     plat_paste();
 }
 
-static void on_paste(const char *text)
+void app_add(const char *link, bool to_open_manga)
 {
-    const char *title = link_to_open ? book_update()->title : NULL;
+    const char *title = to_open_manga ? book_update()->title : NULL;
+    if (!download_look_up(link, title, settings_get()->language)) {
+        ui_say("Copy the address of a manga on mangadex.org first", false);
+        return;
+    }
+    if (to_open_manga && screen == &search_screen)
+        app_show_manga(NULL);
+    open_added = !to_open_manga;
+    ui_say("Asking the site...", true);
+}
+
+void app_stay(void)
+{
+    open_added = false;
+}
+
+static void on_paste(const Event *event)
+{
+    bool to_open_manga = link_to_open;
     link_to_open = false;
     if (screen == &reader_screen)
         return;
     char link[500];
-    text += strspn(text, " \t\r\n");
+    const char *text = event->text + strspn(event->text, " \t\r\n");
     size_t length = strcspn(text, " \t\r\n");
     snprintf(link, sizeof link, "%.*s", (int)(length < sizeof link ? length : 0), text);
-    if (download_look_up(link, title, settings_get()->language))
-        ui_say("Asking the site...", true);
+    if (screen == &search_screen && !extractor_for(link))
+        screen->event(event); // words to look for
     else
-        ui_say("Copy the address of a manga on mangadex.org first", false);
+        app_add(link, to_open_manga ||
+                          (screen == &search_screen && search_view_is_for_open_manga()));
 }
 
 void app_refresh(void)
@@ -108,14 +158,14 @@ static void take_look_up(const DownloadResult *result)
     if (result->added)
         library_rescan();
     if (!result->asked_for_new)
-        snprintf(text, sizeof text, "%s is up to date", result->site->name);
+        snprintf(text, sizeof text, "Got the list of chapters from %s", result->site->name);
     else
         snprintf(text, sizeof text, result->added ? "Added %.180s"
                                                   : "%.180s was in your library already",
                  result->manga);
     ui_say(text, false);
     // Somebody who has gone on to something else stays there.
-    if (result->asked_for_new && screen == &library_screen)
+    if (result->asked_for_new && open_added)
         app_show_manga(result->manga);
 }
 
@@ -158,8 +208,13 @@ void app_event(const Event *event)
     if (event->type == EVENT_CLICK && plat_now_ns() - switched < DOUBLE_CLICK_NS)
         return;
     ui_event(event);
+    Event changed = *event;
+    if (event->type == EVENT_KEY && event->key == KEY_BACKSPACE && !screen->types) {
+        changed.key = KEY_BACK;
+        event = &changed;
+    }
     if (event->type == EVENT_PASTE)
-        on_paste(event->text);
+        on_paste(event);
     else if (!ui_menu_event(event))
         screen->event(event);
 }
@@ -175,6 +230,7 @@ void app_stop(void)
 {
     if (screen == &reader_screen)
         reader_view_close();
+    search_stop();
     download_stop();
     DownloadResult result;
     while (download_take(&result)) {
@@ -188,4 +244,5 @@ void app_stop(void)
     store_stop();
     library_stop();
     screen = &library_screen;
+    plat_text_input(false);
 }

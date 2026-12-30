@@ -10,6 +10,7 @@ typedef struct {
     bool dirty; // needs a new frame
     bool quit;
     bool paste; // the app wants the text in the clipboard
+    bool text_input; // the app wants to know what is typed
 } Platform;
 
 extern Platform plat;

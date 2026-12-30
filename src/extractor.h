@@ -30,6 +30,26 @@ typedef struct {
     Pool *texts;
 } FoundPages;
 
+// A manga that a search has found.
+typedef struct {
+    const char *title;
+    const char *other_title; // that people may know better; may be ""
+    const char *url;         // what find_manga takes
+    const char *cover;       // address of a small picture, or NULL
+    const char *authors;     // may be "", like the next two
+    const char *status;      // such as "Completed"
+    const char *about;       // one paragraph
+    int year;                // 0 if unknown
+    bool in_language;        // has chapters in the language of the user
+} FoundEntry;
+
+typedef struct {
+    FoundEntry *entries; // the best first; made with array_grow
+    int count;
+    bool more;           // than these
+    Pool *texts;
+} FoundList;
+
 // How one attempt to load a page went.
 typedef struct {
     const char *url;
@@ -52,6 +72,9 @@ typedef struct {
     const char *(*find_manga)(Session *session, const char *link, const char *language,
                               FoundManga *found);
     const char *(*find_pages)(Session *session, const char *chapter, FoundPages *found);
+    // Leaves out the first `skip` of them. NULL if the site has no search.
+    const char *(*search)(Session *session, const char *words, int skip, const char *language,
+                          FoundList *found);
 
     // For sites that want to know, or NULL. Called some time later, when there is
     // nothing better to do. Returns false if the site does not take it.
@@ -66,6 +89,7 @@ extern const int extractor_count;
 
 void found_manga_free(FoundManga *found);
 void found_pages_free(FoundPages *found);
+void found_list_free(FoundList *found);
 
 // ---------------------------------------------------------------- For extractors
 
@@ -88,6 +112,15 @@ typedef struct {
 // Asks for JSON, again if the site is busy. Returns NULL or what went wrong.
 const char *session_json(Session *session, Pace *pace, const char *url, JsonAnswer *answer);
 void json_answer_free(JsonAnswer *answer);
+
+// Whether all of these words, or beginnings of words, are somewhere in the text. Only
+// for A to Z it does not matter whether they are capitals.
+bool contains_words(const char *text, const char *words);
+// For use in an address, or NULL if out of memory.
+const char *encode_words(Pool **pool, const char *words);
+// Makes one paragraph out of a longer text with simple Markdown, about `limit` bytes
+// at most. Changes the text.
+void make_paragraph(char *text, size_t limit);
 
 extern const char out_of_memory[];
 extern const char was_stopped[];

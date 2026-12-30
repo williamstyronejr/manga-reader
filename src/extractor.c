@@ -45,6 +45,87 @@ void found_pages_free(FoundPages *found)
     *found = (FoundPages){0};
 }
 
+void found_list_free(FoundList *found)
+{
+    free(found->entries);
+    pool_free(found->texts);
+    *found = (FoundList){0};
+}
+
+static char lower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
+}
+
+bool contains_words(const char *text, const char *words)
+{
+    for (words += strspn(words, " "); *words; words += strspn(words, " ")) {
+        size_t length = strcspn(words, " "), same = 0;
+        for (const char *t = text; *t && same < length; t++)
+            for (same = 0; same < length && lower(t[same]) == lower(words[same]);)
+                same++;
+        if (same < length)
+            return false;
+        words += length;
+    }
+    return true;
+}
+
+const char *encode_words(Pool **pool, const char *words)
+{
+    char *out = malloc(strlen(words) * 3 + 1), *to = out;
+    if (!out)
+        return NULL;
+    for (const unsigned char *c = (const unsigned char *)words; *c; c++) {
+        static const char digits[] = "0123456789ABCDEF";
+        if ((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z')) {
+            *to++ = (char)*c;
+        } else {
+            *to++ = '%';
+            *to++ = digits[*c >> 4];
+            *to++ = digits[*c & 15];
+        }
+    }
+    *to = 0;
+    const char *text = pool_text(pool, out);
+    free(out);
+    return text;
+}
+
+void make_paragraph(char *text, size_t limit)
+{
+    char *line = strstr(text, "\n---"); // what follows is about links and the like
+    if (line)
+        *line = 0;
+    char *to = text;
+    for (const char *c = text; *c; c++) {
+        if (*c == '*' || *c == '[')
+            continue;
+        if (*c == ']') { // of "[text](address)" only the text is left
+            const char *end = c[1] == '(' ? strchr(c, ')') : NULL;
+            c = end ? end : c;
+            continue;
+        }
+        bool space = (unsigned char)*c <= ' ';
+        if (!space)
+            *to++ = *c;
+        else if (to > text && to[-1] != ' ')
+            *to++ = ' ';
+    }
+    while (to > text && to[-1] == ' ')
+        to--;
+    *to = 0;
+    if ((size_t)(to - text) <= limit)
+        return;
+    to = text + limit;
+    while (to > text && *to != ' ')
+        to--;
+    if (to == text) // no spaces, so end with a whole letter
+        for (to = text + limit; to > text && ((unsigned char)*to & 0xC0) == 0x80;)
+            to--;
+    strcpy(to, "...");
+}
+
 void session_wait(Session *session, int milliseconds)
 {
     uint64_t end = plat_now_ns() + (uint64_t)milliseconds * 1000000u;

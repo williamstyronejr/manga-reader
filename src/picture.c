@@ -116,15 +116,19 @@ static unsigned char *load_other(const unsigned char *file, size_t size, int *w,
     return pixels;
 }
 
+unsigned char *picture_decode(const unsigned char *file, size_t size, int *width, int *height)
+{
+    // By content, because files from the web often have the wrong extension.
+    if (size >= 12 && memcmp(file, "RIFF", 4) == 0 && memcmp(file + 8, "WEBP", 4) == 0)
+        return load_webp(file, size, width, height);
+    return size <= MAX_FILE ? load_other(file, size, width, height) : NULL;
+}
+
 unsigned char *picture_load(const char *path, int *width, int *height)
 {
     size_t size = 0;
-    unsigned char *pixels = NULL, *file = fs_read(path, MAX_FILE, &size);
-    // By content, because files from the web often have the wrong extension.
-    if (file && size >= 12 && memcmp(file, "RIFF", 4) == 0 && memcmp(file + 8, "WEBP", 4) == 0)
-        pixels = load_webp(file, size, width, height);
-    else if (file)
-        pixels = load_other(file, size, width, height);
+    unsigned char *file = fs_read(path, MAX_FILE, &size);
+    unsigned char *pixels = file ? picture_decode(file, size, width, height) : NULL;
     free(file);
     return pixels;
 }

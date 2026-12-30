@@ -19,7 +19,9 @@ typedef enum {
     KEY_HOME,
     KEY_END,
     KEY_ENTER,
-    KEY_BACK, // Escape, Backspace, or the back button of the mouse
+    KEY_BACK, // Escape, or the back button of the mouse
+    KEY_BACKSPACE,
+    KEY_DELETE,
     KEY_F5,
     KEY_ZOOM_IN,
     KEY_ZOOM_OUT,
@@ -27,7 +29,9 @@ typedef enum {
     KEY_1,
     KEY_2,
     KEY_3,
+    KEY_A,
     KEY_D,
+    KEY_F,
     KEY_L,
     KEY_R,
     KEY_S,
@@ -40,6 +44,7 @@ typedef enum {
     EVENT_RELEASE,       // main button let go, maybe outside the window
     EVENT_SCROLL,        // by amount, positive is down
     EVENT_KEY,           // key pressed, or repeated while held
+    EVENT_TEXT,          // something was typed; only while plat_text_input is on
     EVENT_PASTE,         // text from the clipboard, after Ctrl+V or plat_paste
 } EventType;
 
@@ -48,7 +53,7 @@ typedef struct {
     float x, y;   // physical pixels
     float amount; // logical units
     bool smooth;  // the amount follows a finger, so apply it without animation
-    bool zoom;    // scrolled with Ctrl held
+    bool control; // keys and scrolling: with Ctrl held, or Command on a Mac
     Key key;
     const char *text; // only valid during the call
 } Event;
@@ -72,6 +77,8 @@ int plat_run(const AppDesc *app);
 void plat_request_redraw(void);
 void plat_quit(void);
 void plat_paste(void); // asks for EVENT_PASTE; nothing comes if there is no text
+// While on, a key that types something gives EVENT_TEXT instead of EVENT_KEY.
+void plat_text_input(bool on);
 
 // Causes a new frame. Callable from any thread, also before plat_run().
 void plat_wake(void);
