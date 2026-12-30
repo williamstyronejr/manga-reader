@@ -36,6 +36,15 @@ else()
   target_compile_options(sqlite3 PRIVATE -w)
 endif()
 
+# The decoding half of libwebp, as listed in its makefile.unix, plus lossless_avx2.c.
+file(GLOB webp_sources CONFIGURE_DEPENDS third_party/libwebp/src/*/*.c)
+add_library(webpdecoder STATIC ${webp_sources})
+target_include_directories(webpdecoder SYSTEM
+  PRIVATE third_party/libwebp PUBLIC third_party/libwebp/src)
+# For its locks: pictures are decoded on several threads at once.
+target_compile_definitions(webpdecoder PRIVATE WEBP_USE_THREAD)
+target_compile_options(webpdecoder PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/W0,-w>)
+
 # Everything that does not need a window; shared with the tests.
 set(app_sources
   src/app.c
@@ -56,7 +65,7 @@ set(app_sources
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
   src/main.c src/platform.c src/platform_glfw.c src/render_gl.c ${app_sources})
-target_link_libraries(manga-reader PRIVATE glfw sqlite3)
+target_link_libraries(manga-reader PRIVATE glfw sqlite3 webpdecoder)
 target_compile_definitions(manga-reader PRIVATE GLFW_INCLUDE_NONE)
 target_include_directories(manga-reader SYSTEM PRIVATE
   third_party/stb
@@ -156,7 +165,7 @@ endif()
 enable_testing()
 add_executable(app_test tests/app_test.c ${app_sources})
 target_include_directories(app_test SYSTEM PRIVATE third_party/stb)
-target_link_libraries(app_test PRIVATE Threads::Threads sqlite3)
+target_link_libraries(app_test PRIVATE Threads::Threads sqlite3 webpdecoder)
 if(UNIX)
   target_link_libraries(app_test PRIVATE m)
 endif()

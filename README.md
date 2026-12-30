@@ -47,7 +47,10 @@ the button that shows up in its row, changes that by hand.
 After the last page comes the next chapter. Pages much taller than wide (webtoons)
 fill the width and scroll in every view.
 
-Not supported yet: WebP pictures, CBZ/ZIP files, and titles in scripts the
+Pages can be JPEG, PNG, WebP, BMP or GIF; of moving pictures only the first image of
+a GIF is shown.
+
+Not supported yet: moving WebP pictures, CBZ/ZIP files, and titles in scripts the
 built-in font lacks, such as Japanese.
 
 ## Build
@@ -135,5 +138,6 @@ not there yet fade in later, and the database is only opened with the first mang
 ## Third-party code
 
 [GLFW](https://www.glfw.org), [stb](https://github.com/nothings/stb),
-[SQLite](https://sqlite.org) 3.55.0 (public domain) and the
+[SQLite](https://sqlite.org) 3.55.0 (public domain), the decoder of
+[libwebp](https://developers.google.com/speed/webp) 1.6.0 and the
 [Inter](https://rsms.me/inter/) font; see `third_party/` for the licenses.
