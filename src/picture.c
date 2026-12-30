@@ -23,12 +23,13 @@
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
+#include <webp/decode.h>
 
 enum { MAX_FILE = 64 << 20, MAX_PIXELS = 64 << 20 };
 
 bool picture_is_supported(const char *name)
 {
-    static const char *const extensions[] = {".jpg", ".jpeg", ".png", ".bmp", ".gif"};
+    static const char *const extensions[] = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp"};
     const char *dot = strrchr(name, '.');
     for (size_t i = 0; dot && i < sizeof extensions / sizeof *extensions; i++) {
         const char *a = dot, *b = extensions[i];
@@ -40,14 +41,70 @@ bool picture_is_supported(const char *name)
     return false;
 }
 
+static bool fits(int w, int h)
+{
+    return w > 0 && h > 0 && w <= MAX_PIXELS / h;
+}
+
+// Puts a picture with red, green, blue and opacity on white paper. The result
+// takes the same memory, with a quarter of it unused.
+static void flatten(unsigned char *pixels, int w, int h)
+{
+    const unsigned char *from = pixels;
+    unsigned char *to = pixels;
+    for (size_t i = (size_t)w * (size_t)h; i > 0; i--, from += 4) {
+        int opacity = from[3];
+        for (int c = 0; c < 3; c++)
+            *to++ = (unsigned char)((from[c] * opacity + 255 * (255 - opacity) + 127) / 255);
+    }
+}
+
+static unsigned char *load_webp(const unsigned char *file, size_t size, int *w, int *h)
+{
+    WebPBitstreamFeatures info;
+    if (WebPGetFeatures(file, size, &info) != VP8_STATUS_OK || !fits(info.width, info.height))
+        return NULL;
+    // Not WebPDecodeRGB, because what it returns has to go to WebPFree.
+    int channels = info.has_alpha ? 4 : 3, stride = info.width * channels;
+    size_t bytes = (size_t)stride * (size_t)info.height;
+    unsigned char *pixels = malloc(bytes);
+    if (!pixels)
+        return NULL;
+    if (!(info.has_alpha ? WebPDecodeRGBAInto : WebPDecodeRGBInto)(file, size, pixels, bytes,
+                                                                  stride)) {
+        free(pixels);
+        return NULL;
+    }
+    if (info.has_alpha)
+        flatten(pixels, info.width, info.height);
+    *w = info.width;
+    *h = info.height;
+    return pixels;
+}
+
+static unsigned char *load_other(const unsigned char *file, size_t size, int *w, int *h)
+{
+    int channels;
+    if (!stbi_info_from_memory(file, (int)size, w, h, &channels) || !fits(*w, *h))
+        return NULL;
+    bool has_alpha = channels == 2 || channels == 4;
+    if (!has_alpha)
+        return stbi_load_from_memory(file, (int)size, w, h, &channels, 3);
+    unsigned char *pixels = stbi_load_from_memory(file, (int)size, w, h, &channels, 4);
+    if (pixels)
+        flatten(pixels, *w, *h);
+    return pixels;
+}
+
 unsigned char *picture_load(const char *path, int *width, int *height)
 {
     size_t size = 0;
-    int w, h, channels;
-    unsigned char *rgb = NULL, *file = fs_read(path, MAX_FILE, &size);
-    if (file && stbi_info_from_memory(file, (int)size, &w, &h, &channels) && w > 0 && h > 0 &&
-        w <= MAX_PIXELS / h)
-        rgb = stbi_load_from_memory(file, (int)size, width, height, &channels, 3);
+    unsigned char *pixels = NULL, *file = fs_read(path, MAX_FILE, &size);
+    // By content, because files from the web often have the wrong extension.
+    if (file && size >= 12 && memcmp(file, "RIFF", 4) == 0 && memcmp(file + 8, "WEBP", 4) == 0)
+        pixels = load_webp(file, size, width, height);
+    else if (file)
+        pixels = load_other(file, size, width, height);
     free(file);
-    return rgb;
+    return pixels;
 }

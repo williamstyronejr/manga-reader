@@ -171,6 +171,42 @@ static const char *inside(const char *folder, const char *name)
 
 // ---------------------------------------------------------------- Tests
 
+// 40 x 60 pixels: teal; and nothing on top of 0xC00000, losslessly.
+static const char teal_webp[] =
+    "\x52\x49\x46\x46\x50\x00\x00\x00\x57\x45\x42\x50\x56\x50\x38\x20\x44\x00\x00\x00"
+    "\xB0\x03\x00\x9D\x01\x2A\x28\x00\x3C\x00\x3E\x31\x18\x8B\x44\x22\x21\xA1\x11\x54"
+    "\x00\x20\x03\x04\xB3\x80\x3B\x00\x7E\x00\x00\x1F\xED\x31\x8E\x1F\x06\x60\x00\xFE"
+    "\xA4\xD7\xFF\xFE\x71\x2C\x75\x3B\xBB\xB3\xFF\xFF\xD8\x02\x7D\x72\xEF\xD8\x02\x7F"
+    "\xD7\xCE\x20\x20\x00\x00\x00\x00";
+static const char half_webp[] =
+    "\x52\x49\x46\x46\x26\x00\x00\x00\x57\x45\x42\x50\x56\x50\x38\x4C\x19\x00\x00\x00"
+    "\x2F\x27\xC0\x0E\x10\x0F\x10\x03\x1C\xF3\x1F\x0C\xB1\x60\x92\xBF\x74\x06\xBB\x23"
+    "\xFA\x9F\xA1\x46\x01\x00";
+
+static void test_webp(const char *folder)
+{
+    fs_make_dirs(folder);
+    char *path = fs_join(folder, "1.jpg"); // the wrong extension does not matter
+    int w = 0, h = 0;
+    CHECK(fs_write(path, teal_webp, sizeof teal_webp - 1));
+    unsigned char *rgb = picture_load(path, &w, &h);
+    CHECK(rgb && w == 40 && h == 60);
+    CHECK(near_color((uint32_t)(rgb[0] << 16 | rgb[1] << 8 | rgb[2]), 0x00C0C0));
+    free(rgb);
+
+    CHECK(fs_write(path, half_webp, sizeof half_webp - 1));
+    rgb = picture_load(path, &w, &h);
+    CHECK(rgb && w == 40 && h == 60);
+    CHECK(rgb[0] == 255 && rgb[1] == 255 && rgb[2] == 255); // see-through becomes white
+    unsigned char *last = rgb + (40 * 60 - 1) * 3;
+    CHECK(last[0] == 0xC0 && last[1] == 0 && last[2] == 0);
+    free(rgb);
+
+    CHECK(fs_write(path, teal_webp, 40)); // cut off
+    CHECK(!picture_load(path, &w, &h));
+    free(path);
+}
+
 static void test_order(void)
 {
     CHECK(fs_natural_compare("Chapter 2", "Chapter 10") < 0);
@@ -178,7 +214,8 @@ static void test_order(void)
     CHECK(fs_natural_compare("007", "7") != 0);
     CHECK(fs_natural_compare("abc", "ABD") < 0);
     CHECK(fs_natural_compare("same", "same") == 0);
-    CHECK(picture_is_supported("a.JPG") && picture_is_supported("b.jpeg") && !picture_is_supported("c.txt"));
+    CHECK(picture_is_supported("a.JPG") && picture_is_supported("b.jpeg"));
+    CHECK(picture_is_supported("d.webp") && !picture_is_supported("c.txt"));
     CHECK(!picture_is_supported("jpg") && !picture_is_supported(""));
 }
 
@@ -661,6 +698,7 @@ int main(void)
     snprintf(cache, sizeof cache, "%s/cache", root);
     snprintf(books, sizeof books, "%s/library", root);
     fs_make_dirs(cache);
+    test_webp(inside(root, "webp"));
     SET_ENV("XDG_CACHE_HOME", cache); // Linux
     SET_ENV("HOME", cache);           // macOS
     SET_ENV("LOCALAPPDATA", cache);   // Windows
