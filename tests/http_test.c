@@ -32,7 +32,8 @@ int main(int argc, char **argv)
     char missing[500];
     snprintf(missing, sizeof missing, "%.400s-does-not-exist", url);
     HttpAnswer answer = http_fetch(http, missing, NULL, 1 << 20, NULL, NULL);
-    CHECK(answer.status == 404 && answer.data);
+    // GitHub says 406 for some missing files, not 404.
+    CHECK(answer.status >= 400 && answer.status < 500 && answer.data);
     free(answer.data);
 
     // These give no answer: too large, stopped, not safe, and nobody there.

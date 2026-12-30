@@ -32,7 +32,8 @@ jobs:
 
       - name: Get something from the web
         run: |
-          test_program=$(ls build/http_test build/Release/http_test.exe 2>/dev/null | head -1)
+          test_program=build/http_test
+          if [ "$RUNNER_OS" = Windows ]; then test_program=build/Release/http_test.exe; fi
           "$test_program" https://github.com/robots.txt
 
       # Opens a real window, draws one frame and exits; fails if any step fails.
