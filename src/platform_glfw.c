@@ -146,7 +146,9 @@ static Key translate_key(int code)
 
 static void on_key(GLFWwindow *window, int code, int scancode, int action, int mods)
 {
-    (void)window, (void)scancode, (void)mods;
+    (void)window, (void)scancode;
+    if (code == GLFW_KEY_V && action == GLFW_PRESS && mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER))
+        plat_paste();
     Key key = translate_key(code);
     if (key && action != GLFW_RELEASE)
         plat_event((Event){.type = EVENT_KEY, .key = key});
@@ -222,6 +224,12 @@ int glfw_run(void)
         // Wayland forbids drawing until the compositor has configured the window,
         // which GLFW reports as visible (followed by a refresh).
         plat_check_wake();
+        if (plat.paste) {
+            plat.paste = false;
+            const char *text = glfwGetClipboardString(g.window);
+            if (text)
+                plat_event((Event){.type = EVENT_PASTE, .text = text});
+        }
         if (plat.dirty && glfwGetWindowAttrib(g.window, GLFW_VISIBLE)) {
             uint64_t start = plat_now_ns();
             draw_frame();

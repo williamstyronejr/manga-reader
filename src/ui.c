@@ -3,6 +3,7 @@
 
 #include <limits.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 Ui ui;
@@ -131,6 +132,20 @@ bool ui_menu_button(DrawList *list, const char *label, const char *value, float 
     text_draw(list, label, x + 11 * s, baseline, size, TEXT_DIM, 0);
     text_draw(list, value, x + 11 * s + label_w, baseline, size, TEXT_BRIGHT, 0);
     text_draw(list, arrow, x + 11 * s + label_w + value_w, baseline, size, TEXT_DIM, 0);
+    return ui_clicked(x, y, w, h);
+}
+
+float ui_button_width(const char *text, float s)
+{
+    return roundf(text_width(text, 13 * s) + 24 * s);
+}
+
+bool ui_button(DrawList *list, const char *text, float x, float y)
+{
+    float s = list->scale, h = roundf(MENU_BUTTON * s), w = ui_button_width(text, s);
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s,
+                           .color = ui_hover(x, y, w, h) ? 0xFF3A3A46 : CARD});
+    text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s, TEXT_BRIGHT, 0);
     return ui_clicked(x, y, w, h);
 }
 
@@ -293,6 +308,43 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
     ui.clicked = false;
     menu.drawing = false;
     return chosen;
+}
+
+// ---------------------------------------------------------------- Message
+
+static struct {
+    char text[256];
+    bool stays;
+    float left; // seconds; it fades in the last one
+} message;
+
+void ui_say(const char *text, bool stays)
+{
+    snprintf(message.text, sizeof message.text, "%s", text);
+    message.stays = stays;
+    message.left = 5;
+    plat_request_redraw();
+}
+
+void ui_draw_message(DrawList *list, float dt)
+{
+    if (message.left <= 0)
+        return;
+    if (!message.stays) {
+        message.left -= dt;
+        ui.moving = true;
+    }
+    float s = list->scale, opacity = fmaxf(0, fminf(message.left, 1)), size = 14 * s;
+    float room = (float)list->width - 80 * s, h = roundf(40 * s);
+    float w = roundf(fminf(text_width(message.text, size), room) + 36 * s);
+    float x = roundf(((float)list->width - w) / 2);
+    float y = roundf((float)list->height - h - 24 * s);
+    draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
+                           .radius = h / 2 + s, .color = ui_opacity(0x464654, opacity)});
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2,
+                           .color = ui_opacity(0x2B2B35, opacity)});
+    text_draw(list, message.text, x + 18 * s, ui_baseline(y, h, size), size,
+              ui_opacity(TEXT_BRIGHT, opacity), room + 1);
 }
 
 // ---------------------------------------------------------------- Scrolling

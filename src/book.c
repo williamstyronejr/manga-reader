@@ -32,6 +32,8 @@ static struct {
     Book view;  // main thread only
     char *path; // main thread only
     bool folders_listed;   // main thread only; the chapters on disk are in the view
+    bool reloading;        // main thread only; the database has been asked again
+    bool by_volume;        // main thread only; for sorting
     const Offer **offers;  // main thread only; the chapters point into this
     int keep_first, keep_last; // pages; main thread only
 
@@ -107,8 +109,9 @@ static void list_chapters(Job *job)
     for (int i = 0; i < job->list.count; i++)
         folders = folders || job->list.entries[i].is_dir;
     filter(&job->list, folders);
-    if (!folders)
-        job->pages = job->list.count;
+    if (!folders) // a cover is not something to read
+        job->pages = job->list.count == 1 && picture_is_cover(job->list.entries[0].name)
+                         ? 0 : job->list.count;
 }
 
 static void halve(unsigned char *rgb, int *width, int *height)
@@ -294,7 +297,7 @@ void book_close(void)
     b.view = (Book){.reading = -1};
     b.offers = NULL;
     b.path = NULL;
-    b.folders_listed = false;
+    b.folders_listed = b.reloading = false;
 }
 
 static char *copy_text(const char *text)
@@ -348,11 +351,12 @@ static void take_chapters(Job *job)
     b.folders_listed = true;
     b.view.chapters = count ? calloc((size_t)count, sizeof *b.view.chapters) : NULL;
     for (int i = 0; b.view.chapters && i < count; i++) {
-        Chapter chapter = {.pages = job->pages, .number = -1};
+        Chapter chapter = {.pages = job->pages, .number = -1, .volume = -1};
         if (job->pages < 0) {
             chapter.name = copy_text(job->list.entries[i].name);
             chapter.path = fs_join(b.path, job->list.entries[i].name);
             chapter.number = chapter_number(job->list.entries[i].name);
+            chapter.volume = chapter_volume(job->list.entries[i].name);
         } else {
             chapter.name = copy_text("");
             chapter.path = copy_text(b.path);
@@ -417,6 +421,8 @@ static int compare_chapters(const void *left, const void *right)
     const Chapter *x = left, *y = right;
     if ((x->number < 0) != (y->number < 0))
         return x->number < 0 ? 1 : -1;
+    if (b.by_volume && x->number >= 0 && x->volume != y->volume)
+        return x->volume < 0 ? 1 : y->volume < 0 ? -1 : x->volume < y->volume ? -1 : 1;
     if (x->number != y->number && x->number >= 0)
         return x->number < y->number ? -1 : 1;
     return fs_natural_compare(x->name, y->name);
@@ -430,7 +436,8 @@ static Chapter *chapter_of(const Offer *offer)
         return NULL;
     for (int i = 0; i < b.view.chapter_count; i++) {
         Chapter *chapter = &b.view.chapters[i];
-        if (offer->number >= 0 ? chapter->number == offer->number
+        bool same_volume = offer->volume < 0 || chapter->volume == offer->volume;
+        if (offer->number >= 0 ? chapter->number == offer->number && same_volume
                                : fs_natural_compare(chapter->name, name) == 0) {
             free(name);
             return chapter;
@@ -447,7 +454,8 @@ static Chapter *chapter_of(const Offer *offer)
         return NULL;
     }
     grown += b.view.chapter_count++;
-    *grown = (Chapter){.name = name, .title = title, .number = offer->number};
+    *grown = (Chapter){.name = name, .title = title, .number = offer->number,
+                       .volume = offer->volume, .pages = 0};
     return grown;
 }
 
@@ -477,6 +485,9 @@ static void combine(void)
         b.offers = malloc((size_t)stored->offer_count * sizeof *b.offers);
     int offers = b.offers ? offer_sort(stored->offers, stored->offer_count, book->language,
                                        book->source, b.offers) : 0;
+    b.by_volume = false;
+    for (int i = 0; i < offers; i++)
+        b.by_volume = b.by_volume || (b.offers[i]->number >= 0 && b.offers[i]->volume >= 0);
     for (int i = 0, end; i < offers; i = end) {
         for (end = i + 1; end < offers && offer_same_chapter(b.offers[i], b.offers[end]); end++) {
         }
@@ -558,6 +569,17 @@ Book *book_update(void)
     if (b.folders_listed && !b.view.listed && store_take(&b.view.stored)) {
         combine();
         b.view.listed = true;
+    } else if (b.reloading && b.view.listed && b.view.reading < 0) {
+        StoredManga stored;
+        if (store_take(&stored)) {
+            // The chapters point into what is about to go.
+            store_free(&b.view.stored);
+            free(b.offers);
+            b.offers = NULL;
+            b.view.stored = stored;
+            b.reloading = false;
+            combine();
+        }
     }
     return &b.view;
 }
@@ -642,6 +664,35 @@ int book_next(const Book *book, bool *started)
             return index;
     }
     return -1;
+}
+
+void book_reload(void)
+{
+    if (!b.view.title)
+        return;
+    b.reloading = b.view.listed; // otherwise the first answer has yet to come
+    store_load(b.view.title);
+}
+
+void book_add_pages(const char *manga, const char *name, int pages, int64_t offer)
+{
+    if (!b.view.listed || strcmp(b.view.title, manga) != 0)
+        return;
+    StoredChapter *known = store_chapter(&b.view.stored, name);
+    if (known)
+        known->origin = offer;
+    for (int i = 0; i < b.view.chapter_count; i++) {
+        Chapter *chapter = &b.view.chapters[i];
+        if (chapter->path || strcmp(chapter->name, name) != 0)
+            continue;
+        chapter->path = fs_join(b.path, name);
+        chapter->pages = pages;
+        const Offer *origin = store_offer(&b.view.stored, offer);
+        chapter->offer = origin ? origin : chapter->offer;
+        break;
+    }
+    if (b.reloading)
+        store_load(b.view.title); // the answer on its way does not have this yet
 }
 
 int64_t book_choice(int chapter)

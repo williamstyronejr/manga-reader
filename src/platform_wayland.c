@@ -37,6 +37,8 @@ enum {
     MAIN_BUTTON = 0x110, // BTN_LEFT in linux/input-event-codes.h
     SIDE_BUTTON = 0x113, // BTN_SIDE and BTN_BACK: mice differ in what they send
     BACK_BUTTON = 0x116,
+    KEY_CODE_V = 47,
+    MAX_PASTE = 64 * 1024,
     CONTROL = 4          // bit for Ctrl, the same in every keyboard layout
 };
 // How often to redraw while the GPU is loading. Drawing with the CPU takes time
@@ -56,6 +58,13 @@ static struct {
     struct wp_fractional_scale_manager_v1 *scales;
     struct wp_viewporter *viewporter;
     struct wp_cursor_shape_manager_v1 *cursors;
+    struct wl_data_device_manager *data_manager; // the clipboard; may be missing
+    struct wl_data_device *data_device;
+    struct wl_data_offer *new_offer, *clipboard;
+    const char *new_type, *clipboard_type; // the best kind of text on offer, or NULL
+    int paste; // the program that owns the clipboard writes to this, or -1
+    char *pasted;
+    size_t pasted_size;
 
     struct wl_surface *surface;
     struct wp_viewport *viewport;
@@ -535,6 +544,8 @@ static void on_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, ui
             w.held = KEY_NONE;
         return;
     }
+    if (code == KEY_CODE_V && w.control)
+        plat_paste();
     w.held = translate_key(code);
     w.held_code = code;
     w.repeat_at = plat_now_ns() + w.repeat_delay;
@@ -579,6 +590,127 @@ static int repeat_key(void)
         w.repeat_at = now + w.repeat_every;
     }
     return (int)((w.repeat_at - now + 999999) / 1000000);
+}
+
+// ---------------------------------------------------------------- Clipboard
+
+static void on_offer_type(void *data, struct wl_data_offer *offer, const char *type)
+{
+    (void)data;
+    static const char *const types[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"};
+    for (int i = 0; i < 3 && offer == w.new_offer && w.new_type != types[i]; i++)
+        if (strcmp(type, types[i]) == 0) { // better than what we have
+            w.new_type = types[i];
+            break;
+        }
+}
+
+static void on_offer_actions(void *data, struct wl_data_offer *offer, uint32_t actions)
+{
+    (void)data, (void)offer, (void)actions;
+}
+
+static const struct wl_data_offer_listener offer_listener = {
+    .offer = on_offer_type,
+    .source_actions = on_offer_actions,
+    .action = on_offer_actions,
+};
+
+// What this is for only follows: the clipboard, or something dragged over us.
+static void on_new_offer(void *data, struct wl_data_device *device, struct wl_data_offer *offer)
+{
+    (void)data, (void)device;
+    if (w.new_offer)
+        wl_data_offer_destroy(w.new_offer);
+    w.new_offer = offer;
+    w.new_type = NULL;
+    wl_data_offer_add_listener(offer, &offer_listener, NULL);
+}
+
+static void on_clipboard(void *data, struct wl_data_device *device, struct wl_data_offer *offer)
+{
+    (void)data, (void)device;
+    if (w.clipboard)
+        wl_data_offer_destroy(w.clipboard);
+    w.clipboard = offer;
+    w.clipboard_type = offer ? w.new_type : NULL;
+    if (offer == w.new_offer)
+        w.new_offer = NULL;
+}
+
+static void on_drag_enter(void *data, struct wl_data_device *device, uint32_t serial,
+                          struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y,
+                          struct wl_data_offer *offer)
+{
+    (void)data, (void)device, (void)serial, (void)surface, (void)x, (void)y, (void)offer;
+}
+
+static void on_drag_leave(void *data, struct wl_data_device *device)
+{
+    (void)data, (void)device;
+    if (w.new_offer)
+        wl_data_offer_destroy(w.new_offer);
+    w.new_offer = NULL;
+}
+
+static void on_drag_motion(void *data, struct wl_data_device *device, uint32_t time, wl_fixed_t x,
+                           wl_fixed_t y)
+{
+    (void)data, (void)device, (void)time, (void)x, (void)y;
+}
+
+static const struct wl_data_device_listener data_device_listener = {
+    .data_offer = on_new_offer,
+    .enter = on_drag_enter,
+    .leave = on_drag_leave,
+    .motion = on_drag_motion,
+    .drop = on_drag_leave,
+    .selection = on_clipboard,
+};
+
+static void end_paste(void)
+{
+    if (w.paste >= 0)
+        close(w.paste);
+    w.paste = -1;
+    free(w.pasted);
+    w.pasted = NULL;
+    w.pasted_size = 0;
+}
+
+static void start_paste(void)
+{
+    int ends[2];
+    end_paste();
+    if (!w.clipboard || !w.clipboard_type || pipe(ends) != 0)
+        return;
+    for (int i = 0; i < 2; i++)
+        fcntl(ends[i], F_SETFD, FD_CLOEXEC);
+    fcntl(ends[0], F_SETFL, O_NONBLOCK);
+    wl_data_offer_receive(w.clipboard, w.clipboard_type, ends[1]);
+    wl_display_flush(w.display);
+    close(ends[1]);
+    w.paste = ends[0];
+    w.pasted = malloc(MAX_PASTE + 1);
+    if (!w.pasted)
+        end_paste();
+}
+
+// The other program writes whenever it likes, so this is called for every bit.
+static void continue_paste(void)
+{
+    ssize_t got = read(w.paste, w.pasted + w.pasted_size, MAX_PASTE - w.pasted_size);
+    if (got < 0 && (errno == EAGAIN || errno == EINTR))
+        return;
+    if (got > 0) {
+        w.pasted_size += (size_t)got;
+        if (w.pasted_size < MAX_PASTE)
+            return;
+    }
+    w.pasted[w.pasted_size] = 0;
+    if (got >= 0 && w.pasted_size > 0)
+        plat_event((Event){.type = EVENT_PASTE, .text = w.pasted});
+    end_paste();
 }
 
 static void on_seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
@@ -631,6 +763,7 @@ static void on_global(void *data, struct wl_registry *registry, uint32_t name,
     BIND(viewporter, wp_viewporter, 1)
     BIND(cursors, wp_cursor_shape_manager_v1, 1)
     BIND(seat, wl_seat, SEAT_VERSION)
+    BIND(data_manager, wl_data_device_manager, 1)
 }
 
 static void on_global_remove(void *data, struct wl_registry *registry, uint32_t name)
@@ -670,6 +803,10 @@ static void create_window(void)
                                          ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 
     wl_seat_add_listener(w.seat, &seat_listener, NULL);
+    if (w.data_manager) {
+        w.data_device = wl_data_device_manager_get_data_device(w.data_manager, w.seat);
+        wl_data_device_add_listener(w.data_device, &data_device_listener, NULL);
+    }
 
     // Asks for the first configure; nothing may be drawn before it arrives.
     wl_surface_commit(w.surface);
@@ -693,15 +830,16 @@ static bool wait_events(void)
         return true; // the repeated key needs a new frame
     }
 
-    struct pollfd fds[3] = {
+    struct pollfd fds[4] = {
         {.fd = wl_display_get_fd(w.display), .events = POLLIN},
         {.fd = gpu.state == GPU_LOADING ? gpu.wake[0] : -1, .events = POLLIN},
         {.fd = w.wake[0], .events = POLLIN},
+        {.fd = w.paste, .events = POLLIN},
     };
     if (wl_display_flush(w.display) < 0 && errno == EAGAIN)
         fds[0].events |= POLLOUT; // the rest is flushed next time around
 
-    int ready = poll(fds, 3, timeout);
+    int ready = poll(fds, 4, timeout);
     if (ready > 0 && fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
         if (wl_display_read_events(w.display) < 0)
             return false;
@@ -717,6 +855,8 @@ static bool wait_events(void)
         while (read(w.wake[0], drain, sizeof drain) > 0)
             ;
     }
+    if (ready > 0 && fds[3].revents)
+        continue_paste();
     return wl_display_dispatch_pending(w.display) >= 0;
 }
 
@@ -732,6 +872,10 @@ static void destroy_globals(void)
 #define DESTROY(object, destroy)                                                          \
     if (object)                                                                           \
         destroy(object);
+    DESTROY(w.new_offer, wl_data_offer_destroy)
+    DESTROY(w.clipboard, wl_data_offer_destroy)
+    DESTROY(w.data_device, wl_data_device_destroy)
+    DESTROY(w.data_manager, wl_data_device_manager_destroy)
     DESTROY(w.pointer, wl_pointer_release)
     DESTROY(w.keyboard, wl_keyboard_release)
     DESTROY(w.cursors, wp_cursor_shape_manager_v1_destroy)
@@ -747,6 +891,7 @@ static void destroy_globals(void)
 
 bool wayland_run(int *exit_code)
 {
+    w.paste = -1;
     w.display = wl_display_connect(NULL);
     if (!w.display)
         return false;
@@ -773,6 +918,10 @@ bool wayland_run(int *exit_code)
 
     while (!plat.quit) {
         plat_check_wake();
+        if (plat.paste) {
+            plat.paste = false;
+            start_paste();
+        }
         if (should_draw()) {
             draw_frame();
         } else if (!wait_events()) {
@@ -781,6 +930,7 @@ bool wayland_run(int *exit_code)
     }
 
     plat_set_poke(NULL);
+    end_paste();
     close(w.wake[0]);
     close(w.wake[1]);
 

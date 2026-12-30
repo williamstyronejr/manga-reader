@@ -24,11 +24,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libwayland-dev wayland-protocols \
-            libxkbcommon-dev libegl-dev xorg-dev
+            libxkbcommon-dev libegl-dev xorg-dev libcurl4-openssl-dev
 
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Get something from the web
+        run: |
+          test_program=$(ls build/http_test build/Release/http_test.exe 2>/dev/null | head -1)
+          "$test_program" https://github.com/robots.txt
 
       # Opens a real window, draws one frame and exits; fails if any step fails.
       - name: Open a window (Linux)

@@ -9,6 +9,7 @@ typedef struct {
     DrawList list;
     bool dirty; // needs a new frame
     bool quit;
+    bool paste; // the app wants the text in the clipboard
 } Platform;
 
 extern Platform plat;

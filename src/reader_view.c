@@ -507,8 +507,19 @@ static void draw_title_bar(DrawList *list, const Book *book, float dt)
         text_draw(list, chapter, left + 12 * s, baseline, 14 * s, ui_opacity(TEXT_BRIGHT, opacity),
                   room);
         room -= chapter_w + 14 * s;
-        if (room > 60 * s && strcmp(chapter, book->title) != 0)
-            text_draw(list, book->title, left + chapter_w + 26 * s, baseline, 14 * s,
+        // The manga, then who made it available.
+        char about[400] = "";
+        const Offer *offer = book->chapters[book->reading].offer;
+        if (strcmp(chapter, book->title) != 0)
+            snprintf(about, sizeof about, "%.200s", book->title);
+        if (offer) {
+            size_t used = strlen(about);
+            snprintf(about + used, sizeof about - used, "%s%s%s%.120s", used ? "  \xC2\xB7  " : "",
+                     book->stored.sources[offer->source].site, offer->team[0] ? ", " : "",
+                     offer->team);
+        }
+        if (room > 60 * s)
+            text_draw(list, about, left + chapter_w + 26 * s, baseline, 14 * s,
                       ui_opacity(TEXT_DIM, opacity), room);
     }
 

@@ -41,6 +41,26 @@ bool picture_is_supported(const char *name)
     return false;
 }
 
+bool picture_is_cover(const char *name)
+{
+    return (strncmp(name, "cover.", 6) == 0 || strncmp(name, "Cover.", 6) == 0) &&
+           picture_is_supported(name);
+}
+
+const char *picture_type(const unsigned char *file, size_t size)
+{
+    static const struct {
+        const char *start, *type;
+        size_t length;
+    } types[] = {{"\xFF\xD8\xFF", "jpg", 3}, {"\x89PNG\r\n\x1A\n", "png", 8}, {"GIF8", "gif", 4},
+                 {"BM", "bmp", 2}};
+    for (size_t i = 0; i < sizeof types / sizeof *types; i++)
+        if (size >= 32 && memcmp(file, types[i].start, types[i].length) == 0)
+            return types[i].type;
+    bool webp = size >= 32 && memcmp(file, "RIFF", 4) == 0 && memcmp(file + 8, "WEBP", 4) == 0;
+    return webp ? "webp" : NULL;
+}
+
 static bool fits(int w, int h)
 {
     return w > 0 && h > 0 && w <= MAX_PIXELS / h;

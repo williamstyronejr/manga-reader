@@ -13,7 +13,7 @@ typedef struct {
     char *name;  // of its folder; "" for pages directly in the folder of the manga
     char *title; // to show
     char *path;  // NULL if it is not on disk, only on websites
-    double number; // below 0: it has none
+    double number, volume; // below 0: it has none
     int pages;     // on disk; -1 until counted
     Progress progress;
 
@@ -73,6 +73,11 @@ int book_next(const Book *book, bool *started);
 // nothing may be open for reading.
 void book_set_language(const char *code); // "": the one from the settings
 void book_set_source(int source);         // position in the list
+// Asks the database again, because the sources have something new. Shown once the
+// chapter being read is closed.
+void book_reload(void);
+// A chapter has come to be on disk. Nothing happens if it is not of this book.
+void book_add_pages(const char *manga, const char *chapter, int pages, int64_t offer);
 void book_choose(int chapter, const Offer *offer); // NULL: the best one
 int64_t book_choice(int chapter); // the id of the offer chosen before, or 0
 

@@ -28,7 +28,7 @@ static void add(const char *site, double number, const char *title, const char *
     static int used;
     char *url = urls[used++];
     snprintf(url, sizeof urls[0], "https://%s.example/chapter/%d", site, used);
-    chapters[count++] = (SiteChapter){url, title, team, language, number};
+    chapters[count++] = (SiteChapter){url, title, team, language, number, -1};
 }
 
 static void write_chapter(const char *library, int number)

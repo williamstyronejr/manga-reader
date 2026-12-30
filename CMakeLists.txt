@@ -51,13 +51,18 @@ set(app_sources
   src/book.c
   src/cover.c
   src/detail_view.c
+  src/download.c
   src/draw.c
+  src/extractor.c
+  src/extractor_mangadex.c
   src/fs.c
+  src/json.c
   src/language.c
   src/library.c
   src/library_view.c
   src/offer.c
   src/picture.c
+  src/pool.c
   src/reader_view.c
   src/render_cpu.c
   src/settings.c
@@ -67,6 +72,25 @@ set(app_sources
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
   src/main.c src/platform.c src/platform_glfw.c src/render_gl.c ${app_sources})
+# How to get things from the web.
+add_library(http STATIC $<IF:$<BOOL:${WIN32}>,src/http_win32.c,src/http_curl.c>)
+target_compile_definitions(http PRIVATE APP_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+  target_link_libraries(http PUBLIC winhttp)
+  if(MSVC)
+    target_compile_options(http PRIVATE /W4)
+    # Not loaded before the first download.
+    target_link_libraries(http PUBLIC delayimp)
+    target_link_options(http INTERFACE /DELAYLOAD:winhttp.dll)
+  endif()
+else()
+  # Only for its headers; the library is loaded at runtime.
+  find_package(CURL REQUIRED)
+  target_include_directories(http PRIVATE ${CURL_INCLUDE_DIRS})
+  target_link_libraries(http PUBLIC ${CMAKE_DL_LIBS})
+  target_compile_options(http PRIVATE -Wall -Wextra -Wshadow)
+endif()
+target_link_libraries(manga-reader PRIVATE http)
 target_link_libraries(manga-reader PRIVATE glfw sqlite3 webpdecoder)
 target_compile_definitions(manga-reader PRIVATE GLFW_INCLUDE_NONE)
 target_include_directories(manga-reader SYSTEM PRIVATE
@@ -149,7 +173,7 @@ endif()
 
 option(MANGA_EXPERIMENTS "Build the prototypes in experiments/" OFF)
 if(MANGA_EXPERIMENTS)
-  add_executable(demo_sources experiments/demo_sources.c src/fs.c src/offer.c src/store.c)
+  add_executable(demo_sources experiments/demo_sources.c src/fs.c src/offer.c src/pool.c src/store.c)
   target_link_libraries(demo_sources PRIVATE Threads::Threads sqlite3)
   if(UNIX)
     target_link_libraries(demo_sources PRIVATE m)
@@ -183,3 +207,8 @@ else()
   target_compile_options(app_test PRIVATE -Wall -Wextra -Wshadow)
 endif()
 add_test(NAME app COMMAND app_test)
+add_executable(http_test tests/http_test.c)
+target_link_libraries(http_test PRIVATE http Threads::Threads)
+if(MSVC)
+  target_compile_definitions(http_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()

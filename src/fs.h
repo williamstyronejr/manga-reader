@@ -26,6 +26,11 @@ unsigned char *fs_read(const char *path, size_t limit, size_t *size);
 // Readers see either the old file or the complete new one.
 bool fs_write(const char *path, const void *data, size_t size);
 void fs_make_dirs(const char *path);
+// Fails if there already is something else with the new name.
+bool fs_rename(const char *from, const char *to);
+// Changes a title into something that every system takes as the name of a folder.
+// Returns false if nothing is left of it.
+bool fs_make_safe(char *name);
 
 char *fs_join(const char *folder, const char *name); // malloc'ed
 char *fs_default_library(void);                      // malloc'ed; may not exist
