@@ -303,17 +303,21 @@ static bool add_entry(FoundList *found, const Json *item, const char *words, con
     return true;
 }
 
-static const char *search(Session *session, const char *words, int skip, const char *language,
-                          FoundList *found)
+static const char *search(Session *session, const SearchQuery *query, FoundList *found)
 {
-    const char *encoded = encode_words(&found->texts, words);
+    // There also is "pornographic", but the site has no lists of chapters for that.
+    const char *encoded = encode_words(&found->texts, query->words);
+    int skip = query->skip;
     const char *url = !encoded ? NULL
                                : pool_print(&found->texts,
                                             API "/manga?limit=%d&offset=%d&title=%s"
                                                 "&includes%%5B%%5D=cover_art"
                                                 "&includes%%5B%%5D=author"
-                                                "&order%%5Brelevance%%5D=desc",
-                                            FOUND, skip, encoded);
+                                                "&order%%5Brelevance%%5D=desc"
+                                                "&contentRating%%5B%%5D=safe"
+                                                "&contentRating%%5B%%5D=suggestive%s",
+                                            FOUND, skip, encoded,
+                                            query->erotica ? "&contentRating%5B%5D=erotica" : "");
     if (!url)
         return out_of_memory;
     JsonAnswer answer;
@@ -326,7 +330,7 @@ static const char *search(Session *session, const char *words, int skip, const c
     if (!data)
         error = "The site gave an answer that makes no sense";
     for (const Json *item = data ? data->first : NULL; !error && item; item = item->next)
-        if (!add_entry(found, item, words, language))
+        if (!add_entry(found, item, query->words, query->language))
             error = out_of_memory;
     json_answer_free(&answer);
     return error;

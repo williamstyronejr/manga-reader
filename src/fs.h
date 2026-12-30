@@ -23,6 +23,9 @@ void fs_list_free(FsList *list);
 bool fs_stat(const char *path, uint64_t *size, uint64_t *modified);
 // Whole file as a malloc'ed buffer, or NULL (also if larger than limit).
 unsigned char *fs_read(const char *path, size_t limit, size_t *size);
+// Makes a file readable as memory, without loading all of it. That stays for good.
+// Returns NULL if it cannot be done.
+const unsigned char *fs_map(const char *path, size_t *size);
 // Readers see either the old file or the complete new one.
 bool fs_write(const char *path, const void *data, size_t size);
 void fs_make_dirs(const char *path);

@@ -50,6 +50,13 @@ typedef struct {
     Pool *texts;
 } FoundList;
 
+typedef struct {
+    const char *words;
+    const char *language; // of the user
+    bool erotica;         // whether to include that, if the site tells it apart
+    int skip;             // so many of the results; for the next page
+} SearchQuery;
+
 // How one attempt to load a page went.
 typedef struct {
     const char *url;
@@ -72,9 +79,8 @@ typedef struct {
     const char *(*find_manga)(Session *session, const char *link, const char *language,
                               FoundManga *found);
     const char *(*find_pages)(Session *session, const char *chapter, FoundPages *found);
-    // Leaves out the first `skip` of them. NULL if the site has no search.
-    const char *(*search)(Session *session, const char *words, int skip, const char *language,
-                          FoundList *found);
+    // NULL if the site has no search.
+    const char *(*search)(Session *session, const SearchQuery *query, FoundList *found);
 
     // For sites that want to know, or NULL. Called some time later, when there is
     // nothing better to do. Returns false if the site does not take it.

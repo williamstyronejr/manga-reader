@@ -9,6 +9,7 @@
 #include "search_view.h"
 #include "settings.h"
 #include "store.h"
+#include "text.h"
 #include "ui.h"
 
 #include <stdio.h>
@@ -193,6 +194,7 @@ void app_draw(DrawList *list)
     do { // again if a click has led to another screen
         drawn = screen;
         list->count = list->upcoming_count = 0;
+        text_begin_frame();
         float dt = ui_begin();
         screen->draw(list, dt);
         if (screen == drawn)
@@ -230,6 +232,7 @@ void app_stop(void)
 {
     if (screen == &reader_screen)
         reader_view_close();
+    text_stop();
     search_stop();
     download_stop();
     DownloadResult result;

@@ -24,7 +24,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libwayland-dev wayland-protocols \
-            libxkbcommon-dev libegl-dev xorg-dev libcurl4-openssl-dev
+            libxkbcommon-dev libegl-dev xorg-dev libcurl4-openssl-dev \
+            libfontconfig-dev fonts-noto-cjk
 
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel
@@ -35,6 +36,13 @@ jobs:
           test_program=build/http_test
           if [ "$RUNNER_OS" = Windows ]; then test_program=build/Release/http_test.exe; fi
           "$test_program" https://github.com/robots.txt
+
+      # Japanese, Korean and Chinese letters.
+      - name: Find fonts
+        run: |
+          test_program=build/font_test
+          if [ "$RUNNER_OS" = Windows ]; then test_program=build/Release/font_test.exe; fi
+          "$test_program" 9032 3042 AC00 804C
 
       # Opens a real window, draws one frame and exits; fails if any step fails.
       - name: Open a window (Linux)

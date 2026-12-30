@@ -17,6 +17,7 @@ typedef struct Job {
     char *words;  // NULL: this is for a cover
     char *cover;  // its address
     char language[16];
+    bool erotica;
     int index;    // of the first result, or of the one with the cover
 
     const char *error;
@@ -29,6 +30,7 @@ static struct {
     const Extractor *site;
     char *words;
     char language[16];
+    bool erotica;
     int asked; // how many results the site was asked for so far, with those it repeated
     bool adding; // the page on its way goes after the others
     Pool **texts; // of the results
@@ -87,8 +89,8 @@ static void work_on(Session *session, Job *job)
     if (!session->http) {
         job->error = "This system has nothing to search with";
     } else if (job->words) {
-        job->error = job->site->search(session, job->words, job->index, job->language,
-                                       &job->found);
+        SearchQuery query = {job->words, job->language, job->erotica, job->index};
+        job->error = job->site->search(session, &query, &job->found);
     } else {
         HttpAnswer answer = http_fetch(session->http, job->cover, NULL, MAX_COVER, should_stop,
                                        job);
@@ -138,6 +140,7 @@ static void add_job(Job job)
     }
     snprintf(job.language, sizeof job.language, "%s", s.language);
     job.site = s.site;
+    job.erotica = s.erotica;
     mutex_lock(&s.lock);
     job.generation = s.generation;
     *copy = job;
@@ -167,7 +170,7 @@ static void forget_results(void)
     s.text_count = 0;
 }
 
-void search_for(const Extractor *site, const char *words, const char *language)
+void search_for(const Extractor *site, const char *words, const char *language, bool erotica)
 {
     mutex_lock(&s.lock);
     s.generation++;
@@ -178,6 +181,7 @@ void search_for(const Extractor *site, const char *words, const char *language)
     s.adding = false;
     s.asked = 0;
     s.site = site;
+    s.erotica = erotica;
     snprintf(s.language, sizeof s.language, "%s", language);
     free(s.words);
     s.words = words[strspn(words, " ")] ? copy_text(words) : NULL;

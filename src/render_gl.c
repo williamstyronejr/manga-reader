@@ -139,8 +139,10 @@ bool gl_init(GlLoader load)
 static void upload_glyphs(GlyphAtlas *atlas)
 {
     glActiveTexture(GL_TEXTURE1);
-    if (!r.atlas) {
-        glGenTextures(1, &r.atlas);
+    if (atlas->size != r.atlas_size) { // new, or larger than before
+        if (!r.atlas)
+            glGenTextures(1, &r.atlas);
+        r.atlas_size = atlas->size;
         glBindTexture(GL_TEXTURE_2D, r.atlas);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);

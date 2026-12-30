@@ -28,6 +28,9 @@ Then click a chapter to download it, and again to read it. "Download all" gets a
 them, one after the other. A download that was stopped goes on where it was when you
 start it again.
 
+Manga that MangaDex rates as erotica are left out of the results. The button at the top
+right of the search shows them, and the app remembers that.
+
 Click a manga to see its chapters, and a chapter to read it. Escape, Backspace or
 the back button of the mouse go back.
 
@@ -85,9 +88,13 @@ To try it with made-up websites, build with `-DMANGA_EXPERIMENTS=ON` and run
 Pages can be JPEG, PNG, WebP, BMP or GIF; of moving pictures only the first image of
 a GIF is shown.
 
-Not supported yet: moving WebP pictures, CBZ/ZIP files, titles in scripts the built-in
-font lacks, such as Japanese, and input methods for those on Wayland. Pasting them into
-the search works.
+Letters that the built-in font lacks, such as Japanese, come from the fonts of the
+system. They are only looked for once such a letter shows up. If none of them has it, a
+box is drawn; on Linux, `noto-fonts-cjk` or a similar package helps.
+
+Not supported yet: moving WebP pictures, CBZ/ZIP files, scripts that join their letters
+or run from right to left, such as Arabic, and input methods (to type Japanese) on
+Wayland. Pasting such text into the search works.
 
 ## Build
 
@@ -101,9 +108,9 @@ Needs CMake 3.24+ and a C11 compiler. GLFW is downloaded and built automatically
 Linux also needs the Wayland and X11 development packages:
 
 - Arch: `wayland wayland-protocols libglvnd libxkbcommon libx11 libxrandr libxinerama
-  libxcursor libxi curl`
+  libxcursor libxi curl fontconfig`
 - Debian/Ubuntu: `libwayland-dev wayland-protocols libegl-dev libxkbcommon-dev xorg-dev
-  libcurl4-openssl-dev`
+  libcurl4-openssl-dev libfontconfig-dev`
 
 ## How drawing works
 
@@ -142,7 +149,8 @@ CPU. `--cpu` forces that.
 | `src/book.c` | Lists chapters and loads pages of the open manga in the background |
 | `src/cover.c` | Makes covers, keeps small copies in the cache folder |
 | `src/picture.c` | Decodes picture files |
-| `src/text.c` | Letters, from the built-in font |
+| `src/text.c` | Letters, from the built-in font and those of the system |
+| `src/system_font.c` | Finds fonts of the system that have a letter |
 | `src/draw.h` | The list of shapes |
 | `src/platform.h` | The only OS interface the app sees |
 | `src/platform_wayland.c` | Native Wayland window |

@@ -74,7 +74,8 @@ set(app_sources
   src/ui.c
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
-  src/main.c src/platform.c src/platform_glfw.c src/render_gl.c ${app_sources})
+  src/main.c src/platform.c src/platform_glfw.c src/render_gl.c src/system_font.c
+  ${app_sources})
 # How to get things from the web.
 add_library(http STATIC $<IF:$<BOOL:${WIN32}>,src/http_win32.c,src/http_curl.c>)
 target_compile_definitions(http PRIVATE APP_VERSION="${PROJECT_VERSION}")
@@ -128,8 +129,9 @@ else()
   find_package(PkgConfig REQUIRED)
   # EGL is only needed for its headers; the library is loaded at runtime.
   pkg_check_modules(EGL REQUIRED egl)
-  # The same goes for the one that knows keyboard layouts.
+  # The same goes for those that know keyboard layouts, and fonts.
   pkg_check_modules(XKBCOMMON REQUIRED xkbcommon)
+  pkg_check_modules(FONTCONFIG REQUIRED fontconfig)
   pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client wayland-egl)
   pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
   pkg_get_variable(WAYLAND_SCANNER wayland-scanner wayland_scanner)
@@ -163,7 +165,7 @@ else()
     # GLFW 3.5 exports a symbol of this name too; rename ours.
     wp_fractional_scale_manager_v1_interface=app_fractional_scale_manager_v1_interface)
   target_include_directories(manga-reader PRIVATE ${protocol_dir} ${EGL_INCLUDE_DIRS}
-    ${XKBCOMMON_INCLUDE_DIRS})
+    ${XKBCOMMON_INCLUDE_DIRS} ${FONTCONFIG_INCLUDE_DIRS})
   target_link_libraries(manga-reader PRIVATE PkgConfig::WAYLAND ${CMAKE_DL_LIBS})
 endif()
 if(UNIX)
@@ -217,4 +219,15 @@ add_executable(http_test tests/http_test.c)
 target_link_libraries(http_test PRIVATE http Threads::Threads)
 if(MSVC)
   target_compile_definitions(http_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+# Shows what the fonts of this system have; not a test, because they differ.
+add_executable(font_test tests/font_test.c src/system_font.c src/fs.c)
+target_include_directories(font_test SYSTEM PRIVATE third_party/stb)
+if(MSVC)
+  target_compile_options(font_test PRIVATE /W4)
+  target_compile_definitions(font_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+  target_compile_options(font_test PRIVATE -Wall -Wextra -Wshadow)
+  target_link_libraries(font_test PRIVATE m ${CMAKE_DL_LIBS})
+  target_include_directories(font_test PRIVATE ${FONTCONFIG_INCLUDE_DIRS})
 endif()

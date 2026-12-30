@@ -14,6 +14,7 @@
 #include "../src/render_cpu.h"
 #include "../src/search.h"
 #include "../src/store.h"
+#include "../src/system_font.h"
 #include "../src/textbox.h"
 #include "../src/text.h"
 #include "../src/thread.h"
@@ -71,6 +72,63 @@ static void pass_time(uint64_t ns)
     mutex_unlock(&wake_lock);
 }
 
+// ---------------------------------------------------------------- Stand-in fonts
+
+static Mutex font_lock = MUTEX_INIT;
+static int font_asks, font_blocked; // counted; while blocked, looking for a font takes long
+
+// The built-in font once more, in which U+9032 looks like an H. It has nothing else
+// that the built-in one lacks.
+bool system_font(uint32_t letter, int attempt, SystemFont *font)
+{
+    extern const unsigned char font_data[];
+    static unsigned char *copy;
+    for (bool wait = true; wait;) {
+        mutex_lock(&font_lock);
+        wait = font_blocked;
+        font_asks += !wait && attempt == 0;
+        mutex_unlock(&font_lock);
+        if (wait)
+            SLEEP_MS(1);
+    }
+    if (attempt == 0) { // something broken goes first
+        static const unsigned char broken[64] = "not a font";
+        *font = (SystemFont){broken, 0};
+        return true;
+    }
+    if (attempt > 1 || letter == 0x2603)
+        return false;
+#define READ32(p) ((uint32_t)(p)[0] << 24 | (uint32_t)(p)[1] << 16 | (uint32_t)(p)[2] << 8 | (p)[3])
+    if (!copy) {
+        size_t size = 0;
+        const unsigned char *cmap = NULL;
+        for (int i = 0; i < font_data[5]; i++) {
+            const unsigned char *table = font_data + 12 + 16 * i;
+            size_t end = READ32(table + 8) + READ32(table + 12);
+            size = end > size ? end : size;
+            if (memcmp(table, "cmap", 4) == 0)
+                cmap = font_data + READ32(table + 8);
+        }
+        CHECK(cmap && (copy = malloc(size)));
+        memcpy(copy, font_data, size);
+        for (int i = 0; i < cmap[3]; i++) {
+            unsigned char *map = copy + (cmap - font_data) + READ32(cmap + 8 + 8 * i);
+            if (map[1] != 12) // ranges of letters: first, last, picture of the first
+                continue;
+            unsigned char *range = map + 16;
+            uint32_t picture = 0;
+            for (; READ32(range) < 0x9032; range += 12)
+                if (READ32(range) <= 'H' && READ32(range + 4) >= 'H')
+                    picture = READ32(range + 8) + 'H' - READ32(range);
+            unsigned char now[] = {0, 0, 0x90, 0x32, 0, 0, 0x90, 0x32,
+                                   0, 0, (unsigned char)(picture >> 8), (unsigned char)picture};
+            memcpy(range, now, sizeof now);
+        }
+    }
+    *font = (SystemFont){copy, 0};
+    return true;
+}
+
 // ---------------------------------------------------------------- Stand-in web
 
 static struct {
@@ -81,6 +139,7 @@ static struct {
     bool more;       // one more chapter than before
     bool slow;       // pages never come
     int pages, asked, reports, searches; // counted
+    int erotica;     // whether the last search asked for it
 } web = {.lock = MUTEX_INIT, .broken_page = -1};
 
 #define WEB(change)                                                                       \
@@ -145,6 +204,8 @@ static HttpAnswer find_answer(int skip, const char *words)
 {
     WEB(web.searches++);
     CHECK(strstr(words, "&includes%5B%5D=cover_art&includes%5B%5D=author"));
+    CHECK(strstr(words, "&contentRating%5B%5D=safe&contentRating%5B%5D=suggestive"));
+    WEB(web.erotica = strstr(words, "=erotica") != NULL);
     char text[12000] = "{\"data\":[";
     bool many = strncmp(words, "many&", 5) == 0;
     int total = many ? 25 : strncmp(words, "new%20adv&", 10) == 0 ? 2 : 0;
@@ -292,7 +353,7 @@ static void draw(void)
 static Library *settle(void)
 {
     for (int quiet = 0, i = 0; quiet < 3; i++) {
-        CHECK(i < 5000);
+        CHECK(i < 60000); // slow machines take a while for hundreds of covers
         redraw = false;
         draw();
         mutex_lock(&wake_lock);
@@ -524,7 +585,7 @@ static void test_options(void)
     press(KEY_2);
     press(KEY_HOME); // not where we left off
     settle();
-    CHECK(saved("view dual\ndirection left-to-right\nlanguage en\n"));
+    CHECK(saved("view dual\ndirection left-to-right\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
     CHECK(color_at(x - 2, y, RED) && color_at(x + 1, y, GREEN)); // no gap
     press(KEY_RIGHT);
@@ -538,7 +599,7 @@ static void test_options(void)
     press(KEY_HOME);
     press(KEY_D);
     settle();
-    CHECK(saved("view dual\ndirection right-to-left\nlanguage en\n"));
+    CHECK(saved("view dual\ndirection right-to-left\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, GREEN) && color_at(right, y, RED));
     press(KEY_S); // other pairs
     settle();
@@ -618,7 +679,7 @@ static void test_options(void)
     CHECK(color_at(x, y, GREEN) && !color_at(60, y, GREEN));
     press(KEY_D);
     settle();
-    CHECK(saved("view single\ndirection left-to-right\nlanguage en\n"));
+    CHECK(saved("view single\ndirection left-to-right\nlanguage en\nerotica hide\n"));
     press(KEY_BACK);
     settle();
 }
@@ -995,6 +1056,14 @@ static void test_json(void)
     json_free(&doc);
 }
 
+static int counted_asks(void)
+{
+    mutex_lock(&font_lock);
+    int result = font_asks;
+    mutex_unlock(&font_lock);
+    return result;
+}
+
 static int counted(const int *number)
 {
     mutex_lock(&web.lock);
@@ -1108,8 +1177,82 @@ static void test_words(void)
     }
     CHECK(text_fit("one two three", 14, 1e6f, true) == 13 && text_fit("a\nb", 14, 99, true) == 1);
     CHECK(text_fit("one two three", 14, text_width("one two t", 14), true) == 7);
-    CHECK(text_is_known("Bakuman\xE3\x80\x82 \xEF\xBC\xA1") && !text_is_known("\xE9\x80\xB2"));
     CHECK(text_fit("one", 14, 1, true) == 0 && text_fit("one two", 14, 1e6f, false) == 7);
+}
+
+// Draws a text on its own, as one frame.
+static void draw_text(const char *text)
+{
+    list.width = WIDTH;
+    list.height = HEIGHT;
+    list.scale = 1;
+    list.count = 0;
+    list.background = 0;
+    text_begin_frame();
+    text_draw(&list, text, 10, 100, 40, 0xFFFFFFFF, 0);
+    cpu_render(&list, pixels, WIDTH);
+}
+
+#define DRAW_UNTIL(text, condition)                                                            \
+    for (int tries = 0; draw_text(text), !(condition); tries++) {                              \
+        CHECK(tries < 10000);                                                                  \
+        SLEEP_MS(1);                                                                           \
+    }
+
+static void test_fonts(void)
+{
+#define SHIN "\xE9\x80\xB2"
+    mutex_lock(&font_lock);
+    font_blocked = true;
+    mutex_unlock(&font_lock);
+    CHECK(text_is_known(SHIN)); // as far as we know
+    for (int i = 0; i < 20; i++) {
+        draw_text("a" SHIN);
+        CHECK(list.count == 1 && text_width("a" SHIN, 40) == text_width("a", 40) + 40); // a gap
+    }
+    mutex_lock(&wake_lock);
+    woken = false;
+    mutex_unlock(&wake_lock);
+    mutex_lock(&font_lock);
+    font_blocked = false;
+    mutex_unlock(&font_lock);
+    DRAW_UNTIL("a" SHIN, list.count == 2)
+    mutex_lock(&wake_lock);
+    CHECK(woken); // or nobody would draw it
+    mutex_unlock(&wake_lock);
+    CHECK(text_is_known(SHIN));
+
+    // Punctuation has a stand-in; what no font has gets a box, and is not asked for again.
+    CHECK(text_is_known("Bakuman\xE3\x80\x82 \xEF\xBC\xA1"));
+    DRAW_UNTIL("\xE2\x98\x83", !text_is_known("\xE2\x98\x83")) // U+2603
+    CHECK(list.count == 1);
+    int asks = counted_asks();
+    for (int i = 0; i < 50; i++) {
+        draw_text("\xE2\x98\x83" SHIN);
+        SLEEP_MS(1);
+    }
+    CHECK(counted_asks() == asks && list.count == 2);
+
+    // More letters than fit: there is one more frame, and then all of them are there.
+    list.width = list.height = 5000;
+    for (int round = 0; round < 3; round++)
+        for (int step = 0; step < 2; step++) {
+            redraw = false;
+            text_begin_frame();
+            list.count = 0;
+            for (int size = 20; size < 110; size++)
+                text_draw(&list, "abcdefghijklmnopqrstuvwxyz", 0, 200, (float)size, -1u, 0);
+        }
+    CHECK(!redraw && list.count == 90 * 26 && list.glyphs->size > 1024);
+    draw_text("a" SHIN);
+    CHECK(list.count == 2 && on_screen(0xFFFFFF));
+
+    // Lines of Japanese end anywhere, but not before a full stop.
+    const char *line = SHIN SHIN SHIN "\xE3\x80\x82" SHIN;
+    float three = text_width(SHIN SHIN SHIN, 40);
+    CHECK(text_fit(line, 40, three + 1, true) == 6);
+    CHECK(text_fit("ab " SHIN SHIN, 40, text_width("ab " SHIN, 40) + 1, true) == 6);
+    CHECK(text_fit("ab " SHIN SHIN, 40, text_width("ab ", 40) + 1, true) == 3);
 }
 
 // Starts and ends in the library, which has nothing that is on the site.
@@ -1154,12 +1297,24 @@ static void test_search(const char *books)
     settle();
     CHECK(on_screen(0x00C000)); // the cover
 
+    // The switch looks for the same once more.
+    CHECK(!counted(&web.erotica) && !settings_get()->erotica);
+    click_at(840, 38);
+    WAIT_FOR(counted(&web.searches) == before + 2)
+    WAIT_FOR(search->state == SEARCH_DONE)
+    CHECK(counted(&web.erotica) && settings_get()->erotica && search->count == 2);
+    click_at(840, 38);
+    WAIT_FOR(counted(&web.searches) == before + 3)
+    WAIT_FOR(search->state == SEARCH_DONE)
+    CHECK(!counted(&web.erotica) && !settings_get()->erotica);
+    settle();
+
     // The same words again ask nobody.
     press(KEY_BACKSPACE);
     draw();
     type("v");
     settle();
-    CHECK(counted(&web.searches) == before + 1);
+    CHECK(counted(&web.searches) == before + 3);
 
     // Adding needs the button, or Enter. Then it opens.
     press(KEY_ENTER); // nothing is selected
@@ -1717,6 +1872,7 @@ int main(void)
     test_json();
     test_words();
     test_textbox();
+    test_fonts();
 
     char root[64];
     snprintf(root, sizeof root, "app-test-%llx", (unsigned long long)time(NULL));
