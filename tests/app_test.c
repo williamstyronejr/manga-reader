@@ -1867,6 +1867,9 @@ static void test_remembering(const char *books)
     snprintf(other, sizeof other, "%s/../away", books);
     CHECK(ask("SELECT count(*) FROM download") == 0); // all of those before are over
     CHECK(ask("PRAGMA user_version") == 4);
+    char *full = fs_absolute(books);
+    CHECK(full && exists(full, "New Adventure/cover.bmp")); // also in what is a full path
+    free(full);
 
     app_show_manga(manga);
     settle();
