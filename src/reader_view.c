@@ -266,7 +266,7 @@ static void draw_sheet(DrawList *list, Book *book, float dt)
 static float shape_of(const Book *book, int index)
 {
     const Page *page = &book->pages[index];
-    return page->state == PAGE_LOADED ? (float)page->height / (float)page->width : v.shape;
+    return page->width > 0 ? (float)page->height / (float)page->width : v.shape;
 }
 
 // Makes another page the one that y counts from.
@@ -323,15 +323,21 @@ static void draw_strip(DrawList *list, Book *book, float dt)
     count_from(book, top);
     v.top_shape = shape_of(book, v.page);
 
-    // Load what is visible, two screens ahead and one back.
-    int last = v.page, before = 1, after = 1;
+    // Load what is visible, three screens ahead and two back.
+    int last = v.page, before = 0, after = 0;
     float bottom = shape_of(book, last) - v.y;
     while (last < count - 1 && bottom < window)
         bottom += shape_of(book, ++last);
-    for (float end = bottom; last + after < count - 1 && end < 3 * window; after++)
-        end += shape_of(book, last + after);
-    for (float start = -v.y; v.page - before > 0 && start > -window; before++)
-        start -= shape_of(book, v.page - before);
+    for (float end = bottom; last + after < count - 1 && end < 4 * window;)
+        end += shape_of(book, last + ++after);
+    for (float start = -v.y; v.page - before > 0 && start > -2 * window;)
+        start -= shape_of(book, v.page - ++before);
+    // Pages many screens high take long to load, so start on the closest ones earlier.
+    // Not always, because there may be no memory for three of them.
+    if (!after && last < count - 1 && bottom < 9 * window)
+        after = 1;
+    if (!before && v.page > 0 && v.y < 4 * window)
+        before = 1;
     v.first = v.page;
     v.last = last;
     book_want(v.page, last, before, after);

@@ -32,8 +32,8 @@ enum { PART_ROWS = 1024 };
 typedef struct {
     char *name;
     PageState state;
+    int width, height; // 0 until it has been loaded once; known from then on
     // Only while loaded. All parts are PART_ROWS high, except for the last.
-    int width, height;
     Image *parts;
     int part_count;
 } Page;
@@ -83,8 +83,9 @@ void book_remove_pages(const char *manga, const char *chapter);
 void book_choose(int chapter, const Offer *offer); // NULL: the best one
 int64_t book_choice(int chapter); // the id of the offer chosen before, or 0
 
-// Loads the pages from first to last, then this many before and after them, and
-// drops pages further away.
+// Loads the pages from first to last, then up to this many before and after them, and
+// drops pages further away. There is a limit to the memory that pages take: when they
+// are large, it may be only one before and one after, but never less than that.
 void book_want(int first, int last, int before, int after);
 
 #endif
