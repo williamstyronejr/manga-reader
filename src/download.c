@@ -482,10 +482,12 @@ bool download_look_up(const char *link, const char *manga, const char *language)
     return true;
 }
 
+// Also finds a chapter that is complete but not taken yet. Until then nobody
+// else knows, and it must not be loaded once more.
 static Item *find(const char *manga, const char *chapter) // with the lock held
 {
     for (Item *item = d.items; item; item = item->next)
-        if (item->result.chapter && !item->cancelled && item->state != DONE &&
+        if (item->result.chapter && !item->cancelled &&
             strcmp(item->result.chapter, chapter) == 0 && strcmp(item->result.manga, manga) == 0)
             return item;
     return NULL;
@@ -544,7 +546,7 @@ DownloadInfo download_info(const char *manga, const char *chapter)
                      : item->state == WAITING ? DOWNLOAD_WAITING
                                               : DOWNLOAD_RUNNING;
         info.error = item->state == FAILED ? item->result.error : NULL;
-        if (item->state == LOADING || item->state == FINISHING) {
+        if (item->state == LOADING || item->state == FINISHING || item->state == DONE) {
             info.done = item->done;
             info.total = item->pages.count;
         }

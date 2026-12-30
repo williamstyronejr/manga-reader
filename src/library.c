@@ -243,6 +243,11 @@ static void take_scan(Result *result)
 static void take_manga(Result *result)
 {
     Manga *manga = &lib.view.manga[result->index];
+    if (manga->outdated) {
+        manga->outdated = false;
+        manga->state = MANGA_UNLOADED;
+        return;
+    }
     manga->state = MANGA_LOADED;
     manga->chapters = result->chapters;
     if (result->pixels) {
@@ -291,6 +296,8 @@ Manga *library_find(const char *title)
 void library_reload(const char *title)
 {
     Manga *manga = library_find(title);
+    if (manga && manga->state == MANGA_LOADING)
+        manga->outdated = true;
     if (!manga || manga->state != MANGA_LOADED)
         return;
     image_free(&manga->cover);

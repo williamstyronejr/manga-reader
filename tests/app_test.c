@@ -997,8 +997,7 @@ static void test_downloads(const char *books)
     // The site is down, and then does not know it.
     WEB(web.down = true);
     paste(LINK(1));
-    for (int i = 0; i < 1500; i++) // about 24 seconds
-        draw();
+    WAIT_FOR(counted(&web.asked) == 4) // then it gives up
     settle();
     CHECK(!book->title && !exists(books, "New Adventure"));
     WEB(web.down = false);
@@ -1030,7 +1029,16 @@ static void test_downloads(const char *books)
     press(KEY_ENTER);
     press(KEY_ENTER);
     CHECK(book->reading == -1);
+    // Nor does it when all is done, but the screen does not know yet.
+    for (int tries = 0; !exists(folder, "Chapter 1/003.bmp"); tries++) {
+        CHECK(tries < 20000);
+        pass_time(16000000);
+        SLEEP_MS(1);
+    }
+    SLEEP_MS(50);
+    press(KEY_ENTER);
     WAIT_FOR(book->chapters[0].path)
+    CHECK(download_info("New Adventure", "Chapter 1").state == DOWNLOAD_NONE);
     settle();
     CHECK(book->chapters[0].pages == 3 && counted(&web.pages) == 3);
     CHECK(exists(folder, "Chapter 1/001.bmp") && exists(folder, "Chapter 1/003.bmp"));
@@ -1122,6 +1130,15 @@ static void test_downloads(const char *books)
     press(KEY_BACK);
     settle();
     CHECK(library_find("Volumes")->chapters == 3);
+
+    // One more arrives just after its folder has been read.
+    library_reload("Volumes");
+    draw();
+    SLEEP_MS(50);
+    fs_make_dirs(inside(books, "Volumes/Late"));
+    library_reload("Volumes");
+    settle();
+    CHECK(library_find("Volumes")->chapters == 4);
 
     // A title cannot lead out of the library.
     paste(LINK(3));
