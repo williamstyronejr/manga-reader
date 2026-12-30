@@ -40,6 +40,10 @@ void fs_unlock(intptr_t lock);
 bool fs_make_safe(char *name);
 
 char *fs_join(const char *folder, const char *name); // malloc'ed
+// Makes the path of a folder that somebody has typed or copied into one that works from
+// anywhere: without quotes, and with the home folder in place of ~. NULL if it is not a
+// whole path. malloc'ed.
+char *fs_typed_folder(const char *typed);
 char *fs_default_library(void);                      // malloc'ed; may not exist
 char *fs_cache_dir(void);                            // malloc'ed, or NULL
 char *fs_config_dir(void);                           // malloc'ed, or NULL

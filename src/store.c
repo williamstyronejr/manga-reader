@@ -545,6 +545,46 @@ static bool folder_exists(const char *manga, const char *chapter)
     return found;
 }
 
+// If this library is new, but has most of the manga of one whose folder is gone, it is
+// that one: the user has moved it.
+static void follow_library(sqlite3 *db, const char *library)
+{
+    sqlite3_stmt *s;
+    if (sqlite3_prepare_v2(db, "SELECT library.id, library.path, manga.name FROM library"
+                               " JOIN manga ON manga.library = library.id"
+                               " WHERE NOT EXISTS (SELECT 1 FROM library WHERE path = ?1)"
+                               " ORDER BY library.id",
+                           -1, &s, NULL) != SQLITE_OK)
+        return;
+    sqlite3_bind_text(s, 1, library, -1, SQLITE_STATIC);
+    int64_t best = 0;
+    int most = 0;
+    for (bool more = sqlite3_step(s) == SQLITE_ROW; more;) {
+        int64_t id = sqlite3_column_int64(s, 0);
+        const char *path = (const char *)sqlite3_column_text(s, 1);
+        uint64_t size, modified;
+        bool gone = path && !fs_stat(path, &size, &modified);
+        int all = 0, here = 0;
+        do {
+            const char *name = (const char *)sqlite3_column_text(s, 2);
+            all++;
+            here += gone && name && folder_exists(name, NULL);
+            more = sqlite3_step(s) == SQLITE_ROW;
+        } while (more && sqlite3_column_int64(s, 0) == id);
+        if (here * 2 > all && here > most) {
+            best = id;
+            most = here;
+        }
+    }
+    sqlite3_finalize(s);
+    Job *job = best ? new_job(LOAD, "", "") : NULL;
+    if (job) {
+        job->id = best;
+        execute(db, "UPDATE library SET path = ?1 WHERE id = ?9", library, job);
+        free_job(job);
+    }
+}
+
 static StoredDownloads read_downloads(sqlite3 *db, const char *library)
 {
     StoredDownloads all = {0};
@@ -616,6 +656,8 @@ THREAD_FUNCTION(database)
     char *full = fs_absolute(st.library);
     const char *library = full ? full : st.library;
     sqlite3 *db = open_database();
+    if (db)
+        follow_library(db, library);
     // A window that was just closed may need a moment to end.
     enum { PAUSE = 20, TRIES = 3000 / PAUSE };
     int tries = 0; // that are left to get at the downloads

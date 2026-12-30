@@ -30,29 +30,42 @@ static struct {
     Quad language; // the button
 } v = {.selected = -1, .columns = 1};
 
-// In the top right corner, up to x: the language to read in, for every manga that
-// has none of its own, and ways to find one. Returns their width.
-static float draw_buttons(DrawList *list, float x, float offset)
+void library_view_reset(void)
 {
-    float s = list->scale;
+    v.scroll = (Scroll){0};
+    v.selected = -1;
+    v.drawn = false;
+}
+
+// In the top right corner, up to right: the settings, the language to read in, for every
+// manga that has none of its own, and ways to find one. Returns their width.
+static float draw_buttons(DrawList *list, float right, float offset)
+{
+    float s = list->scale, gap = roundf(8 * s), x = right;
     const char *name = language_name(settings_get()->language);
     float w = ui_menu_button_width("Language", name, s);
+    float settings_w = ui_button_width("Settings", s);
+    if (right - settings_w - gap - w >= MARGIN * s) { // S does the same
+        if (ui_button(list, "Settings", roundf(right - settings_w), roundf(26 * s) - offset))
+            app_show_settings();
+        x = roundf(right - settings_w) - gap;
+    }
     v.language = (Quad){.x = roundf(x - w), .y = roundf(26 * s) - offset, .w = w,
                         .h = roundf(MENU_BUTTON * s)};
     if (ui_menu_button(list, "Language", name, v.language.x, v.language.y))
         ui_menu_open(v.language.x, v.language.y, w, v.language.h);
-    float gap = roundf(8 * s), left = v.language.x - gap - ui_button_width("Search", s);
+    float left = v.language.x - gap - ui_button_width("Search", s);
     if (left < MARGIN * s)
-        return w; // F does the same
+        return right - v.language.x; // F does the same
     if (ui_button(list, "Search", left, v.language.y))
         app_show_search(NULL, false);
     const char *add = "Add from copied link";
     float add_x = left - gap - ui_button_width(add, s);
     if (add_x < 200 * s)
-        return x - left; // Ctrl+V does the same
+        return right - left; // Ctrl+V does the same
     if (ui_button(list, add, add_x, v.language.y))
         app_paste(false);
-    return x - add_x;
+    return right - add_x;
 }
 
 static void draw_menu(DrawList *list)
@@ -85,6 +98,7 @@ static void draw_message(DrawList *list, const Library *library)
     ui_centered(list, where, y + 10 * s, 14 * s, TEXT_NORMAL);
     ui_centered(list, "Then press F5", y + 34 * s, 14 * s, TEXT_DIM);
     ui_centered(list, "Or press F to search MangaDex", y + 72 * s, 14 * s, TEXT_NORMAL);
+    ui_centered(list, "Or press S to choose another folder", y + 96 * s, 14 * s, TEXT_NORMAL);
 }
 
 static void draw_card(DrawList *list, Manga *manga, int index, float x, float y, float w, float h,
@@ -254,6 +268,9 @@ static void on_key(Key key)
         break;
     case KEY_F:
         app_show_search(NULL, false);
+        break;
+    case KEY_S:
+        app_show_settings();
         break;
     case KEY_L:
         if (v.scroll.position < HEADER)

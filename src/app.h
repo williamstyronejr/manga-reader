@@ -1,4 +1,4 @@
-// Which screen is showing: the library, one manga, or a chapter being read.
+// Which screen is showing: the library, one manga, a chapter being read, and so on.
 #ifndef APP_H
 #define APP_H
 
@@ -16,6 +16,11 @@ void app_show_chapter(int chapter);
 // Looks for these words, or with NULL shows the last search. What is chosen there is
 // added to the library, or to the open manga as another source.
 void app_show_search(const char *words, bool for_open_manga);
+void app_show_settings(void);
+// Goes on with the library in the folder with this name, as the user has typed it, and
+// remembers it; "" is the usual one. Makes the folder if there is none. Returns NULL, or
+// why it cannot be done, and then nothing has changed.
+const char *app_use_library(const char *folder);
 void app_leave_manga(void);          // to where it was opened from
 const char *app_manga_is_from(void); // the name of that
 

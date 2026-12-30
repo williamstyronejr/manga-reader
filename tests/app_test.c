@@ -1985,6 +1985,180 @@ static void test_remembering(const char *books)
 }
 
 // Takes away what the tests have added to the library.
+static void check_typed(const char *typed, const char *expected)
+{
+    char *path = fs_typed_folder(typed);
+    CHECK(expected ? path && strcmp(path, expected) == 0 : !path);
+    free(path);
+}
+
+static void test_typed_folders(void)
+{
+    check_typed("", NULL);
+    check_typed("Manga", NULL);
+    check_typed("./Manga", NULL);
+    check_typed("\"\"", NULL);
+#ifdef _WIN32
+    check_typed("C:\\My manga\\", "C:/My manga");
+    check_typed("\"D:\\a\\b\"", "D:/a/b");
+    check_typed("d:/", "d:/");
+    check_typed("d:", NULL);
+    check_typed("/a", NULL);
+    check_typed("\\\\server\\share\\", "//server/share");
+#else
+    check_typed("/", "/");
+    check_typed("  /a/My manga// ", "/a/My manga");
+    check_typed("'/a/b'", "/a/b");
+    check_typed("/a/~", "/a/~");
+    char *old = fs_join(getenv("HOME"), ""); // which is not a whole path in this test
+    SET_ENV("HOME", "/home/me");
+    check_typed("~", "/home/me");
+    check_typed("~/My manga/", "/home/me/My manga");
+    check_typed("~you/a", NULL);
+    old[strlen(old) - 1] = 0;
+    SET_ENV("HOME", old);
+    free(old);
+#endif
+}
+
+// Replaces what is in the box of the settings.
+static void choose_folder(const char *path)
+{
+    press(KEY_S);
+    settle();
+    CHECK(typing);
+    paste(path);
+    press(KEY_ENTER);
+    settle();
+}
+
+// Whole, as somebody would type it.
+static char *whole(const char *folder)
+{
+    char *path = fs_absolute(folder);
+    CHECK(path);
+#ifdef _WIN32
+    if (strncmp(path, "\\\\?\\", 4) == 0)
+        memmove(path, path + 4, strlen(path + 4) + 1);
+#endif
+    return path;
+}
+
+// The library in another folder, with a database of its own to begin with.
+static void test_library_folder(const char *root)
+{
+    char *data = fs_data_dir(), *database = fs_join(data, "library.db");
+    CHECK(fs_rename(database, inside(root, "junk.db")));
+    free(database);
+    free(data);
+
+    char first[100], *top = whole(root);
+    snprintf(first, sizeof first, "%s/first", root);
+    write_picture(inside(first, "One/Chapter 1"), "1.bmp", 0xC00000);
+    write_picture(inside(first, "One/Chapter 1"), "2.bmp", 0x00C000);
+    write_picture(inside(first, "Two/Chapter 1"), "1.bmp", 0x0000C0);
+    app_start(first);
+    Library *library = settle();
+    CHECK(library->count == 2);
+    open_first();
+    CHECK(strcmp(book_update()->title, "One") == 0);
+    book_mark(0, true);
+    press(KEY_BACK);
+
+    // Nothing changes if it cannot be used.
+    char *file = fs_join(top, "file");
+    CHECK(fs_write(inside(root, "file"), "x", 1));
+    choose_folder("somewhere/else");
+    CHECK(typing && strcmp(library_path(), first) == 0 && library->count == 2);
+    press(KEY_BACK);
+    choose_folder(file);
+    CHECK(typing && strcmp(library_path(), first) == 0 && !settings_get()->library[0]);
+    char large[400];
+    memset(large, 'a', sizeof large);
+    large[0] = '/';
+    large[sizeof large - 1] = 0;
+    paste(large); // must not end up as the first part of it
+    press(KEY_BACK);
+    settle();
+    CHECK(!typing && library->count == 2);
+    free(file);
+
+    // A new folder gets made. Downloads that were not finished stay with the old one.
+    WEB(web.slow = true);
+    paste(LINK(1));
+    WAIT_FOR(book_update()->title && book_update()->listed && book_update()->chapter_count > 1)
+    settle();
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    WAIT_FOR(download_busy("New Adventure"))
+    press(KEY_BACK);
+    settle();
+    char *second = fs_join(top, "a new/second one");
+    choose_folder(second);
+    WEB(web.slow = false);
+    CHECK(!typing && library->state == LIBRARY_READY && library->count == 0);
+    CHECK(exists(root, "a new/second one") && !download_busy("New Adventure"));
+    CHECK(settings_get()->library[0] && strcmp(library_path(), settings_get()->library) == 0);
+    char *config = fs_config_dir(), *path = fs_join(config, "settings.txt");
+    size_t size = 0;
+    char *text = (char *)fs_read(path, 1000, &size);
+    CHECK(text && size > 11 && text[size - 1] == '\n');
+    CHECK(memcmp(text + size - 12, "/second one\n", 12) == 0);
+    free(text);
+    free(path);
+    free(config);
+
+    // What is added goes there.
+    paste(LINK(2));
+    WAIT_FOR(exists(second, "Volumes") && book_update()->title)
+    settle();
+    CHECK(!exists(first, "Volumes"));
+    press(KEY_BACK);
+
+    // Back again, and the download goes on.
+    char *old = whole(first);
+    choose_folder(old);
+    WAIT_FOR(exists(first, "New Adventure/Chapter 1"))
+    WAIT_FOR(!download_busy("New Adventure"))
+    library = settle();
+    CHECK(library->count == 3);
+
+    // Moving the folder keeps what is known. A folder that has something else does not get it.
+    char *moved = fs_join(top, "moved");
+    choose_folder(second);
+    CHECK(fs_rename(first, inside(root, "moved")));
+    write_picture(inside(root, "other/Three"), "1.bmp", 0xC00000);
+    char *other = fs_join(top, "other");
+    choose_folder(other);
+    CHECK(library->count == 1);
+    choose_folder(moved);
+    CHECK(library->count == 3);
+    press(KEY_HOME);
+    press(KEY_RIGHT);
+    press(KEY_RIGHT);
+    press(KEY_ENTER);
+    settle();
+    CHECK(strcmp(book_update()->title, "One") == 0);
+    CHECK(book_update()->chapters[0].progress.read);
+    press(KEY_BACK);
+
+    // Nothing in the box: the usual one.
+    press(KEY_S);
+    press(KEY_BACKSPACE);
+    press(KEY_ENTER);
+    settle();
+    char *usual = fs_default_library();
+    CHECK(strcmp(library_path(), usual) == 0 && !settings_get()->library[0]);
+    CHECK(library->count == 0);
+    free(usual);
+    app_stop();
+    free(old);
+    free(other);
+    free(moved);
+    free(second);
+    free(top);
+}
+
 static void remove_downloads(const char *root, const char *books)
 {
     static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
@@ -2016,10 +2190,12 @@ int main(void)
     test_webp(inside(root, "webp"));
     SET_ENV("XDG_CACHE_HOME", cache); // Linux
     SET_ENV("HOME", cache);           // macOS
+    SET_ENV("USERPROFILE", cache);
     SET_ENV("LOCALAPPDATA", cache);   // Windows
     SET_ENV("XDG_CONFIG_HOME", cache);
     SET_ENV("APPDATA", cache);
     SET_ENV("XDG_DATA_HOME", cache);
+    test_typed_folders();
 
     write_picture(inside(books, "B 10/Chapter 1"), "1.bmp", 0xC00000);
     write_picture(inside(books, "B 2/Chapter 1"), "1.bmp", 0x00C000);
@@ -2130,6 +2306,7 @@ int main(void)
     app_stop();
 
     test_restart(books);
+    test_library_folder(root);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;
