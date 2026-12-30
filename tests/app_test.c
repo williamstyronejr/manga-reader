@@ -1241,7 +1241,7 @@ static void test_fonts(void)
             text_begin_frame();
             list.count = 0;
             for (int size = 20; size < 110; size++)
-                text_draw(&list, "abcdefghijklmnopqrstuvwxyz", 0, 200, (float)size, -1u, 0);
+                text_draw(&list, "abcdefghijklmnopqrstuvwxyz", 0, 200, (float)size, 0xFFFFFFFF, 0);
         }
     CHECK(!redraw && list.count == 90 * 26 && list.glyphs->size > 1024);
     draw_text("a" SHIN);
