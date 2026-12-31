@@ -46,6 +46,7 @@ typedef enum {
     EVENT_RELEASE,       // main button let go, maybe outside the window
     EVENT_SCROLL,        // by amount, positive is down
     EVENT_KEY,           // key pressed, or repeated while held
+    EVENT_KEY_RELEASE,   // key is up again. KEY_NONE: all of them, as far as we know
     EVENT_TEXT,          // something was typed; only while plat_text_input is on
     EVENT_PASTE,         // text from the clipboard, after Ctrl+V or plat_paste
 } EventType;

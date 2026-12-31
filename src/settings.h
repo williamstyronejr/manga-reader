@@ -13,6 +13,7 @@ typedef enum {
 typedef struct {
     ReaderView view;
     bool right_to_left;
+    bool smooth_scrolling; // in the reader, with the keys and the wheel
     char language[16]; // to read in, see language.h; "" becomes English
     bool erotica; // whether searches show manga that their site calls that
     char library[256]; // the folder with the manga; "": the usual one

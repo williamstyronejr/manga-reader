@@ -16,6 +16,8 @@
 // Logical units.
 #define BAR 48.0f
 #define STEP 120.0f       // one press of an arrow key
+#define SPEED 18.0f       // how fast scrolling gets to where it should: ui_approach
+#define SMOOTH_SPEED 12.0f // the same with smooth scrolling
 #define STRIP_WIDTH 800.0f
 #define DRAG_START 6.0f   // less movement than this is a click
 #define PUSH 150.0f       // how far a finger scrolls past the edge to turn the page
@@ -65,6 +67,7 @@ static struct {
     bool turned;        // by this finger gesture
     uint64_t last_push;
     uint64_t last_move; // when the sheet was last scrolled
+    int held;           // smooth scrolling: down (1) or up (-1) until the key is let go
 
     // From the last frame, for events.
     float s, window_w, window_h;
@@ -178,7 +181,8 @@ static void move(float dt)
 {
     v.x = between(v.x, 0, v.limit_x);
     v.target_y = between(v.target_y, v.min_y, v.max_y);
-    v.y = ui_approach(v.y, v.target_y, 18, dt, 0.4f / v.scale);
+    float speed = settings_get()->smooth_scrolling ? SMOOTH_SPEED : SPEED;
+    v.y = ui_approach(v.y, v.target_y, speed, dt, 0.4f / v.scale);
     v.y = between(v.y, v.min_y, v.max_y);
 }
 
@@ -498,6 +502,7 @@ static void show_help(bool show)
 {
     v.help = show;
     v.pressed = false; // whatever the button was held for
+    v.held = 0;
 }
 
 static void draw_title_bar(DrawList *list, const Book *book, float opacity)
@@ -589,6 +594,18 @@ static void draw_note(DrawList *list, const Book *book, float bar)
               ui_opacity(TEXT_BRIGHT, opacity), 0);
 }
 
+// While an arrow key is held, the target stays one step ahead of where we are, which
+// gives an even speed. It is the one that a single press starts with.
+static void keep_scrolling(float dt)
+{
+    if (!v.held || !v.placed || at_edge((float)v.held))
+        return;
+    float amount = STEP * v.s * SMOOTH_SPEED * dt * (float)v.held;
+    v.target_y = between(v.target_y + amount / v.scale, v.min_y, v.max_y);
+    v.last_move = plat_now_ns();
+    ui.moving = true;
+}
+
 void reader_view_draw(DrawList *list, float dt)
 {
     list->background = 0x0C0C10;
@@ -622,6 +639,7 @@ void reader_view_draw(DrawList *list, float dt)
             draw_strip(list, book, dt);
         else
             draw_sheet(list, book, dt);
+        keep_scrolling(dt); // from the next frame on
         track(book);
     }
     bool help = v.help, clicked = ui.clicked, has_pointer = ui.has_pointer;
@@ -769,9 +787,18 @@ static void zoom(float factor, float x, float y)
     v.y = v.target_y = sheet_y - y / v.scale;
 }
 
+static void scroll_step(int direction)
+{
+    bool smooth = settings_get()->smooth_scrolling;
+    if (smooth && v.held == direction)
+        return; // see keep_scrolling
+    v.held = smooth && !at_edge((float)direction) ? direction : 0;
+    scroll(STEP * v.s * (float)direction);
+}
+
 static void on_key(Key key)
 {
-    float screen = v.window_h * 0.85f, step = STEP * v.s;
+    float screen = v.window_h * 0.85f;
     // In a strip, right is always onward.
     bool turned = settings_get()->right_to_left && settings_get()->view != VIEW_STRIP;
     switch (key) {
@@ -782,10 +809,10 @@ static void on_key(Key key)
         turn(turned ? 1 : -1);
         break;
     case KEY_DOWN:
-        scroll(step);
+        scroll_step(1);
         break;
     case KEY_UP:
-        scroll(-step);
+        scroll_step(-1);
         break;
     case KEY_PAGE_DOWN:
         scroll(screen);
@@ -901,6 +928,10 @@ void reader_view_event(const Event *event)
         break;
     case EVENT_KEY:
         on_key(event->key);
+        break;
+    case EVENT_KEY_RELEASE:
+        if (event->key == (v.held > 0 ? KEY_DOWN : KEY_UP) || event->key == KEY_NONE)
+            v.held = 0;
         break;
     default:
         break;

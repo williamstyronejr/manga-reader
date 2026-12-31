@@ -143,7 +143,8 @@ void textbox_draw(DrawList *list, TextBox *box, const char *hint, float x, float
 {
     float s = list->scale, size = 16 * s, pad = roundf(14 * s), room = w - 2 * pad;
     float edge = fmaxf(roundf(s), 1), left = x + pad, baseline = ui_baseline(y, h, size);
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 10 * s, .color = ACCENT});
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 10 * s,
+                           .color = box->idle ? TEXT_FAINT : ACCENT});
     draw_quad(list, (Quad){.x = x + edge, .y = y + edge, .w = w - 2 * edge, .h = h - 2 * edge,
                            .radius = 10 * s - edge, .color = CARD});
 
@@ -178,7 +179,7 @@ void textbox_draw(DrawList *list, TextBox *box, const char *hint, float x, float
                                              width_of(box, probe.cursor, next, size) / 2;
         move(box, right_half ? next : probe.cursor);
     }
-    if (box->all)
+    if (box->all && !box->idle)
         draw_quad(list, (Quad){.x = left - 2 * s, .y = y + h / 2 - 12 * s,
                                .w = text_width(visible, size) + 4 * s, .h = 24 * s,
                                .radius = 4 * s, .color = 0xFF46547E});
@@ -187,7 +188,7 @@ void textbox_draw(DrawList *list, TextBox *box, const char *hint, float x, float
     else
         text_draw(list, hint, left, baseline, size, TEXT_DIM, room);
     // It does not blink: that would keep the whole computer awake.
-    if (!box->all)
+    if (!box->all && !box->idle)
         draw_quad(list, (Quad){.x = roundf(left + width_of(box, box->first, box->cursor, size)),
                                .y = roundf(y + h / 2 - 11 * s), .w = fmaxf(roundf(1.5f * s), 1),
                                .h = roundf(22 * s), .color = ACCENT});
