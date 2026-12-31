@@ -33,6 +33,7 @@ typedef enum {
     KEY_D,
     KEY_F,
     KEY_L,
+    KEY_O,
     KEY_R,
     KEY_S,
     KEY_T,

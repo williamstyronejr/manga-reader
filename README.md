@@ -82,6 +82,7 @@ the back button of the mouse go back.
 | `F`, Ctrl+F | library: search | |
 | `S` | library: settings; chapters: choose the source, or find one | dual pages: move on by one, if the wrong two are together |
 | `L` | choose the language | |
+| `O` | chapters: list them from the first to the last, or the other way around | |
 | `T` | chapters: choose the title to show | |
 | `?`, F1 | | show or hide the list of these keys |
 | Delete | move to the trash, after asking | |
@@ -111,6 +112,9 @@ wide pages are shown alone. The strip has every page of the chapter below the ot
 The app remembers the page in every chapter. "Continue" next to the chapters, or
 Enter, goes on from there. A chapter counts as read once you reach its end; `R`, or
 the button that shows up in its row, changes that by hand.
+
+Chapters are sorted by number. Click "Number" above the list, or press `O`, to have the last
+one at the top. This only changes the list, not the order in which chapters follow each other.
 
 After the last page comes the next chapter. Pages much taller than wide (webtoons)
 fill the width and scroll in every view.

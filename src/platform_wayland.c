@@ -558,6 +558,7 @@ static Key translate_key(uint32_t code)
     case KEY_CODE_D: return KEY_D;
     case KEY_CODE_F: return KEY_F;
     case 38: return KEY_L;
+    case 24: return KEY_O;
     case 19: return KEY_R;
     case 31: return KEY_S;
     case 20: return KEY_T;

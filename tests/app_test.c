@@ -706,7 +706,8 @@ static void test_options(void)
     press(KEY_2);
     press(KEY_HOME); // not where we left off
     settle();
-    CHECK(saved("view dual\ndirection left-to-right\nscrolling steps\npages limited\nlanguage en\nerotica hide\n"));
+    CHECK(saved("view dual\ndirection left-to-right\nscrolling steps\nchapters first-first\n"
+                "pages limited\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
     CHECK(color_at(x - 2, y, RED) && color_at(x + 1, y, GREEN)); // no gap
 
@@ -748,7 +749,8 @@ static void test_options(void)
     press(KEY_HOME);
     press(KEY_D);
     settle();
-    CHECK(saved("view dual\ndirection right-to-left\nscrolling steps\npages limited\nlanguage en\nerotica hide\n"));
+    CHECK(saved("view dual\ndirection right-to-left\nscrolling steps\nchapters first-first\n"
+                "pages limited\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, GREEN) && color_at(right, y, RED));
     press(KEY_S); // other pairs
     settle();
@@ -843,7 +845,8 @@ static void test_options(void)
     CHECK(color_at(x, y, GREEN) && !color_at(60, y, GREEN));
     press(KEY_D);
     settle();
-    CHECK(saved("view single\ndirection left-to-right\nscrolling steps\npages limited\nlanguage en\nerotica hide\n"));
+    CHECK(saved("view single\ndirection left-to-right\nscrolling steps\nchapters first-first\n"
+                "pages limited\nlanguage en\nerotica hide\n"));
     press(KEY_BACK);
     settle();
 }
@@ -1066,6 +1069,44 @@ static void test_sources(void)
     CHECK(strcmp(site_of(&book->chapters[2]), "Site A") == 0);
     CHECK(strcmp(book->chapters[2].offer->team, "Team A") == 0);
     CHECK(strcmp(site_of(chapter_called("Chapter 4: Four")), "Site B") == 0); // fills the gap
+
+    // The other way around, the one without a number stays last. What is read next does not
+    // change.
+    bool started;
+    int next = book_next(book, &started);
+    press(KEY_O);
+    settle();
+    CHECK(settings_get()->last_first && book_next(book, &started) == next);
+    CHECK(strcmp(book->chapters[0].title, "Chapter 1") == 0);
+    press(KEY_HOME);
+    press(KEY_R); // chapter 4
+    settle();
+    CHECK(chapter_called("Chapter 4: Four")->progress.read);
+    press(KEY_R);
+    press(KEY_END);
+    press(KEY_R);
+    settle();
+    CHECK(chapter_called("Extra")->progress.read && !chapter_called("Chapter 4: Four")->progress.read);
+    press(KEY_R);
+    press(KEY_UP);
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->reading == 0);
+    press(KEY_BACK); // selects the chapter that was read
+    settle();
+    press(KEY_UP);
+    press(KEY_O);
+    press(KEY_ENTER);
+    settle();
+    CHECK(!settings_get()->last_first && book->reading == 1);
+    press(KEY_BACK);
+    settle();
+    click_at(850, 122);
+    settle();
+    CHECK(settings_get()->last_first && book->reading < 0);
+    click_at(850, 122);
+    settle();
+    CHECK(!settings_get()->last_first);
 
     // The other site first, where it has the chapter.
     pick(KEY_S, KEY_DOWN, 1);
