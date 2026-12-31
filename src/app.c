@@ -1,5 +1,6 @@
 #include "app.h"
 #include "book.h"
+#include "config.h"
 #include "detail_view.h"
 #include "download.h"
 #include "fs.h"
@@ -48,6 +49,7 @@ static bool link_to_open; // see app_paste; for the next EVENT_PASTE
 static bool open_added;   // open the next manga that gets added
 static int frames;        // drawn so far, up to 3
 static char *folder;      // of the library
+static bool pretend;      // see app_pretend
 
 // Manga that sites have been asked about, in the order the answers came. Before one gets a
 // folder, it has to be clear that it is not in the library already.
@@ -519,7 +521,8 @@ static void open_library(char *path) // which is ours from now on
 static void load_stored(void)
 {
     store_load_names(CHOSEN_NAMES);
-    store_load_downloads();
+    if (!pretend)
+        store_load_downloads();
 }
 
 // Saves everything.
@@ -613,27 +616,42 @@ static void go_to(SidebarItem item)
         app_show_settings();
 }
 
-// The screen gets what is right of the sidebar, and does not have to know about it.
+static void move_quads(DrawList *list, int first, float x)
+{
+    for (int i = first; x != 0 && i < list->count; i++)
+        list->quads[i].x += x;
+}
+
+// The screen gets what is next to the sidebar, and does not have to know about it. Neither
+// has to know which one is on the left.
 static void draw_screen(DrawList *list, float dt)
 {
     const Screen *drawn = screen;
     float side = screen == &reader_screen ? 0 : sidebar_width(list);
+    float screen_x = theme.sidebar_right ? 0 : side;
+    float side_x = theme.sidebar_right ? (float)list->width - side : 0;
     list->width -= (int)side;
-    ui.pointer_x -= side;
+    ui.pointer_x -= screen_x;
     screen->draw(list, dt);
     if (screen == drawn)
         ui_draw_message(list);
     list->width += (int)side;
-    ui.pointer_x += side;
-    for (int i = 0; side > 0 && i < list->count; i++)
-        list->quads[i].x += side;
-    int item = side > 0 && screen == drawn ? sidebar_draw(list, current_item()) : -1;
+    ui.pointer_x += screen_x;
+    move_quads(list, 0, screen_x);
+    if (side <= 0 || screen != drawn)
+        return;
+    int first = list->count;
+    ui.pointer_x -= side_x;
+    int item = sidebar_draw(list, current_item());
+    ui.pointer_x += side_x;
+    move_quads(list, first, side_x);
     if (item >= 0)
         go_to((SidebarItem)item);
 }
 
 void app_draw(DrawList *list)
 {
+    config_update();
     take_chosen_names();
     resume_downloads();
     take_downloads();
@@ -692,8 +710,15 @@ void app_event(const Event *event)
         screen->event(event);
 }
 
+void app_pretend(void)
+{
+    pretend = true;
+    store_pretend();
+}
+
 void app_start(const char *library_path)
 {
+    config_start();
     size_t size = strlen(library_path) + 1;
     char *path = malloc(size);
     if (path)
@@ -707,6 +732,7 @@ void app_stop(void)
     text_stop();
     search_stop();
     close_library();
+    config_stop();
     screen = &library_screen;
     frames = 0;
     plat_text_input(false);

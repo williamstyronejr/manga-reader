@@ -44,6 +44,8 @@ void draw_quad(DrawList *list, Quad quad)
     float limit = (quad.w < quad.h ? quad.w : quad.h) / 2;
     if (quad.radius > limit)
         quad.radius = limit;
+    if (quad.radius < 0)
+        quad.radius = 0;
     list->quads[list->count++] = quad;
 }
 

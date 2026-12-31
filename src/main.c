@@ -1,6 +1,8 @@
 #include "app.h"
+#include "config.h"
 #include "fs.h"
 #include "platform.h"
+#include "screenshot.h"
 #include "settings.h"
 
 #include <stdio.h>
@@ -44,15 +46,37 @@ int main(int argc, char **argv)
         .draw = app_draw,
         .event = app_event,
     };
-    const char *folder = NULL;
+    const char *folder = NULL, *picture = NULL, *screen = "library";
+    int width = app.width, height = app.height;
     for (int i = 1; i < argc; i++) {
+        const char *next = i + 1 < argc ? argv[i + 1] : NULL;
         // Print the time from main() to the first frame, then exit.
         if (strcmp(argv[i], "--bench-startup") == 0) {
             app.presented = report_startup;
         } else if (strcmp(argv[i], "--cpu") == 0) {
             app.cpu_only = true;
+        } else if (strcmp(argv[i], "--show-config") == 0) {
+            char *text = config_template();
+            fputs(text ? text : "", stdout);
+            free(text);
+            return EXIT_SUCCESS;
+        } else if (strcmp(argv[i], "--check-config") == 0) {
+            return config_check(stdout) ? EXIT_SUCCESS : EXIT_FAILURE;
+        } else if (strcmp(argv[i], "--screenshot") == 0 && next) {
+            picture = argv[++i];
+        } else if (strcmp(argv[i], "--screen") == 0 && next) {
+            screen = argv[++i];
+        } else if (strcmp(argv[i], "--size") == 0 && next &&
+                   sscanf(next, "%dx%d", &width, &height) == 2 && width >= 200 &&
+                   width <= 8000 && height >= 200 && height <= 8000) {
+            i++;
         } else if (argv[i][0] == '-' || folder) {
-            fprintf(stderr, "usage: manga-reader [--cpu] [--bench-startup] [library folder]\n");
+            fprintf(stderr,
+                    "usage: manga-reader [--cpu] [--bench-startup] [library folder]\n"
+                    "       manga-reader --show-config | --check-config\n"
+                    "       manga-reader --screenshot FILE.png [--screen NAME] [--size 1280x800] "
+                    "[library folder]\n"
+                    "Screens: %s\n", config_screens);
             return EXIT_FAILURE;
         } else {
             folder = argv[i];
@@ -62,9 +86,16 @@ int main(int argc, char **argv)
     if (!folder && settings_get()->library[0])
         folder = settings_get()->library;
     char *fallback = folder ? NULL : fs_default_library();
+    if (!folder)
+        folder = fallback ? fallback : "Manga";
+    if (picture) {
+        bool ok = screenshot(picture, screen, width, height, folder);
+        free(fallback);
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     // Started before the window, so the library is usually there in time for
     // the first frame.
-    app_start(folder ? folder : fallback ? fallback : "Manga");
+    app_start(folder);
     int exit_code = plat_run(&app);
     app_stop();
     free(fallback);

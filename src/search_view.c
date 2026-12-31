@@ -154,7 +154,7 @@ static bool use_result(const SearchResult *result) // true: another screen shows
 static void draw_highlight(DrawList *list, float x, float y, float w, float h, bool selected)
 {
     float s = list->scale;
-    draw_quad(list, (Quad){.x = x, .y = y + s, .w = w, .h = h - 2 * s, .radius = 8 * s,
+    draw_quad(list, (Quad){.x = x, .y = y + s, .w = w, .h = h - 2 * s, .radius = theme_radius(8 * s),
                            .color = theme.card});
     if (selected)
         draw_quad(list, (Quad){.x = x, .y = y + 11 * s, .w = 3 * s, .h = h - 22 * s,
@@ -164,7 +164,7 @@ static void draw_highlight(DrawList *list, float x, float y, float w, float h, b
 static bool draw_action(DrawList *list, const char *text, float x, float y, float w)
 {
     float s = list->scale, h = roundf(28 * s);
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s,
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(8 * s),
                            .color = ui_hover(x, y, w, h) ? theme.accent_hover : theme.accent});
     text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s, theme.accent_text,
               0);
@@ -183,7 +183,7 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
     if (result->cover.width)
         result->fade = ui_approach(result->fade, 1, 10, dt, 0.01f);
     ui_cover(list, (Quad){.x = roundf(x + PAD * s), .y = roundf(y + PAD * s),
-                          .w = roundf(COVER * s), .h = roundf(COVER * 1.5f * s), .radius = 6 * s,
+                          .w = roundf(COVER * s), .h = roundf(COVER * 1.5f * s), .radius = theme_radius(6 * s),
                           .color = hover || selected ? theme.card_selected : theme.card},
              &result->cover, result->fade, about->cover ? NULL : about->title);
 
@@ -267,7 +267,7 @@ static void draw_header(DrawList *list, float left, float w)
     float text_w = fminf(text_width(text, 14 * s), room), back_w = text_w + 20 * s;
     bool hover = ui_hover(x, y, back_w, h);
     if (hover)
-        draw_quad(list, (Quad){.x = x, .y = y, .w = back_w, .h = h, .radius = 8 * s,
+        draw_quad(list, (Quad){.x = x, .y = y, .w = back_w, .h = h, .radius = theme_radius(8 * s),
                                .color = theme.card});
     text_draw(list, text, x + 10 * s, ui_baseline(y, h, 14 * s), 14 * s,
               hover ? theme.text : theme.text_normal, text_w + 1);

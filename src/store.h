@@ -59,6 +59,7 @@ typedef struct {
 // The file is only opened once something is asked for.
 void store_start(const char *library_path);
 void store_stop(void); // finishes what is still to be saved
+void store_pretend(void); // before anything else: from now on nothing is saved for good
 
 // Asks for what is known about a manga. The answer goes to store_take, after a
 // call to plat_wake; there always is one, even if the database cannot be used.

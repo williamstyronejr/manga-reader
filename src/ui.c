@@ -189,7 +189,7 @@ bool ui_menu_button(DrawList *list, const char *label, const char *value, float 
     float w = ui_menu_button_width(label, value, s);
     x = roundf(x);
     y = roundf(y);
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s,
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(8 * s),
                            .color = ui_hover(x, y, w, h) ? theme.card_hover : theme.card});
     float baseline = ui_baseline(y, h, size);
     text_draw(list, label, x + 11 * s, baseline, size, theme.text_dim, 0);
@@ -206,7 +206,7 @@ float ui_button_width(const char *text, float s)
 bool ui_button(DrawList *list, const char *text, float x, float y)
 {
     float s = list->scale, h = roundf(MENU_BUTTON * s), w = ui_button_width(text, s);
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s,
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(8 * s),
                            .color = ui_hover(x, y, w, h) ? theme.card_hover : theme.card});
     text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s, theme.text, 0);
     return ui_clicked(x, y, w, h);
@@ -335,8 +335,8 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
 
     menu.drawing = true;
     draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = 11 * s, .color = theme.panel_border});
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 10 * s,
+                           .radius = theme_radius(11 * s), .color = theme.panel_border});
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(10 * s),
                            .color = theme.panel});
     int chosen = menu.enter ? menu.selected : -1;
     menu.enter = false;
@@ -352,7 +352,7 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
         float top = y + pad + (float)(i - menu.first) * row, right = x + w - pad - 12 * s;
         if (i == menu.selected)
             draw_quad(list, (Quad){.x = x + pad, .y = top, .w = w - 2 * pad, .h = row,
-                                   .radius = 7 * s, .color = theme.panel_selected});
+                                   .radius = theme_radius(7 * s), .color = theme.panel_selected});
         if (items[i].checked)
             text_draw(list, "\xE2\x9C\x93", x + pad + 9 * s, ui_baseline(top, row, size), size,
                       theme.accent, 0);
@@ -439,8 +439,8 @@ int ui_draw_question(DrawList *list)
     draw_quad(list, (Quad){.w = (float)list->width, .h = (float)list->height,
                            .color = theme.shade});
     draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = 13 * s, .color = theme.panel_border});
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 12 * s,
+                           .radius = theme_radius(13 * s), .color = theme.panel_border});
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(12 * s),
                            .color = theme.panel});
     float room = fmaxf(w - 2 * pad, 1);
     text_draw(list, question.question, x + pad, y + 36 * s, 18 * s, theme.text, room);
@@ -453,7 +453,7 @@ int ui_draw_question(DrawList *list)
         bool hover = ui_hover(left, top, width, row);
         if (hover || i == question.selected)
             draw_quad(list, (Quad){.x = left, .y = top + s, .w = width, .h = row - 2 * s,
-                                   .radius = 8 * s, .color = theme.panel_selected});
+                                   .radius = theme_radius(8 * s), .color = theme.panel_selected});
         if (i == question.selected)
             draw_quad(list, (Quad){.x = left, .y = top + 9 * s, .w = 3 * s, .h = row - 18 * s,
                                    .radius = 1.5f * s, .color = theme.accent});

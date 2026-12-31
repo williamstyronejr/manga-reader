@@ -114,6 +114,7 @@ set(app_sources
   src/app.c
   src/book.c
   src/chapter.c
+  src/config.c
   src/cover.c
   src/detail_view.c
   src/download.c
@@ -150,8 +151,8 @@ set(app_sources
   src/zip.c
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
-  src/main.c src/platform.c src/platform_glfw.c src/render_gl.c src/system_font.c
-  ${app_sources})
+  src/main.c src/platform.c src/platform_glfw.c src/render_gl.c src/screenshot.c
+  src/system_font.c ${app_sources})
 # How to get things from the web.
 add_library(http STATIC $<IF:$<BOOL:${WIN32}>,src/http_win32.c,src/http_curl.c>)
 target_compile_definitions(http PRIVATE APP_VERSION="${PROJECT_VERSION}")

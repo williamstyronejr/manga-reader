@@ -190,7 +190,7 @@ static bool draw_continue(DrawList *list, const Book *book, float x, float y, fl
         started = true; // to show which
     }
     bool hover = ui_hover(x, y, w, h);
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 9 * s,
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(9 * s),
                            .color = hover ? theme.accent_hover : theme.accent});
     text_draw(list, text, x + (w - text_width(text, 15 * s)) / 2, ui_baseline(y, h, 15 * s),
               15 * s, theme.accent_text, 0);
@@ -267,7 +267,7 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
         bool hover = ui_hover(x, y, w, h);
         if (hover)
             draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = w, .h = h - 12 * s,
-                                   .radius = 6 * s, .color = theme.card_hover});
+                                   .radius = theme_radius(6 * s), .color = theme.card_hover});
         text_draw(list, action, right - 12 * s - text_width(action, size), ui_baseline(y, h, size),
                   size, hover ? theme.text : theme.text_dim, 0);
         if (!roomy || !chapter->path)
@@ -277,7 +277,7 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
         hover = ui_hover(x, y, can, h);
         if (hover)
             draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = can, .h = h - 12 * s,
-                                   .radius = 6 * s, .color = theme.card_hover});
+                                   .radius = theme_radius(6 * s), .color = theme.card_hover});
         draw_can(list, x + can / 2, y + h / 2, hover ? theme.text : theme.text_dim);
         if (ui_clicked(x, y, can, h))
             open_chapter_menu(book, MENU_DELETE_CHAPTER, index, x, y + 6 * s, can, h - 12 * s);
@@ -307,7 +307,7 @@ static bool draw_offer(DrawList *list, const Book *book, int index, float right,
     bool choice = !chapter->path && chapter->offer_count > 1;
     bool hover = choice && ui_hover(x, y, *w, h);
     if (choice && row_hover)
-        draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = *w, .h = h - 12 * s, .radius = 6 * s,
+        draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = *w, .h = h - 12 * s, .radius = theme_radius(6 * s),
                                .color = hover ? theme.card_active : theme.card_selected});
     // Brighter if the user has chosen it for this chapter.
     bool chosen = !chapter->path && chapter->offer->id == book_choice(index);
@@ -419,7 +419,7 @@ static void draw_other_names(DrawList *list, const Book *book, const char *name,
             break; // nor does it look for letters that nobody sees
     }
     float w = fminf(text_width(text, size), fmaxf(room - arrow_w, 1)) + arrow_w;
-    Quad box = {.x = x - 8 * s, .y = y - 17 * s, .w = w + 16 * s, .h = 24 * s, .radius = 6 * s,
+    Quad box = {.x = x - 8 * s, .y = y - 17 * s, .w = w + 16 * s, .h = 24 * s, .radius = theme_radius(6 * s),
                 .color = theme.card};
     v.buttons[MENU_TITLE] = box;
     bool hover = ui_hover(box.x, box.y, box.w, box.h);
@@ -492,7 +492,7 @@ static float draw_order(DrawList *list, const Book *book, float right, float y)
                                                   : "Number \xE2\x86\x91";
     float w = roundf(text_width(text, size)), pad = 8 * s;
     Quad box = {.x = roundf(right - w) - pad, .y = y - 17 * s, .w = w + 2 * pad, .h = 24 * s,
-                .radius = 6 * s, .color = theme.card};
+                .radius = theme_radius(6 * s), .color = theme.card};
     bool hover = ui_hover(box.x, box.y, box.w, box.h);
     if (hover)
         draw_quad(list, box);
@@ -715,7 +715,7 @@ void detail_view_draw(DrawList *list, float dt)
     bool back = ui_hover(back_x, back_y, back_w, back_h);
     if (back)
         draw_quad(list, (Quad){.x = back_x, .y = back_y, .w = back_w, .h = back_h,
-                               .radius = 8 * s, .color = theme.card});
+                               .radius = theme_radius(8 * s), .color = theme.card});
     text_draw(list, back_text, back_x + 10 * s, ui_baseline(back_y, back_h, 14 * s),
               14 * s, back ? theme.text : theme.text_normal, back_w - 19 * s);
     if (ui_clicked(back_x, back_y, back_w, back_h)) {
@@ -724,7 +724,7 @@ void detail_view_draw(DrawList *list, float dt)
     }
 
     ui_cover(list, (Quad){.x = roundf(MARGIN * s), .y = roundf(TOP * s) - still,
-                          .w = roundf(cover_w * s), .h = roundf(cover_h * s), .radius = 10 * s,
+                          .w = roundf(cover_w * s), .h = roundf(cover_h * s), .radius = theme_radius(10 * s),
                           .color = theme.card},
              cover, v.fade, name);
 
@@ -786,7 +786,7 @@ void detail_view_draw(DrawList *list, float dt)
         bool hover = ui_hover(left, y, row_w, row), selected = i == v.selected;
         if (hover || selected)
             draw_quad(list, (Quad){.x = left, .y = y + s, .w = row_w, .h = row - 2 * s,
-                                   .radius = 8 * s, .color = theme.card});
+                                   .radius = theme_radius(8 * s), .color = theme.card});
         if (selected)
             draw_quad(list, (Quad){.x = left, .y = y + 11 * s, .w = 3 * s, .h = row - 22 * s,
                                    .radius = 1.5f * s, .color = theme.accent});

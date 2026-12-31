@@ -86,9 +86,9 @@ void tags_view_draw(DrawList *list, float dt)
         if (selected) {
             float ring = roundf(2 * s);
             draw_quad(list, (Quad){.x = x - ring, .y = y - ring, .w = w + 2 * ring,
-                                   .h = h + 2 * ring, .radius = 9 * s + ring, .color = theme.accent});
+                                   .h = h + 2 * ring, .radius = theme_radius(9 * s) + ring, .color = theme.accent});
         }
-        draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 9 * s,
+        draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(9 * s),
                                .color = hover ? theme.card_hover : theme.card});
         snprintf(text, sizeof text, "%d", tags[i].count);
         float pad = 14 * s, count_w = text_width(text, 13 * s);

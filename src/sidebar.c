@@ -14,11 +14,15 @@ static const char *const names[] = {"Library", "Search", "Tags", "Settings"}; //
 
 static bool is_wide(const DrawList *list)
 {
+    if (theme.sidebar_size != SIDEBAR_AUTO)
+        return theme.sidebar_size == SIDEBAR_WIDE;
     return (float)list->width >= WIDE_WINDOW * list->scale;
 }
 
 float sidebar_width(const DrawList *list)
 {
+    if (theme.sidebar_size == SIDEBAR_HIDDEN)
+        return 0;
     return roundf((is_wide(list) ? WIDE : NARROW) * list->scale);
 }
 
@@ -80,7 +84,7 @@ int sidebar_draw(DrawList *list, SidebarItem current)
         bool hover = ui_hover(0, y, w, row), here = i == (int)current;
         uint32_t behind = here ? theme.sidebar_selected : hover ? theme.sidebar_hover : theme.sidebar;
         if (here || hover)
-            draw_quad(list, (Quad){.x = pad, .y = y, .w = w - 2 * pad, .h = row, .radius = 9 * s,
+            draw_quad(list, (Quad){.x = pad, .y = y, .w = w - 2 * pad, .h = row, .radius = theme_radius(9 * s),
                                    .color = behind});
         uint32_t color = here || hover ? theme.text : theme.text_normal;
         uint32_t icon = here ? theme.accent : color;
