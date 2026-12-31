@@ -14,6 +14,8 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #include <windowsx.h>
+#elif defined(__APPLE__)
+#include "gestures_macos.h"
 #endif
 
 static struct {
@@ -230,6 +232,13 @@ static WNDPROC glfw_messages;
 
 static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM wide, LPARAM large)
 {
+    // Two fingers on a touchpad come as the wheel with Ctrl, but only this message says so:
+    // the key is not down.
+    if (message == WM_MOUSEWHEEL && GET_KEYSTATE_WPARAM(wide) & MK_CONTROL) {
+        float steps = (float)GET_WHEEL_DELTA_WPARAM(wide) / WHEEL_DELTA;
+        plat_event((Event){.type = EVENT_SCROLL, .amount = -steps * 120, .control = true});
+        return 0;
+    }
     POINTER_INPUT_TYPE type;
     bool pointer = message == WM_POINTERDOWN || message == WM_POINTERUPDATE ||
                    message == WM_POINTERUP || message == WM_POINTERCAPTURECHANGED;
@@ -253,10 +262,20 @@ static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM wide, LPARA
     return 0;
 }
 
-static void listen_to_touch(void)
+static void listen_to_fingers(void)
 {
     HWND window = glfwGetWin32Window(g.window);
     glfw_messages = (WNDPROC)SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)on_message);
+}
+#elif defined(__APPLE__)
+static void on_magnify(float factor)
+{
+    plat_event((Event){.type = EVENT_ZOOM, .x = g.x, .y = g.y, .zoom = factor, .smooth = true});
+}
+
+static void listen_to_fingers(void)
+{
+    gestures_listen(g.window, on_magnify);
 }
 #endif
 
@@ -323,8 +342,8 @@ int glfw_run(void)
     glfwSetScrollCallback(g.window, on_scroll);
     glfwSetKeyCallback(g.window, on_key);
     glfwSetCharCallback(g.window, on_char);
-#ifdef _WIN32
-    listen_to_touch();
+#if defined(_WIN32) || defined(__APPLE__)
+    listen_to_fingers();
 #endif
     plat_set_poke(glfwPostEmptyEvent);
     plat.dirty = true;

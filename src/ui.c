@@ -33,7 +33,7 @@ static struct {
 
 void ui_event(const Event *event)
 {
-    if (event->type == EVENT_POINTER_LEFT || (event->touch && event->type == EVENT_SCROLL))
+    if (event->type == EVENT_POINTER_LEFT || (event->touch && (event->type == EVENT_SCROLL || event->type == EVENT_ZOOM)))
         ui.has_pointer = false;
     if (event->type == EVENT_TOUCH)
         ui.ignore_tap = false; // until something says otherwise
@@ -279,7 +279,7 @@ bool ui_menu_event(const Event *event)
         menu.wheel += event->touch ? event->amount * WHEEL_ROW / MENU_ROW : event->amount;
     if (event->type != EVENT_KEY)
         return event->type == EVENT_SCROLL || event->type == EVENT_TOUCH ||
-               event->type == EVENT_FLING;
+               event->type == EVENT_FLING || event->type == EVENT_ZOOM;
     int page = menu.rows > 1 ? menu.rows - 1 : 1;
     switch (event->key) { // cut down to what there is when drawing
     case KEY_UP:
@@ -525,7 +525,8 @@ void ui_draw_message(DrawList *list)
 
 void ui_scroll_event(Scroll *scroll, const Event *event)
 {
-    if (event->type == EVENT_SCROLL) {
+    // Lists cannot be zoomed, but two fingers scroll them as well as one.
+    if (event->type == EVENT_SCROLL || (event->type == EVENT_ZOOM && event->touch)) {
         // A finger holds on to what is below it.
         scroll->target = (event->touch ? scroll->position : scroll->target) + event->amount;
         if (event->smooth)

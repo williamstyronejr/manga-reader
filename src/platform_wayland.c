@@ -28,6 +28,7 @@
 
 #include "cursor-shape-v1.h"
 #include "fractional-scale-v1.h"
+#include "pointer-gestures-unstable-v1.h"
 #include "viewporter.h"
 #include "xdg-decoration-unstable-v1.h"
 #include "xdg-shell.h"
@@ -65,6 +66,8 @@ static struct {
     struct wp_fractional_scale_manager_v1 *scales;
     struct wp_viewporter *viewporter;
     struct wp_cursor_shape_manager_v1 *cursors;
+    struct zwp_pointer_gestures_v1 *gestures; // of touchpads; may be missing
+    struct zwp_pointer_gesture_pinch_v1 *pinch;
     struct wl_data_device_manager *data_manager; // the clipboard; may be missing
     struct wl_data_device *data_device;
     struct wl_data_offer *new_offer, *clipboard;
@@ -89,6 +92,7 @@ static struct {
     bool failed;
 
     float x, y; // pointer, in logical units
+    float pinched; // by how much since two fingers were put on the touchpad
     struct {
         bool moved, left, clicked, released, back, wheel;
         float scroll;
@@ -483,6 +487,38 @@ static const struct wl_pointer_listener pointer_listener = {
     .axis_discrete = on_pointer_axis_discrete,
 };
 
+static void on_pinch_begin(void *data, struct zwp_pointer_gesture_pinch_v1 *pinch,
+                           uint32_t serial, uint32_t time, struct wl_surface *surface,
+                           uint32_t fingers)
+{
+    (void)data, (void)pinch, (void)serial, (void)time, (void)surface, (void)fingers;
+    w.pinched = 1;
+}
+
+static void on_pinch_update(void *data, struct zwp_pointer_gesture_pinch_v1 *pinch, uint32_t time,
+                            wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t all, wl_fixed_t rotation)
+{
+    (void)data, (void)pinch, (void)time, (void)dx, (void)dy, (void)rotation;
+    float scale = (float)w.scale / SCALE_ONE, pinched = (float)wl_fixed_to_double(all);
+    if (pinched <= 0 || w.pinched <= 0)
+        return;
+    plat_event((Event){.type = EVENT_ZOOM, .x = w.x * scale, .y = w.y * scale, .smooth = true,
+                       .zoom = pinched / w.pinched});
+    w.pinched = pinched;
+}
+
+static void on_pinch_end(void *data, struct zwp_pointer_gesture_pinch_v1 *pinch, uint32_t serial,
+                         uint32_t time, int32_t cancelled)
+{
+    (void)data, (void)pinch, (void)serial, (void)time, (void)cancelled;
+}
+
+static const struct zwp_pointer_gesture_pinch_v1_listener pinch_listener = {
+    .begin = on_pinch_begin,
+    .update = on_pinch_update,
+    .end = on_pinch_end,
+};
+
 static void on_touch_down(void *data, struct wl_touch *touch, uint32_t serial, uint32_t time,
                           struct wl_surface *surface, int32_t id, wl_fixed_t x, wl_fixed_t y)
 {
@@ -821,7 +857,14 @@ static void on_seat_capabilities(void *data, struct wl_seat *seat, uint32_t capa
     if (has_pointer && !w.pointer) {
         w.pointer = wl_seat_get_pointer(seat);
         wl_pointer_add_listener(w.pointer, &pointer_listener, NULL);
+        if (w.gestures) {
+            w.pinch = zwp_pointer_gestures_v1_get_pinch_gesture(w.gestures, w.pointer);
+            zwp_pointer_gesture_pinch_v1_add_listener(w.pinch, &pinch_listener, NULL);
+        }
     } else if (!has_pointer && w.pointer) {
+        if (w.pinch)
+            zwp_pointer_gesture_pinch_v1_destroy(w.pinch);
+        w.pinch = NULL;
         wl_pointer_release(w.pointer);
         w.pointer = NULL;
     }
@@ -874,6 +917,7 @@ static void on_global(void *data, struct wl_registry *registry, uint32_t name,
     BIND(scales, wp_fractional_scale_manager_v1, 1)
     BIND(viewporter, wp_viewporter, 1)
     BIND(cursors, wp_cursor_shape_manager_v1, 1)
+    BIND(gestures, zwp_pointer_gestures_v1, 1)
     BIND(seat, wl_seat, SEAT_VERSION)
     BIND(data_manager, wl_data_device_manager, 1)
 }
@@ -991,6 +1035,8 @@ static void destroy_globals(void)
     DESTROY(w.clipboard, wl_data_offer_destroy)
     DESTROY(w.data_device, wl_data_device_destroy)
     DESTROY(w.data_manager, wl_data_device_manager_destroy)
+    DESTROY(w.pinch, zwp_pointer_gesture_pinch_v1_destroy)
+    DESTROY(w.gestures, zwp_pointer_gestures_v1_destroy)
     DESTROY(w.pointer, wl_pointer_release)
     DESTROY(w.keyboard, wl_keyboard_release)
     DESTROY(w.touch, wl_touch_release)

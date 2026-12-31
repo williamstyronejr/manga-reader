@@ -1,4 +1,4 @@
-// Turns what a finger does into events: tapping, scrolling, flicking. For the window
+// Turns what fingers do into events: tapping, scrolling, flicking, zooming. For the window
 // backends. Positions are in physical pixels.
 //
 // - A tap is EVENT_CLICK and EVENT_RELEASE with `touch` set.
@@ -7,7 +7,10 @@
 // - Moving is EVENT_TOUCH when the finger is put down, then EVENT_SCROLL, then
 //   EVENT_FLING when it is lifted.
 //
-// One finger counts at a time; others are ignored until it is lifted.
+// - Two fingers are EVENT_ZOOM, which also scrolls. Once one of them is lifted, the other
+//   scrolls on, but it is no tap any more.
+//
+// More than two do not count.
 #ifndef TOUCH_H
 #define TOUCH_H
 

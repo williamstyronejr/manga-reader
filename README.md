@@ -3,8 +3,8 @@
 A fast, cross-platform manga library and reader written in C.
 
 Status: shows your library as a grid of covers, the chapters of each manga, and
-their pages, and downloads manga from MangaDex. Used on Linux (Wayland and X11); on Windows and macOS only automated
-tests have run so far, on machines without a GPU.
+their pages, and downloads manga from MangaDex. Used on Linux (Wayland and X11) and
+macOS; on Windows only automated tests have run so far, on machines without a GPU.
 
 ## Use
 
@@ -83,7 +83,7 @@ the back button of the mouse go back.
 | Page Up/Down, Space, wheel | scroll | scroll, then turn the page |
 | Home, End | first, last | first, last page |
 | Click | open | next page; on the third where reading starts, the previous one |
-| Ctrl + wheel, `+` `-` `0` | | zoom; drag to move around |
+| Ctrl + wheel, two fingers, `+` `-` `0` | | zoom; drag to move around |
 | `1` `2` `3` | | single page, dual pages, or one long strip |
 | `D` | | direction: left to right, or right to left |
 | `F`, Ctrl+F | library: search | |
@@ -100,7 +100,11 @@ On a touch screen, lists and pages follow the finger and glide on after a flick.
 reader, swipe to the side to turn the page, or tap the left or right third of it; a tap in the
 middle shows and hides the title bar. Rest the finger on a chapter for a moment and lift it to
 get the buttons in its row. This works on Windows and with the native Wayland window (see
-below), but not yet on X11 and GNOME. Zooming with two fingers is not supported yet.
+below), but not yet on X11 and GNOME.
+
+In the reader, move two fingers apart or together to zoom, on a touch screen or a touchpad.
+This works on macOS, on Windows and with the native Wayland window. On a touch screen, moving
+both fingers also moves the page.
 
 The view and the direction can also be changed in the bar that appears at the top
 of the reader when the pointer moves. They apply to all manga and are remembered.
@@ -248,7 +252,7 @@ CPU. `--cpu` forces that.
 | `src/sidebar.c` | The bar on the left, to get from one screen to another |
 | `src/search_view.c` | The search screen |
 | `src/settings_view.c` | The settings screen |
-| `src/touch.c` | Tells taps, scrolling and flicks of a finger apart |
+| `src/touch.c` | Tells taps, scrolling and flicks of a finger, and pinches of two, apart |
 | `src/textbox.c` | One line of text to type in |
 | `src/ui.c` | What the screens share: animation, scrolling, menus |
 | `src/library.c` | Finds manga and loads covers on background threads |
@@ -281,6 +285,7 @@ CPU. `--cpu` forces that.
 | `src/platform_wayland.c` | Native Wayland window |
 | `src/wayland_text.c` | What the keys type, for that |
 | `src/platform_glfw.c` | Window everywhere else, until each gets a native one |
+| `src/gestures_macos.c` | Zooming with two fingers on macOS, which GLFW does not report |
 | `src/render_gl.c` | OpenGL renderer, the only file that uses OpenGL |
 | `src/render_cpu.c` | CPU renderer; must give the same picture. `build/render_test` compares them, if there is a screen |
 | `src/present_*.c`, `src/wayland_shm.c` | Put CPU-drawn pixels in the window |
