@@ -128,9 +128,9 @@ fill the width and scroll in every view.
 
 ### Colors and layout
 
-Choose a theme in the settings: Dark, Light, Black, Sepia, Forest or Rose. To change single
-colors and some of the layout, write what should be different into the file `config` in the
-config folder (see [below](#what-is-kept-where)). For example:
+Choose a theme in the settings: Dark, Light, Glass, Light Glass, Black, Sepia, Forest or Rose.
+To change single colors and some of the layout, write what should be different into the file
+`config` in the config folder (see [below](#what-is-kept-where)). For example:
 
     theme = Forest
     accent = #f0a35e
@@ -142,6 +142,11 @@ The app takes changes as soon as the file is saved. It says what is wrong with a
 it does not understand, and uses the rest. It never changes the file. To start from one with
 all options in it, explained and commented out, choose "Change single colors, and more..."
 from the menu with the themes, or run `manga-reader --show-config`.
+
+With `panel-style = glass`, menus, questions, messages, the sidebar and the bar while reading
+are made of glass, which shows what is behind it, blurred. It looks much like the one of Apple
+but is drawn by the app, so it is the same on every system. `glass-tint` says how much its
+color hides.
 
 `background`, `text` and `accent` are enough for a theme, because the other colors follow
 them. A file with such lines in the folder `themes`, next to `config`, is a theme too: it
@@ -277,7 +282,7 @@ CPU. `--cpu` forces that.
 | `src/wayland_text.c` | What the keys type, for that |
 | `src/platform_glfw.c` | Window everywhere else, until each gets a native one |
 | `src/render_gl.c` | OpenGL renderer, the only file that uses OpenGL |
-| `src/render_cpu.c` | CPU renderer; must give the same picture |
+| `src/render_cpu.c` | CPU renderer; must give the same picture. `build/render_test` compares them, if there is a screen |
 | `src/present_*.c`, `src/wayland_shm.c` | Put CPU-drawn pixels in the window |
 | `src/fs.c`, `src/thread.h` | Files and threads on every system |
 | `tests/` | Drives the screens without a window |

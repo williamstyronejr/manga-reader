@@ -518,8 +518,9 @@ static void draw_title_bar(DrawList *list, const Book *book, float opacity)
     v.bar_live = opacity > 0;
     if (opacity <= 0)
         return;
-    draw_quad(list, (Quad){.w = v.window_w, .h = h,
-                           .color = ui_opacity(theme.background, 0.94f * opacity)});
+    Quad bar = {.w = v.window_w, .h = h, .color = ui_opacity(theme.background, 0.94f * opacity)};
+    ui_make_glass(&bar, opacity);
+    draw_quad(list, bar);
 
     const Settings settings = *settings_get();
     const char *back = "\xE2\x86\x90  Back";
@@ -594,8 +595,10 @@ static void draw_note(DrawList *list, const Book *book, float bar)
     const char *text = v.message ? v.message : number;
     float w = text_width(text, 13 * s) + 24 * s, h = 28 * s;
     float x = roundf((v.window_w - w) / 2), y = v.window_h - h - 16 * s;
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2,
-                           .color = ui_opacity(theme.background, 0.92f * opacity)});
+    Quad pill = {.x = x, .y = y, .w = w, .h = h, .radius = h / 2,
+                 .color = ui_opacity(theme.background, 0.92f * opacity)};
+    ui_make_glass(&pill, opacity);
+    draw_quad(list, pill);
     text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s,
               ui_opacity(theme.text, opacity), 0);
 }

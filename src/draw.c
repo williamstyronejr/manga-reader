@@ -49,6 +49,14 @@ void draw_quad(DrawList *list, Quad quad)
     list->quads[list->count++] = quad;
 }
 
+int draw_glass_cell(float scale)
+{
+    int cell = 4;
+    while ((float)cell * 1.5f < GLASS_BLUR * scale && cell < 64)
+        cell *= 2;
+    return cell;
+}
+
 void draw_prepare(DrawList *list, Image *image)
 {
     if (image->pixels && list->upcoming_count < MAX_UPCOMING)

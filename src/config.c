@@ -30,6 +30,7 @@ typedef struct {
 
 static const char *const sidebar_sizes[] = {"auto", "wide", "narrow", "hidden", NULL};
 static const char *const sidebar_sides[] = {"left", "right", NULL};
+static const char *const panel_styles[] = {"solid", "glass", NULL};
 
 #define AT(field) offsetof(Theme, field)
 #define BASE(field) .kind = COLOR, .at = AT(field)
@@ -100,6 +101,12 @@ static const Option options[] = {
                "# the library lead to the search, the settings and the tags"},
     {"sidebar-side", .kind = CHOICE, .at = AT(sidebar_right), .choices = sidebar_sides,
      .about = "The edge that it is at"},
+    {"panel-style", .kind = CHOICE, .at = AT(glass), .choices = panel_styles,
+     .about = "What menus, questions, messages, the sidebar and the bar while reading are made of.\n"
+               "# Glass shows what is behind it, blurred"},
+    {"glass-tint", .kind = NUMBER, .at = AT(glass_tint), .high = 100,
+     .about = "How much of what is behind glass its color hides, in percent. Text is hard to read\n"
+               "# on glass with little of it"},
 };
 enum { OPTIONS = sizeof options / sizeof *options };
 
@@ -600,6 +607,13 @@ bool config_check(FILE *out)
                     name_of(pairs[i].text), name_of(pairs[i].behind), (double)contrast,
                     (double)pairs[i].enough);
     }
+    // The worst that can be behind glass is a page that is as bright as the text, or as dark.
+    uint32_t page = theme_contrast(theme.text, 0) > theme_contrast(theme.text, 0xFFFFFF) ? 0xFFFFFF : 0;
+    float contrast = theme_contrast(
+        theme.text, theme_mix(page, theme.panel, (int)(theme.glass_tint * 10)));
+    if (theme.glass && contrast < 4.5f)
+        fprintf(out, "Hard to read: text on glass can have a contrast of %.1f, and needs 4.5; "
+                "a higher glass-tint helps\n", (double)contrast);
     if (!c.error_count)
         fprintf(out, "No errors\n");
     return c.error_count == 0;

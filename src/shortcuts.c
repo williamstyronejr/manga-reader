@@ -47,10 +47,7 @@ void shortcuts_draw(DrawList *list)
     float w = roundf(WIDTH * s), h = roundf(high * s);
     float x = roundf((width - w) / 2), y = roundf((height - h) / 2);
     draw_quad(list, (Quad){.w = width, .h = height, .color = theme.shade});
-    draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = theme_radius(13 * s), .color = theme.panel_border});
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(12 * s),
-                           .color = theme.panel});
+    ui_panel(list, x, y, w, h, theme_radius(12 * s), 1);
     text_draw(list, "Shortcuts", x + PAD * s, y + 38 * s, 18 * s, theme.text, 0);
 
     for (int i = 0; i < ROWS; i++) {

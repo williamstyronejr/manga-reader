@@ -257,8 +257,11 @@ static float draw_switch(DrawList *list, float right)
 static void draw_header(DrawList *list, float left, float w)
 {
     float s = list->scale;
-    draw_quad(list, (Quad){.w = (float)list->width, .h = roundf(HEADER * s),
-                           .color = theme.background});
+    // Glass only if there is something behind it: its edge would show.
+    Quad top = {.w = (float)list->width, .h = roundf(HEADER * s), .color = theme.background};
+    if (v.scroll.position > 0)
+        ui_make_glass(&top, 1);
+    draw_quad(list, top);
     const Book *book = v.for_open_manga ? book_update() : NULL;
     char text[200];
     snprintf(text, sizeof text, "\xE2\x86\x90  %.150s", book && book->title ? library_name(book->title) : "Library");
