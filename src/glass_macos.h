@@ -1,0 +1,23 @@
+// The glass of macOS 26 and later. It is a view of the system, which shows what is behind it
+// in the window. So the window gets, from back to front: the picture that OpenGL draws, the
+// first glass, a view with what is on top of that, the second glass, and so on.
+#ifndef GLASS_MACOS_H
+#define GLASS_MACOS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <GLFW/glfw3.h>
+
+#include "glass_layers.h"
+
+bool glass_available(void); // does the system have it?
+
+// For each frame: begin, then put every layer in order, and end. The views change all at once.
+bool glass_begin(GLFWwindow *window, const DrawList *list);
+// pixels: what is on top, as from gl_render_part. NULL: it is the same as before, or empty.
+void glass_put(int index, const GlassLayer *layer, const uint32_t *pixels);
+void glass_end(int count);
+void glass_hide(void); // for a frame without it
+
+#endif

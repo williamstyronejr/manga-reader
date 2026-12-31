@@ -114,6 +114,63 @@ static bool compare(float scale, const char *folder)
     return ok;
 }
 
+// What gl_render_part gives, put on top of the rest, must look like all of it drawn at once.
+static bool compare_part(void)
+{
+    enum { X = 150, Y = 90, PART_W = 500, PART_H = 380, AREA = PART_W * PART_H };
+    uint32_t *whole = new_pixels(AREA), *under = new_pixels(AREA), *part = new_pixels(AREA);
+    Image image = new_image();
+    DrawList list = {.width = W, .height = H, .scale = 1, .background = 0xFF16161C};
+    draw_quad(&list, (Quad){.x = 100, .y = 40, .w = 400, .h = 256, .color = 0xFFE04030});
+    const int below = list.count;
+    draw_quad(&list, (Quad){.x = 200, .y = 100, .w = 200, .h = 300, .radius = 30,
+                            .color = 0x80FFFFFF});
+    draw_quad(&list, (Quad){.x = 300, .y = 200, .w = 256, .h = 200, .radius = 12,
+                            .color = 0xC0000000, .kind = QUAD_IMAGE, .image = &image});
+    draw_quad(&list, (Quad){.x = 160.5f, .y = 380, .w = 200, .h = 50, .radius = 25,
+                            .color = 0x6020E040});
+    while (!gl_render(&list))
+        ;
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(X, H - Y - PART_H, PART_W, PART_H, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, whole);
+    DrawList top = list;
+    top.quads += below;
+    top.count -= below;
+    // One that is larger first, so that the memory for it does not have the same size.
+    uint32_t *all = new_pixels(W * H);
+    bool complete = gl_render_part(&top, 0, 0, W, H, all);
+    complete = gl_render_part(&top, X, Y, PART_W, PART_H, part) && complete;
+    bool same = true;
+    for (int y = 0; y < PART_H; y++)
+        for (int x = 0; x < PART_W; x++)
+            same = same && part[y * PART_W + x] == all[(y + Y) * W + x + X];
+    list.count = below;
+    complete = gl_render(&list) && complete; // the window still works
+    glReadPixels(X, H - Y - PART_H, PART_W, PART_H, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, under);
+    int most = 0;
+    for (int y = 0; y < PART_H; y++) {
+        for (int x = 0; x < PART_W; x++) {
+            uint32_t over = part[y * PART_W + x];
+            int at = (PART_H - 1 - y) * PART_W + x, rest = 255 - (int)(over >> 24);
+            for (int shift = 0; shift < 24; shift += 8) {
+                int mixed = (int)(over >> shift & 255) +
+                            ((int)(under[at] >> shift & 255) * rest + 127) / 255;
+                int difference = abs(mixed - (int)(whole[at] >> shift & 255));
+                most = difference > most ? difference : most;
+            }
+        }
+    }
+    bool ok = !glGetError() && complete && same && most <= 3 && part[0] == 0;
+    printf("part: largest difference %d of 255%s\n", most, ok ? "" : ": FAILED");
+    image_free(&image);
+    draw_list_free(&list);
+    free(whole);
+    free(under);
+    free(part);
+    free(all);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     if (!glfwInit())
@@ -138,6 +195,7 @@ int main(int argc, char **argv)
         const char *folder = argc > 1 ? argv[1] : NULL;
         ok = compare(1, folder);
         ok = compare(2, folder) && ok;
+        ok = compare_part() && ok;
     }
     glfwTerminate();
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;

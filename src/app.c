@@ -674,6 +674,10 @@ void app_draw(DrawList *list)
         }
         ui_end();
     } while (screen != drawn);
+    list->system_glass = theme.glass != PANEL_APPLE_GLASS ? SYSTEM_GLASS_NONE
+                         : theme.apple_glass_clear        ? SYSTEM_GLASS_CLEAR
+                                                          : SYSTEM_GLASS_REGULAR;
+    list->system_tint = theme.apple_glass_tint / 100;
     if (arrivals.blocked && screen != &reader_screen && !ui_menu_is_open())
         plat_request_redraw(); // now there is room for the question
     // Opening the database while the first frame is on its way would make it late.
