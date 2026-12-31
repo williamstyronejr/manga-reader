@@ -3648,6 +3648,146 @@ static Manga *reload(const char *title, uint32_t color)
 }
 
 // A cover is only loaded again if it has become another one.
+// The page with this number in the last frame, counting those on screen.
+static Quad page_quad(int number)
+{
+    for (int i = 0; i < list.count; i++)
+        if (list.quads[i].kind == QUAD_IMAGE && number-- == 0)
+            return list.quads[i];
+    CHECK(!"no such page");
+    return (Quad){0};
+}
+
+static bool about(float a, float b) { return fabsf(a - b) < 2.5f; }
+
+static void test_pinching(const char *root)
+{
+    const int x = WIDTH / 2, y = HEIGHT / 2;
+    char books[100];
+    snprintf(books, sizeof books, "%s/pinching", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, "One/Chapter 1"), "2.bmp", GREEN);
+    write_picture(inside(books, "One/Chapter 1"), "3.bmp", BLUE);
+    app_start(books);
+    settle();
+    open_manga("One");
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    press(KEY_3);
+    press(KEY_HOME);
+    settle();
+
+    // On a touchpad. The end of the first page stays under the pointer, however many events
+    // there are for one frame.
+    drag_finger(x, 690, 0, -600, true);
+    drag_finger(x, 690, 0, -600, true);
+    settle();
+    Quad before = page_quad(1);
+    CHECK(before.y > 50 && before.y < 650);
+    for (int i = 0; i < 4; i++)
+        app_event(&(Event){.type = EVENT_ZOOM, .x = x, .y = before.y, .zoom = 1.1f});
+    settle();
+    Quad after = page_quad(1);
+    CHECK(about(after.y, before.y) && about(after.w, before.w * 1.4641f));
+    app_event(&(Event){.type = EVENT_ZOOM, .x = x, .y = before.y, .zoom = 1 / 1.4641f});
+    settle();
+    after = page_quad(1);
+    CHECK(about(after.y, before.y) && about(after.w, before.w));
+    // The wheel does the same.
+    point_at(x, before.y);
+    for (int i = 0; i < 3; i++)
+        scroll(-120, false, true);
+    settle();
+    after = page_quad(1);
+    CHECK(about(after.y, before.y) && about(after.w, before.w * 1.728f));
+    press(KEY_ZOOM_RESET);
+    settle();
+
+    // On a touch screen. What was between the fingers stays there, also when they move.
+    press(KEY_HOME);
+    settle();
+    drag_finger(x, 690, 0, -600, true);
+    drag_finger(x, 690, 0, -600, true);
+    settle();
+    before = page_quad(1);
+    pass_time(1000000000);
+    touch_down(send_event, 1, x - 100, before.y, 1);
+    touch_down(send_event, 2, x + 100, before.y, 1);
+    touch_down(send_event, 3, 5, 5, 1); // does not count
+    for (int i = 1; i <= 10; i++) {
+        touch_move(send_event, 1, x - 100 - 5 * (float)i, before.y - 4 * (float)i);
+        touch_move(send_event, 3, 5 * (float)i, 5);
+        touch_move(send_event, 2, x + 100 + 5 * (float)i, before.y - 4 * (float)i);
+        if (i % 3 == 0)
+            draw();
+    }
+    settle();
+    after = page_quad(1);
+    CHECK(about(after.y, before.y - 40) && about(after.w, before.w * 1.5f));
+    // One is lifted, and the other scrolls on, from where it is and without a jump.
+    touch_up(send_event, 1);
+    touch_up(send_event, 3);
+    settle();
+    CHECK(about(page_quad(1).y, after.y));
+    touch_move(send_event, 2, x + 150, before.y - 60);
+    touch_move(send_event, 2, x + 150, before.y - 90);
+    settle();
+    CHECK(about(page_quad(1).y, after.y - 30));
+    pass_time(200000000);
+    touch_up(send_event, 2);
+    settle();
+    CHECK(about(page_quad(1).y, after.y - 30));
+
+    // Neither turns the page, nor is it a tap.
+    press(KEY_1);
+    press(KEY_HOME);
+    settle();
+    CHECK(color_at(x, y, RED));
+    pass_time(1000000000);
+    touch_down(send_event, 1, x + 200, y, 1);
+    touch_down(send_event, 2, x + 300, y, 1);
+    touch_up(send_event, 2);
+    touch_up(send_event, 1);
+    settle();
+    CHECK(color_at(x, y, RED));
+    touch_down(send_event, 1, x + 200, y, 1);
+    touch_down(send_event, 2, x + 300, y, 1);
+    touch_move(send_event, 2, x + 250, y); // no smaller than the window
+    touch_up(send_event, 1);
+    for (int i = 0; i < 20; i++) {
+        touch_move(send_event, 2, x + 250 - 20 * (float)i, y);
+        draw();
+    }
+    touch_up(send_event, 2);
+    settle();
+    CHECK(color_at(x, y, RED) && page_top() == 0 && about(page_quad(0).h, HEIGHT));
+    drag_finger(600, y, -300, 0, true); // but the next finger does
+    settle();
+    CHECK(color_at(x, y, GREEN));
+    // There are limits, even if both fingers are in the same place.
+    touch_down(send_event, 1, x, y, 1);
+    touch_down(send_event, 2, x, y, 1);
+    touch_move(send_event, 2, x + 400, y);
+    touch_cancel(send_event);
+    settle();
+    CHECK(about(page_quad(0).h, HEIGHT * 8.0f) && color_at(x, y, GREEN));
+    touch_move(send_event, 2, x, y); // the system has it now
+    settle();
+    CHECK(about(page_quad(0).h, HEIGHT * 8.0f));
+    press(KEY_BACK);
+    press(KEY_BACK);
+    settle();
+
+    // Other screens cannot be zoomed, and an open menu keeps it to itself.
+    press(KEY_L);
+    settle();
+    app_event(&(Event){.type = EVENT_ZOOM, .x = x, .y = y, .zoom = 2});
+    settle();
+    CHECK(ui_menu_is_open());
+    press(KEY_BACK);
+    app_stop();
+}
+
 static void test_covers(const char *root)
 {
     char books[100];
@@ -4430,6 +4570,7 @@ int main(void)
     test_config(root);
     test_glass(root);
     test_touch(root);
+    test_pinching(root);
     test_covers(root);
     test_archives(root);
     test_titles(root);

@@ -67,6 +67,7 @@ static struct {
     float press_x, press_y, drag_x, drag_y; // physical pixels
     float push;         // see PUSH
     bool turned;        // by this finger gesture
+    bool pinched;       // it had two fingers, so what is left of it turns no page
     uint64_t last_push;
     uint64_t last_move; // when the sheet was last scrolled
     float swiped, drifted; // by the finger on the screen: to the side, up and down
@@ -770,6 +771,8 @@ static void scroll_smoothly(float amount)
         v.push = 0;
         return;
     }
+    if (v.pinched)
+        return;
     v.push += amount;
     if (fabsf(v.push) >= PUSH) {
         v.push = 0;
@@ -784,7 +787,7 @@ static void on_touchpad(float amount)
     uint64_t now = plat_now_ns();
     if (now - v.last_push > FINGER_PAUSE_NS) {
         v.push = 0;
-        v.turned = false;
+        v.turned = v.pinched = false;
     }
     v.last_push = now;
     scroll_smoothly(amount);
@@ -793,7 +796,7 @@ static void on_touchpad(float amount)
 // Turns the page if the finger has gone far enough to the side, or fast enough.
 static void swipe(float side, float up_or_down, float least)
 {
-    if (v.turned || v.limit_x > 0 || settings_get()->view == VIEW_STRIP ||
+    if (v.turned || v.pinched || v.limit_x > 0 || settings_get()->view == VIEW_STRIP ||
         fabsf(side) < least || fabsf(side) < 1.5f * fabsf(up_or_down))
         return;
     v.turned = true;
@@ -806,7 +809,7 @@ static void on_touch(const Event *event)
         ui.ignore_tap = v.gliding && fabsf(v.target_y - v.y) * v.scale > v.s;
         if (v.gliding)
             v.target_y = v.y;
-        v.gliding = v.turned = false;
+        v.gliding = v.turned = v.pinched = false;
         v.push = v.swiped = v.drifted = 0;
         v.held = 0;
     } else if (event->type == EVENT_SCROLL) {
@@ -829,17 +832,36 @@ static void on_touch(const Event *event)
     }
 }
 
-// Keeps the point of the sheet that is at x, y on screen where it is.
-static void zoom(float factor, float x, float y)
+// Moves the point of the sheet that is at from_x, from_y on screen to x, y.
+static void zoom_to(float factor, float from_x, float from_y, float x, float y)
 {
     if (v.scale <= 0)
         return;
-    float sheet_x = (x - v.left) / v.scale, sheet_y = (y - v.top) / v.scale;
+    float sheet_x = (from_x - v.left) / v.scale, sheet_y = (from_y - v.top) / v.scale;
     float least = settings_get()->view == VIEW_STRIP ? MIN_STRIP_ZOOM : 1;
     v.zoom = factor > 0 ? between(v.zoom * factor, least, MAX_ZOOM) : 1;
     v.scale = v.fit * v.zoom;
     v.x = sheet_x - x / v.scale; // cut down to the limits when drawing
     v.y = v.target_y = sheet_y - y / v.scale;
+    v.left = x - sheet_x * v.scale; // there may be more before the next frame
+    v.top = y - sheet_y * v.scale;
+}
+
+static void zoom(float factor, float x, float y) // and that point stays where it is
+{
+    zoom_to(factor, x, y, x, y);
+}
+
+// By two fingers.
+static void pinch(const Event *event)
+{
+    if (event->touch)
+        v.pinched = true;
+    v.gliding = false;
+    v.held = 0;
+    if (event->zoom > 0)
+        zoom_to(event->zoom, event->x + event->side * v.s, event->y + event->amount * v.s,
+                event->x, event->y);
 }
 
 static void scroll_step(int direction)
@@ -999,6 +1021,9 @@ void reader_view_event(const Event *event)
             on_touchpad(event->amount);
         else
             scroll(event->amount * v.s);
+        break;
+    case EVENT_ZOOM:
+        pinch(event);
         break;
     case EVENT_KEY:
         on_key(event->key);

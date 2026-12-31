@@ -48,6 +48,7 @@ typedef enum {
     EVENT_SCROLL,        // by amount, positive is down
     EVENT_TOUCH,         // a finger was put down at x, y, which stops what is moving
     EVENT_FLING,         // and lifted after scrolling; amount and side are per second
+    EVENT_ZOOM,          // two fingers moved apart or together: by `zoom`, around x, y
     EVENT_KEY,           // key pressed, or repeated while held
     EVENT_KEY_RELEASE,   // key is up again. KEY_NONE: all of them, as far as we know
     EVENT_TEXT,          // something was typed; only while plat_text_input is on
@@ -59,6 +60,8 @@ typedef struct {
     float x, y;   // physical pixels
     float amount; // logical units
     float side;   // the same to the right; only by touch
+    float zoom;   // factor, since the last event; above 1 is larger. By touch, the fingers
+                  // have also moved: what is at x, y now was scrolled there by the above
     bool smooth;  // the amount follows a finger, so apply it without animation
     bool touch;   // by a finger on the screen, not by a mouse or touchpad: see touch.h
     bool control; // keys and scrolling: with Ctrl held, or Command on a Mac

@@ -199,7 +199,7 @@ if(WIN32)
     target_link_options(manga-reader PRIVATE /ENTRY:mainCRTStartup)
   endif()
 elseif(APPLE)
-  target_sources(manga-reader PRIVATE src/present_macos.c)
+  target_sources(manga-reader PRIVATE src/gestures_macos.c src/present_macos.c)
   target_link_libraries(manga-reader PRIVATE
     "-framework CoreGraphics" "-framework QuartzCore" "-framework Foundation" objc)
 else()
@@ -224,6 +224,7 @@ else()
       stable/viewporter/viewporter
       staging/fractional-scale/fractional-scale-v1
       staging/cursor-shape/cursor-shape-v1
+      unstable/pointer-gestures/pointer-gestures-unstable-v1
       unstable/tablet/tablet-unstable-v2 # cursor-shape refers to it
       unstable/xdg-decoration/xdg-decoration-unstable-v1)
     get_filename_component(name ${protocol} NAME)
