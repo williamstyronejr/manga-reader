@@ -15,10 +15,9 @@
 // Logical units.
 #define MARGIN 28.0f
 #define COLUMN 820.0f // the widest that everything gets
-#define LINE 20.0f
 
 // What the arrow keys go through.
-typedef enum { ROW_FOLDER, ROW_SMOOTH, ROW_COUNT } Row;
+typedef enum { ROW_FOLDER, ROW_SMOOTH, ROW_LIMIT, ROW_COUNT } Row;
 
 static struct {
     TextBox box;
@@ -82,24 +81,27 @@ static bool draw_row(DrawList *list, Row row, float x, float y, float w, float h
         float edge = selected ? fmaxf(roundf(s), 1) : 0;
         draw_quad(list, (Quad){.x = x - more + edge, .y = y + edge, .w = w + 2 * (more - edge),
                                .h = h - 2 * edge, .radius = 10 * s - edge,
-                               .color = hover ? CARD : BACKGROUND});
+                               .color = hover ? CARD : 0xFF000000 | BACKGROUND});
     }
     bool enter = selected && v.enter;
     v.enter = v.enter && !enter;
     return clicked || enter;
 }
 
-// Returns whether it was switched. Moves y down to its end; logical units.
-static bool draw_switch(DrawList *list, Row row, const char *title, const char *const *about,
-                        int lines, bool on, float x, float *y, float w)
+// Returns whether it was switched. Moves y down to its end; logical units. The warning may
+// be "".
+static bool draw_switch(DrawList *list, Row row, const char *title, const char *about,
+                        const char *warning, bool on, float x, float *y, float w)
 {
-    float s = list->scale, h = 46 + LINE * (float)lines, top = roundf((*y - v.scroll.position) * s);
-    float room = w - 64 * s;
+    float s = list->scale, room = fmaxf(w - 64 * s, 1), top = roundf((*y - v.scroll.position) * s);
+    int lines = ui_lines(NULL, about, s, 0, 0, room, 0, 9);
+    int warning_lines = ui_lines(NULL, warning, s, 0, 0, room, 0, 9);
+    float h = 46 + LINE * (float)(lines + warning_lines);
     bool chosen = draw_row(list, row, x, top, w, roundf(h * s));
     *y += h;
     text_draw(list, title, x, top + 26 * s, 16 * s, TEXT_BRIGHT, room);
-    for (int i = 0; i < lines; i++)
-        text_draw(list, about[i], x, top + (48 + LINE * (float)i) * s, 13 * s, TEXT_DIM, room);
+    ui_lines(list, about, s, x, top + 48 * s, room, TEXT_DIM, 9);
+    ui_lines(list, warning, s, x, top + (48 + LINE * (float)lines) * s, room, WARNING, 9);
     float knob = roundf(16 * s), edge = roundf(3 * s);
     float track_w = roundf(40 * s), track_h = knob + 2 * edge;
     float track_x = x + w - track_w, track_y = roundf(top + 12 * s);
@@ -107,7 +109,7 @@ static bool draw_switch(DrawList *list, Row row, const char *title, const char *
                            .radius = track_h / 2, .color = on ? ACCENT : TEXT_FAINT});
     draw_quad(list, (Quad){.x = on ? track_x + track_w - edge - knob : track_x + edge,
                            .y = track_y + edge, .w = knob, .h = knob, .radius = knob / 2,
-                           .color = on ? BACKGROUND : TEXT_NORMAL});
+                           .color = on ? 0xFF000000 | BACKGROUND : TEXT_NORMAL});
     return chosen;
 }
 
@@ -149,7 +151,7 @@ void settings_view_draw(DrawList *list, float dt)
     if (v.error) {
         float error_x = left + ui_button_width("Use this folder", s) + 14 * s;
         text_draw(list, v.error, error_x,
-                  ui_baseline(roundf(240 * s) - up, MENU_BUTTON * s, 13 * s), 13 * s, 0xFFE8B98C,
+                  ui_baseline(roundf(240 * s) - up, MENU_BUTTON * s, 13 * s), 13 * s, WARNING,
                   fmaxf(left + w - error_x, 1));
     }
 
@@ -168,10 +170,22 @@ void settings_view_draw(DrawList *list, float dt)
     bool changed = false;
     float row_y = 364; // logical units
     if (draw_switch(list, ROW_SMOOTH, "Smooth scrolling",
-                    (const char *const[]){"While reading, the arrow keys move the page evenly for "
-                                          "as long as you hold them, and it glides to a stop."},
-                    1, settings.smooth_scrolling, left, &row_y, w)) {
+                    "While reading, the arrow keys move the page evenly for as long as you hold "
+                    "them, and it glides to a stop.",
+                    "", settings.smooth_scrolling, left, &row_y, w)) {
         settings.smooth_scrolling = !settings.smooth_scrolling;
+        changed = true;
+    }
+    if (draw_switch(list, ROW_LIMIT, "Limit pages in memory",
+                    "On: only the pages around the one you are reading are loaded. They take about "
+                    "256 MB at most.\n"
+                    "Off: the whole chapter is loaded and stays until you leave it. Most pages take "
+                    "5 to 15 MB, so expect 200 to 600 MB for a chapter of 40. Long strips take up "
+                    "to 200 MB per page, so a chapter can need several GB.",
+                    "Leave this on if your PC has 8 GB of memory or less. Without enough of it "
+                    "everything gets slow, and the system may close the app.",
+                    !settings.whole_chapter, left, &row_y, w)) {
+        settings.whole_chapter = !settings.whole_chapter;
         changed = true;
     }
     if (changed) {

@@ -93,6 +93,12 @@ of the reader when the pointer moves. They apply to all manga and are remembered
 Changing the view also resets the zoom, so that the page fits again.
 Scrolling goes in steps, or evenly for as long as an arrow key is held if "Smooth
 scrolling" is switched on in the settings (`S` in the library).
+
+Only the pages around the one you are reading are loaded, and they take about 256 MB at
+most. Switch off "Limit pages in memory" in the settings to keep the whole chapter instead.
+Most pages take 5 to 15 MB, so that is 200 to 600 MB for a chapter of 40; long strips take up
+to 200 MB per page. Leave the limit on if your PC has 8 GB of memory or less.
+
 With right to left, the left arrow key goes on to the next page. In the dual view,
 wide pages are shown alone. The strip has every page of the chapter below the other.
 

@@ -87,7 +87,8 @@ int64_t book_choice(int chapter); // the id of the offer chosen before, or 0
 
 // Loads the pages from first to last, then up to this many before and after them, and
 // drops pages further away. There is a limit to the memory that pages take: when they
-// are large, it may be only one before and one after, but never less than that.
+// are large, it may be only one before and one after, but never less than that. Unless the
+// user has switched the limit off: then all pages are loaded, the closest first.
 void book_want(int first, int last, int before, int after);
 
 #endif

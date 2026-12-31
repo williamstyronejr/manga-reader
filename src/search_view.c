@@ -25,7 +25,6 @@
 #define ROW 132.0f    // of something on the site; more when it is selected
 #define PAD 12.0f
 #define COVER 72.0f
-#define LINE 18.0f
 #define PAUSE_NS 350000000u // without typing before the site is asked
 
 enum { MAX_MATCHES = 8, MAX_LINES = 30 };
@@ -104,30 +103,6 @@ static void go_back(void)
         app_show_library();
 }
 
-// Draws the text in lines and returns how many. Without a list it only counts them.
-static int draw_lines(DrawList *list, float s, const char *text, float x, float y, float width,
-                      int most)
-{
-    float size = 13 * s;
-    int lines = 0;
-    while (*text && lines < most) {
-        size_t length = text_fit(text, size, width, true);
-        length = length ? length : strlen(text); // too narrow for a single letter
-        if (list) {
-            char line[600];
-            bool last = lines == most - 1 && text[length];
-            // If there is more, the dots at the end say so.
-            snprintf(line, sizeof line, "%.*s", last ? (int)sizeof line - 1 : (int)length, text);
-            text_draw(list, line, x, y + (float)lines * LINE * s, size, TEXT_NORMAL,
-                      last ? width : 0);
-        }
-        text += length;
-        text += strspn(text, " \n");
-        lines++;
-    }
-    return lines;
-}
-
 // Where the text about a result goes, below its top.
 static float about_top(const SearchResult *result)
 {
@@ -142,7 +117,7 @@ static float text_room(float column)
 // While it is selected, so that everything has room.
 static float open_height(const SearchResult *result, float column, float s)
 {
-    int lines = draw_lines(NULL, s, result->about.about, 0, 0, text_room(column) * s, MAX_LINES);
+    int lines = ui_lines(NULL, result->about.about, s, 0, 0, text_room(column) * s, 0, MAX_LINES);
     return fmaxf(ROW, about_top(result) + (float)(lines - 1) * LINE + 16);
 }
 
@@ -255,10 +230,10 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
     }
     if (!about->in_language && facts_w < room) {
         snprintf(facts, sizeof facts, "Not in %s", language_name(settings_get()->language));
-        text_draw(list, facts, left + facts_w, facts_y, 13 * s, 0xFFE8B98C, room - facts_w);
+        text_draw(list, facts, left + facts_w, facts_y, 13 * s, WARNING, room - facts_w);
     }
     int lines = selected ? MAX_LINES : 1 + (int)((ROW - 14 - top) / LINE);
-    draw_lines(list, s, about->about, left, y + top * s, room, lines);
+    ui_lines(list, about->about, s, left, y + top * s, room, TEXT_NORMAL, lines);
     return !*use && ui_clicked(x, y, w, h);
 }
 
