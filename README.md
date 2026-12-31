@@ -83,6 +83,7 @@ the back button of the mouse go back.
 | `S` | library: settings; chapters: choose the source, or find one | dual pages: move on by one, if the wrong two are together |
 | `L` | choose the language | |
 | `T` | chapters: choose the title to show | |
+| `?`, F1 | | show or hide the list of these keys |
 | Delete | move to the trash, after asking | |
 | F5 | look for changes; for a manga, also on its websites | |
 | Ctrl+V | add the manga whose address was copied | |
@@ -180,6 +181,7 @@ CPU. `--cpu` forces that.
 | `src/library_view.c` | The library screen |
 | `src/detail_view.c` | The screen with the chapters of a manga |
 | `src/reader_view.c` | The screen that shows pages |
+| `src/shortcuts.c` | The list of keys in the reader |
 | `src/search_view.c` | The search screen |
 | `src/settings_view.c` | The settings screen |
 | `src/textbox.c` | One line of text to type in |

@@ -15,6 +15,7 @@ static struct {
     bool failed;
     float x, y; // pointer, in pixels
     uint64_t ignore_text; // until then, unless another key comes first: see on_char
+    bool repeated;        // the last key is being held
 } g;
 
 static void draw_frame(void)
@@ -129,6 +130,7 @@ static Key translate_key(int code)
     case GLFW_KEY_BACKSPACE: return KEY_BACKSPACE;
     case GLFW_KEY_DELETE: return KEY_DELETE;
     case GLFW_KEY_ESCAPE: return KEY_BACK;
+    case GLFW_KEY_F1: return KEY_HELP;
     case GLFW_KEY_F5: return KEY_F5;
     case GLFW_KEY_EQUAL:
     case GLFW_KEY_KP_ADD: return KEY_ZOOM_IN;
@@ -162,6 +164,7 @@ static void on_key(GLFWwindow *window, int code, int scancode, int action, int m
     if (action == GLFW_RELEASE)
         return;
     g.ignore_text = 0;
+    g.repeated = action == GLFW_REPEAT;
     // Windows reports the right Alt key, which many layouts need to type, as both.
     bool control = mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER) && !(mods & GLFW_MOD_ALT);
     if (control && types_something(code)) {
@@ -173,6 +176,11 @@ static void on_key(GLFWwindow *window, int code, int scancode, int action, int m
     if (code == GLFW_KEY_V && control && action == GLFW_PRESS)
         plat_paste();
     Key key = translate_key(code);
+    if (key == KEY_HELP && g.repeated)
+        return;
+    // In some layouts the question mark is where others have the minus.
+    if (key == KEY_ZOOM_OUT && mods & GLFW_MOD_SHIFT && code == GLFW_KEY_MINUS)
+        return;
     if (!key || (plat.text_input && !control && types_something(code)))
         return;
     bool before = plat.text_input;
@@ -184,6 +192,8 @@ static void on_key(GLFWwindow *window, int code, int scancode, int action, int m
 static void on_char(GLFWwindow *window, unsigned c)
 {
     (void)window;
+    if (!plat.text_input && c == '?' && !g.repeated)
+        plat_event((Event){.type = EVENT_KEY, .key = KEY_HELP});
     if (!plat.text_input || c < 0x20 || c == 0x7F || c > 0x10FFFF)
         return;
     // The key that has opened the text box is not meant to type something into it.

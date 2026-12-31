@@ -18,6 +18,9 @@ void wayland_text_close(void);
 // needs more keys, like an accent that waits for its letter.
 bool wayland_text_type(uint32_t code, char *text, size_t size);
 
+// Whether it types a question mark, with the keys like Shift that are held down.
+bool wayland_text_is_question_mark(uint32_t code);
+
 // The Latin letter on this key, in lower case, or 0 if there is none.
 char wayland_text_letter(uint32_t code);
 

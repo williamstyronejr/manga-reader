@@ -707,6 +707,34 @@ static void test_options(void)
     CHECK(saved("view dual\ndirection left-to-right\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
     CHECK(color_at(x - 2, y, RED) && color_at(x + 1, y, GREEN)); // no gap
+
+    // The list of shortcuts is on top, and gets the keys and clicks.
+    press(KEY_HELP);
+    settle();
+    CHECK(color_at(x, y - 200, 0x2B2B35) && !color_at(left - 100, y, RED));
+    press(KEY_RIGHT);
+    scroll(500, false, false);
+    settle();
+    CHECK(color_at(x, y - 200, 0x2B2B35));
+    press(KEY_HELP);
+    settle();
+    CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
+    press(KEY_HELP);
+    press(KEY_BACK);
+    settle();
+    CHECK(book->reading == 0 && color_at(left, y, RED) && color_at(right, y, GREEN));
+    press(KEY_HELP);
+    settle();
+    click_at(right, y);
+    settle();
+    CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
+    press(KEY_HELP);
+    settle();
+    click_at(30, 20); // the button to go back is there, but not for now
+    settle();
+    CHECK(book->reading == 0 && color_at(left, y, RED));
+    app_event(&(Event){.type = EVENT_POINTER_LEFT});
+
     press(KEY_RIGHT);
     settle();
     CHECK(color_at(x, y, BLUE) && !color_at(left, y, BLUE)); // one is left
