@@ -8,7 +8,7 @@
 // A picture. Belongs to the app; all of this is for the main thread only.
 typedef struct {
     int width, height;
-    uint32_t *pixels; // 0x00RRGGBB; NULL once the GPU has its own copy
+    uint32_t *pixels; // 0xRRGGBB, whatever is above that; NULL once the GPU has its own copy
     uint32_t texture; // renderer's copy, 0 if there is none
 } Image;
 

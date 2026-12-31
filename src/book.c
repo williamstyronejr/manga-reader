@@ -113,51 +113,33 @@ static void list_chapters(Job *job)
                      ? 0 : job->list.count;
 }
 
-static void halve(unsigned char *rgb, int *width, int *height)
+static bool is_too_large(int w, int h)
 {
-    int w = *width / 2, h = *height / 2;
-    size_t row = (size_t)*width * 3;
-    unsigned char *to = rgb;
-    for (int y = 0; y < h; y++) {
-        const unsigned char *from = rgb + (size_t)y * 2 * row;
-        for (int x = 0; x < w; x++, from += 6)
-            for (int c = 0; c < 3; c++)
-                *to++ = (unsigned char)((from[c] + from[c + 3] + from[row + c] +
-                                         from[row + c + 3] + 2) / 4);
-    }
-    *width = w;
-    *height = h;
+    return h > 1 && (w > MAX_WIDTH || (w >= 2048 && w > MAX_AREA / h));
 }
 
 static void load_page(const Job *job, Page *page)
 {
     page->state = PAGE_BROKEN;
-    int w, h;
-    unsigned char *rgb = chapter_load_page(job->path, job->archive, job->name, &w, &h);
-    if (!rgb)
+    Picture picture;
+    if (!chapter_load_page(job->path, job->archive, job->name,
+                           (PictureWish){is_too_large, PART_ROWS}, &picture))
         return;
-    while (h > 1 && (w > MAX_WIDTH || (w >= 2048 && w > MAX_AREA / h)))
-        halve(rgb, &w, &h);
-
-    int count = (h + PART_ROWS - 1) / PART_ROWS;
-    page->parts = calloc((size_t)count, sizeof *page->parts);
-    const unsigned char *from = rgb;
-    for (int i = 0; page->parts && i < count; i++) {
-        int rows = i < count - 1 ? PART_ROWS : h - i * PART_ROWS;
-        size_t area = (size_t)w * (size_t)rows;
-        uint32_t *pixels = malloc(area * sizeof *pixels);
-        if (!pixels)
-            break;
-        for (size_t k = 0; k < area; k++, from += 3)
-            pixels[k] = (uint32_t)from[0] << 16 | (uint32_t)from[1] << 8 | from[2];
-        page->parts[page->part_count++] = (Image){.width = w, .height = rows, .pixels = pixels};
+    page->parts = calloc((size_t)picture.part_count, sizeof *page->parts);
+    if (!page->parts) {
+        picture_free(&picture);
+        return;
     }
-    free(rgb);
-    if (page->parts && page->part_count == count) {
-        page->width = w;
-        page->height = h;
-        page->state = PAGE_LOADED;
+    page->width = picture.width;
+    page->height = picture.height;
+    page->state = PAGE_LOADED;
+    for (int i = 0; i < picture.part_count; i++) {
+        int below = picture.height - i * PART_ROWS;
+        page->parts[page->part_count++] = (Image){
+            .width = picture.width, .height = below < PART_ROWS ? below : PART_ROWS,
+            .pixels = picture.parts[i]}; // now ours
     }
+    free(picture.parts);
 }
 
 static Job *next_job(void) // with the lock held

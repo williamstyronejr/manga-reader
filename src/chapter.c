@@ -65,15 +65,15 @@ bool chapter_list_pages(const char *path, bool archive, FsList *pages)
     return true;
 }
 
-unsigned char *chapter_load_page(const char *path, bool archive, const char *page, int *width,
-                                 int *height)
+bool chapter_load_page(const char *path, bool archive, const char *page, PictureWish wish,
+                       Picture *picture)
 {
     if (archive)
-        return picture_load_zipped(path, page, width, height);
+        return picture_load_zipped(path, page, wish, picture);
     char *file = fs_join(path, page);
-    unsigned char *pixels = file ? picture_load(file, width, height) : NULL;
+    bool ok = file && picture_load(file, wish, picture);
     free(file);
-    return pixels;
+    return ok;
 }
 
 char *chapter_plain_name(const char *name, bool archive)

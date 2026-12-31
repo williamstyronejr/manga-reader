@@ -22,6 +22,7 @@
 #include "../src/thread.h"
 #include "../src/ui.h"
 #include "../src/zip.h"
+#include "pictures.h"
 
 #include <sqlite3.h>
 #include <stdio.h>
@@ -485,28 +486,126 @@ static const char half_webp[] =
     "\x2F\x27\xC0\x0E\x10\x0F\x10\x03\x1C\xF3\x1F\x0C\xB1\x60\x92\xBF\x74\x06\xBB\x23"
     "\xFA\x9F\xA1\x46\x01\x00";
 
+static uint32_t pixel_of(const Picture *picture, int x, int y, int part_rows)
+{
+    return picture->parts[y / part_rows][y % part_rows * picture->width + x] & 0xFFFFFF;
+}
+
 static void test_webp(const char *folder)
 {
     fs_make_dirs(folder);
     char *path = fs_join(folder, "1.jpg"); // the wrong extension does not matter
-    int w = 0, h = 0;
+    Picture p;
     CHECK(fs_write(path, teal_webp, sizeof teal_webp - 1));
-    unsigned char *rgb = picture_load(path, &w, &h);
-    CHECK(rgb && w == 40 && h == 60);
-    CHECK(near_color((uint32_t)(rgb[0] << 16 | rgb[1] << 8 | rgb[2]), 0x00C0C0));
-    free(rgb);
+    CHECK(picture_load(path, (PictureWish){0}, &p));
+    CHECK(p.width == 40 && p.height == 60 && p.part_count == 1);
+    CHECK(near_color(pixel_of(&p, 0, 0, 60), 0x00C0C0));
+    picture_free(&p);
 
     CHECK(fs_write(path, half_webp, sizeof half_webp - 1));
-    rgb = picture_load(path, &w, &h);
-    CHECK(rgb && w == 40 && h == 60);
-    CHECK(rgb[0] == 255 && rgb[1] == 255 && rgb[2] == 255); // see-through becomes white
-    unsigned char *last = rgb + (40 * 60 - 1) * 3;
-    CHECK(last[0] == 0xC0 && last[1] == 0 && last[2] == 0);
-    free(rgb);
+    CHECK(picture_load(path, (PictureWish){.part_rows = 50}, &p));
+    CHECK(p.width == 40 && p.height == 60 && p.part_count == 2);
+    CHECK(pixel_of(&p, 0, 0, 50) == 0xFFFFFF); // see-through becomes white
+    CHECK(pixel_of(&p, 39, 59, 50) == 0xC00000);
+    picture_free(&p);
 
     CHECK(fs_write(path, teal_webp, 40)); // cut off
-    CHECK(!picture_load(path, &w, &h));
+    CHECK(!picture_load(path, (PictureWish){0}, &p) && !p.parts);
     free(path);
+}
+
+static bool wider_than_15(int w, int h)
+{
+    (void)h;
+    return w > 15;
+}
+
+static bool wider_than_3(int w, int h)
+{
+    (void)h;
+    return w > 3;
+}
+
+static bool wider_than_0(int w, int h)
+{
+    (void)h;
+    return w > 0; // never happy
+}
+
+static void test_jpeg(void)
+{
+    static const struct {
+        const unsigned char *file;
+        size_t size;
+        uint32_t above, below;
+    } files[] = {
+        {usual_jpeg, sizeof usual_jpeg, 0xC08000, 0x0040C0},
+        {progressive_jpeg, sizeof progressive_jpeg, 0xC08000, 0x0040C0},
+        {gray_jpeg, sizeof gray_jpeg, 0x858585, 0x3B3B3B},
+        {arithmetic_jpeg, sizeof arithmetic_jpeg, 0xC08000, 0x0040C0},
+        {rgb_jpeg, sizeof rgb_jpeg, 0xC08000, 0x0040C0},
+        {inks_jpeg, sizeof inks_jpeg, 0xC08000, 0x0040C0},
+    };
+    static const struct {
+        PictureWish wish;
+        int w, h, parts;
+    } wishes[] = {
+        {{NULL, 0}, 40, 60, 1},          {{NULL, 16}, 40, 60, 4}, {{NULL, 60}, 40, 60, 1},
+        {{wider_than_15, 0}, 10, 15, 1}, {{wider_than_15, 4}, 10, 15, 4},
+        {{wider_than_3, 3}, 2, 4, 2}, // more than the decoder can do on its own
+        {{wider_than_0, 0}, 1, 1, 1},
+    };
+    Picture p;
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+        for (size_t k = 0; k < sizeof wishes / sizeof *wishes; k++) {
+            CHECK(picture_decode(files[i].file, files[i].size, wishes[k].wish, &p));
+            CHECK(p.width == wishes[k].w && p.height == wishes[k].h);
+            CHECK(p.part_count == wishes[k].parts);
+            int rows = wishes[k].wish.part_rows ? wishes[k].wish.part_rows : p.height;
+            CHECK(p.height == 1 || near_color(pixel_of(&p, 0, 0, rows), files[i].above));
+            CHECK(p.height == 1 ||
+                  near_color(pixel_of(&p, p.width - 1, p.height - 1, rows), files[i].below));
+            picture_free(&p);
+        }
+        // Damaged in any way, it is shown or not, but nothing else happens.
+        unsigned char *copy = malloc(files[i].size);
+        CHECK(copy);
+        for (size_t k = 0; k < files[i].size * 2; k++) {
+            memcpy(copy, files[i].file, files[i].size);
+            copy[k / 2] ^= k % 2 ? 0x81 : 0x10;
+            if (picture_decode(copy, files[i].size, wishes[k % 7].wish, &p))
+                picture_free(&p);
+            CHECK(!p.parts);
+        }
+        free(copy);
+        for (size_t k = 0; k < files[i].size; k++) { // cut off; without a byte too many behind
+            copy = malloc(k + !k);
+            CHECK(copy);
+            memcpy(copy, files[i].file, k);
+            if (picture_decode(copy, k, (PictureWish){0}, &p))
+                picture_free(&p);
+            CHECK(!p.parts);
+            free(copy);
+        }
+    }
+
+    // The last scan over and over, before the two bytes at the end.
+    size_t size = sizeof progressive_jpeg, start = size - 2;
+    while (progressive_jpeg[start] != 0xFF || progressive_jpeg[start + 1] != 0xDA)
+        start--;
+    size_t scan = size - 2 - start;
+    unsigned char *many = malloc(size + 200 * scan);
+    CHECK(many);
+    memcpy(many, progressive_jpeg, size);
+    for (int count = 0; count <= 200; count += 20) {
+        for (int i = 0; i < count; i++)
+            memcpy(many + size - 2 + (size_t)i * scan, progressive_jpeg + start, scan);
+        memcpy(many + size - 2 + (size_t)count * scan, "\xFF\xD9", 2);
+        bool shown = picture_decode(many, size + (size_t)count * scan, (PictureWish){0}, &p);
+        CHECK(shown == (count < 100));
+        picture_free(&p);
+    }
+    free(many);
 }
 
 static void test_order(void)
@@ -3257,6 +3356,7 @@ int main(void)
     snprintf(books, sizeof books, "%s/library", root);
     fs_make_dirs(cache);
     test_webp(inside(root, "webp"));
+    test_jpeg();
     SET_ENV("XDG_CACHE_HOME", cache); // Linux
     SET_ENV("HOME", cache);           // macOS
     SET_ENV("USERPROFILE", cache);

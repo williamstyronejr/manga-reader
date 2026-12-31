@@ -45,6 +45,70 @@ target_include_directories(webpdecoder SYSTEM
 target_compile_definitions(webpdecoder PRIVATE WEBP_USE_THREAD)
 target_compile_options(webpdecoder PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/W0,-w>)
 
+# The decoding half of libjpeg-turbo. Its own build cannot be part of another one, so
+# config/ has what that would make; the rest is as it came.
+set(jpeg ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libjpeg-turbo)
+file(GLOB jpeg_sources CONFIGURE_DEPENDS ${jpeg}/src/wrapper/*.c)
+foreach(name jaricom jcomapi jdapimin jdarith jdatasrc jdhuff jdinput jdlhuff jdmarker
+             jdmaster jdphuff jerror jmemmgr jmemnobs)
+  list(APPEND jpeg_sources ${jpeg}/src/${name}.c)
+endforeach()
+# The parts that make it fast exist once for each kind of processor. For Intel and AMD they
+# are in assembly, which takes NASM. Without it, pictures take about twice as long.
+set(jpeg_processor ${CMAKE_SYSTEM_PROCESSOR})
+if(MSVC AND CMAKE_C_COMPILER_ARCHITECTURE_ID)
+  set(jpeg_processor ${CMAKE_C_COMPILER_ARCHITECTURE_ID})
+elseif(APPLE AND CMAKE_OSX_ARCHITECTURES)
+  set(jpeg_processor "${CMAKE_OSX_ARCHITECTURES}")
+endif()
+set(jpeg_simd)
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+elseif(jpeg_processor MATCHES "^(x86_64|AMD64|amd64|x64)$")
+  find_program(NASM nasm DOC "Assembler for the fast parts of libjpeg-turbo")
+  if(NASM)
+    set(jpeg_simd X86_64)
+    if(WIN32)
+      set(nasm_flags -fwin64 -DWIN64)
+    elseif(APPLE)
+      set(nasm_flags -fmacho64 -DMACHO -DPIC)
+    else()
+      set(nasm_flags -felf64 -DELF -DPIC)
+    endif()
+    file(GLOB jpeg_includes CONFIGURE_DEPENDS ${jpeg}/simd/nasm/*.inc ${jpeg}/simd/x86_64/*ext-*.asm)
+    file(GLOB jpeg_assembly CONFIGURE_DEPENDS ${jpeg}/simd/x86_64/*.asm)
+    list(FILTER jpeg_assembly EXCLUDE REGEX "ext-[a-z0-9]+\\.asm$") # parts of others
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/jpeg)
+    # Not as a language of CMake, which Visual Studio has trouble with.
+    foreach(file ${jpeg_assembly})
+      get_filename_component(name ${file} NAME_WE)
+      set(object ${CMAKE_CURRENT_BINARY_DIR}/jpeg/${name}${CMAKE_C_OUTPUT_EXTENSION})
+      add_custom_command(OUTPUT ${object}
+        COMMAND ${NASM} ${nasm_flags} -D__x86_64__ -I${jpeg}/simd/nasm/ -I${jpeg}/simd/x86_64/
+                -o ${object} ${file}
+        DEPENDS ${file} ${jpeg_includes} VERBATIM)
+      set_source_files_properties(${object} PROPERTIES EXTERNAL_OBJECT ON GENERATED ON)
+      list(APPEND jpeg_sources ${object})
+    endforeach()
+  endif()
+elseif(jpeg_processor MATCHES "^(aarch64|arm64|ARM64)$")
+  set(jpeg_simd ARM64)
+  file(GLOB jpeg_neon CONFIGURE_DEPENDS ${jpeg}/simd/arm/*.c ${jpeg}/simd/arm/aarch64/*.c)
+  list(FILTER jpeg_neon EXCLUDE REGEX "ext-neon\\.c$")
+  list(APPEND jpeg_sources ${jpeg_neon})
+endif()
+if(jpeg_simd)
+  message(STATUS "JPEG pictures: fast, with the parts for ${jpeg_simd}")
+  list(APPEND jpeg_sources ${jpeg}/simd/jsimd.c)
+else()
+  message(STATUS "JPEG pictures: slower than possible. On Intel and AMD, install NASM")
+endif()
+add_library(jpegdecoder STATIC ${jpeg_sources})
+target_include_directories(jpegdecoder SYSTEM PUBLIC ${jpeg}/config ${jpeg}/src
+  PRIVATE ${jpeg}/simd ${jpeg}/simd/arm)
+target_compile_definitions(jpegdecoder PRIVATE NO_GETENV
+  $<$<BOOL:${jpeg_simd}>:JPEG_SIMD=${jpeg_simd}> $<$<BOOL:${MSVC}>:_CRT_SECURE_NO_WARNINGS>)
+target_compile_options(jpegdecoder PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/W0,-w>)
+
 # Everything that does not need a window; shared with the tests.
 set(app_sources
   src/app.c
@@ -101,7 +165,7 @@ else()
   target_compile_options(http PRIVATE -Wall -Wextra -Wshadow)
 endif()
 target_link_libraries(manga-reader PRIVATE http)
-target_link_libraries(manga-reader PRIVATE glfw sqlite3 webpdecoder)
+target_link_libraries(manga-reader PRIVATE glfw sqlite3 webpdecoder jpegdecoder)
 target_compile_definitions(manga-reader PRIVATE GLFW_INCLUDE_NONE)
 target_include_directories(manga-reader SYSTEM PRIVATE
   third_party/stb
@@ -210,7 +274,7 @@ endif()
 enable_testing()
 add_executable(app_test tests/app_test.c ${app_sources})
 target_include_directories(app_test SYSTEM PRIVATE third_party/stb)
-target_link_libraries(app_test PRIVATE Threads::Threads sqlite3 webpdecoder)
+target_link_libraries(app_test PRIVATE Threads::Threads sqlite3 webpdecoder jpegdecoder)
 if(UNIX)
   target_link_libraries(app_test PRIVATE m)
 endif()
