@@ -589,7 +589,13 @@ void reader_view_draw(DrawList *list, float dt)
     v.window_h = (float)list->height;
 
     if (book->pages_listed && book->page_count == 0) {
-        ui_centered(list, "This chapter has no pages", v.window_h / 2, 18 * v.s, TEXT_NORMAL);
+        bool archive = book->chapters[book->reading].archive;
+        ui_centered(list, archive ? "No pages could be read from this file"
+                                  : "This chapter has no pages",
+                    v.window_h / 2, 18 * v.s, TEXT_NORMAL);
+        if (archive) // it may be RAR or 7z with the wrong name
+            ui_centered(list, "It has to be a ZIP file, often called CBZ, with pictures inside",
+                        v.window_h / 2 + 28 * v.s, 14 * v.s, TEXT_DIM);
     } else if (book->pages_listed) {
         if (v.resume) {
             const Progress *progress = &book->chapters[book->reading].progress;

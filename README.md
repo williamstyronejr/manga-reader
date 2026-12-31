@@ -13,13 +13,19 @@ tests have run so far, on machines without a GPU.
 The library folder is `Manga` in your home folder. To use another, for example on a larger
 disk, press `S` in the library, or "Settings", and type or paste its path. The app
 remembers it; one named on the command line only counts until the app is closed. Each
-manga is a folder with chapter folders, or just pages, inside:
+manga is a folder with chapters, or just pages, inside. A chapter is a folder or a CBZ
+file:
 
     Manga/
       Some Title/
         cover.jpg          optional; otherwise the first page is the cover
         Chapter 1/001.jpg
         Chapter 2/001.jpg
+        Chapter 3.cbz
+
+CBZ files are ZIP files with pictures inside, and `.zip` works too. They are read as they
+are, without unpacking them to the disk. Those with a password cannot be read, and neither
+can CBR and CB7 files, unless they are ZIP files with the wrong name, as some are.
 
 Or download some: press `F` in the library, or "Search", and type a name. What you have
 shows at once, and what [MangaDex](https://mangadex.org) has when you stop typing. Click
@@ -90,7 +96,8 @@ has is on disk, there is "Find more chapters" instead.
   is chosen above its chapters.
 - The list shows the chapters on disk together with those that the sources have in
   that language. The same chapter on several sites is one entry; what tells is the
-  number. Folders are matched by the number in their name.
+  number. Folders and files are matched by the number in their name; what is in brackets,
+  such as the year, does not count.
 - Each manga has one preferred source. Chapters it lacks come from the others. A
   single chapter can be set to another source, or another team, by clicking the name
   of the site in its row.
@@ -110,9 +117,9 @@ Letters that the built-in font lacks, such as Japanese, come from the fonts of t
 system. They are only looked for once such a letter shows up. If none of them has it, a
 box is drawn; on Linux, `noto-fonts-cjk` or a similar package helps.
 
-Not supported yet: moving WebP pictures, CBZ/ZIP files, scripts that join their letters
-or run from right to left, such as Arabic, and input methods (to type Japanese) on
-Wayland. Pasting such text into the search works.
+Not supported yet: moving WebP pictures, CBZ files outside of the folder of a manga,
+scripts that join their letters or run from right to left, such as Arabic, and input
+methods (to type Japanese) on Wayland. Pasting such text into the search works.
 
 ## Build
 
@@ -168,6 +175,8 @@ CPU. `--cpu` forces that.
 | `src/language.c` | Names of languages |
 | `src/settings.c` | What the user has chosen, kept in the config folder |
 | `src/book.c` | Lists chapters and loads pages of the open manga in the background |
+| `src/chapter.c` | What a chapter on disk is: a folder or a ZIP file |
+| `src/zip.c` | Reads files inside of ZIP files |
 | `src/cover.c` | Makes covers, keeps small copies in the cache folder |
 | `src/picture.c` | Decodes picture files |
 | `src/text.c` | Letters, from the built-in font and those of the system |
@@ -195,11 +204,11 @@ To move a system to Vulkan, Metal or Direct3D, add a renderer next to
 | Settings (`settings.txt`) | `~/.config/manga-reader` | the same | `%APPDATA%\manga-reader` |
 | Covers, safe to delete | `~/.cache/manga-reader` | `~/Library/Caches/manga-reader` | `%LOCALAPPDATA%\manga-reader\cache` |
 
-Progress belongs to the names of folders, so it is lost when a manga or a chapter is
-renamed. The library folder itself can be moved or renamed: a library that is not known
-yet takes over from one whose folder is gone, if it has most of the same manga. The
-layout of the database is at the top of `src/store.c`, together with the rules for
-changing it.
+Progress belongs to the names of folders and files, so it is lost when a manga or a
+chapter is renamed, or a chapter folder is made into a CBZ file. The library folder
+itself can be moved or renamed: a library that is not known yet takes over from one
+whose folder is gone, if it has most of the same manga. The layout of the database is at
+the top of `src/store.c`, together with the rules for changing it.
 
 ## Adding a website
 

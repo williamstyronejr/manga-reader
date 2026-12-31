@@ -1,4 +1,5 @@
 #include "book.h"
+#include "chapter.h"
 #include "fs.h"
 #include "picture.h"
 #include "platform.h"
@@ -24,7 +25,9 @@ typedef struct Job {
     JobKind kind;
     int generation;
     int index; // page or chapter
-    char *path;
+    char *path; // of the manga or the chapter
+    bool archive; // that chapter is a ZIP file
+    char *name; // of the page
 
     FsList list;
     int pages; // -1: these are chapters, not pages
@@ -76,6 +79,7 @@ static void free_job(Job *job)
     free(job->page.parts);
     fs_list_free(&job->list);
     free(job->path);
+    free(job->name);
     free(job);
 }
 
@@ -90,32 +94,22 @@ static void free_jobs(Job *job)
 
 // ---------------------------------------------------------------- Background
 
-// Keeps only the folders, or only the pictures.
-static void filter(FsList *list, bool folders)
-{
-    int kept = 0;
-    for (int i = 0; i < list->count; i++) {
-        FsEntry *e = &list->entries[i];
-        if (folders ? e->is_dir : !e->is_dir && picture_is_supported(e->name))
-            list->entries[kept++] = *e;
-        else
-            free(e->name);
-    }
-    list->count = kept;
-}
-
 static void list_chapters(Job *job)
 {
     job->pages = -1;
     if (!fs_list(job->path, &job->list))
         return;
-    bool folders = false;
+    bool chapters = false;
     for (int i = 0; i < job->list.count; i++)
-        folders = folders || job->list.entries[i].is_dir;
-    filter(&job->list, folders);
-    if (!folders) // a cover is not something to read
-        job->pages = job->list.count == 1 && picture_is_cover(job->list.entries[0].name)
-                         ? 0 : job->list.count;
+        chapters = chapters || chapter_is_here(&job->list.entries[i]);
+    if (chapters) {
+        chapter_keep(&job->list);
+        return;
+    }
+    chapter_keep_pages(&job->list);
+    // A cover is not something to read.
+    job->pages = job->list.count == 1 && picture_is_cover(job->list.entries[0].name)
+                     ? 0 : job->list.count;
 }
 
 static void halve(unsigned char *rgb, int *width, int *height)
@@ -134,11 +128,11 @@ static void halve(unsigned char *rgb, int *width, int *height)
     *height = h;
 }
 
-static void load_page(const char *path, Page *page)
+static void load_page(const Job *job, Page *page)
 {
     page->state = PAGE_BROKEN;
     int w, h;
-    unsigned char *rgb = picture_load(path, &w, &h);
+    unsigned char *rgb = chapter_load_page(job->path, job->archive, job->name, &w, &h);
     if (!rgb)
         return;
     while (h > 1 && (w > MAX_WIDTH || (w >= 2048 && w > MAX_AREA / h)))
@@ -199,12 +193,11 @@ THREAD_FUNCTION(worker)
             break;
         case LIST_PAGES:
         case COUNT_PAGES:
-            if (fs_list(job->path, &job->list))
-                filter(&job->list, false);
+            chapter_list_pages(job->path, job->archive, &job->list);
             job->pages = job->list.count;
             break;
         case LOAD_PAGE:
-            load_page(job->path, &job->page);
+            load_page(job, &job->page);
             break;
         }
 
@@ -330,7 +323,10 @@ void book_read(int chapter)
     if (chapter < 0 || chapter >= b.view.chapter_count || !b.view.chapters[chapter].path)
         return;
     b.view.reading = chapter;
-    request(new_job(LIST_PAGES, chapter, copy_text(b.view.chapters[chapter].path)));
+    Job *job = new_job(LIST_PAGES, chapter, copy_text(b.view.chapters[chapter].path));
+    if (job)
+        job->archive = b.view.chapters[chapter].archive;
+    request(job);
 }
 
 void book_stop(void)
@@ -359,6 +355,7 @@ static void take_chapters(Job *job)
         if (job->pages < 0) {
             chapter.name = copy_text(job->list.entries[i].name);
             chapter.path = fs_join(b.path, job->list.entries[i].name);
+            chapter.archive = !job->list.entries[i].is_dir;
             chapter.number = chapter_number(job->list.entries[i].name);
             chapter.volume = chapter_volume(job->list.entries[i].name);
         } else {
@@ -381,6 +378,7 @@ static void take_chapters(Job *job)
         if (!count_job)
             break;
         count_job->generation = b.book;
+        count_job->archive = b.view.chapters[i].archive;
         if (b.count)
             b.count_last->next = count_job;
         else
@@ -444,8 +442,12 @@ static Chapter *chapter_of(const Offer *offer)
     for (int i = 0; i < b.view.chapter_count; i++) {
         Chapter *chapter = &b.view.chapters[i];
         bool same_volume = offer->volume < 0 || chapter->volume == offer->volume;
-        if (offer->number >= 0 ? chapter->number == offer->number && same_volume
-                               : fs_natural_compare(chapter->name, name) == 0) {
+        char *plain = offer->number < 0 ? chapter_plain_name(chapter->name, chapter->archive)
+                                        : NULL;
+        bool same = offer->number >= 0 ? chapter->number == offer->number && same_volume
+                                       : plain && fs_natural_compare(plain, name) == 0;
+        free(plain);
+        if (same) {
             free(name);
             return chapter;
         }
@@ -529,7 +531,7 @@ static void combine(void)
             if (chapter->offers[k]->title[0])
                 titled = chapter->offers[k];
         char *title = titled             ? offer_title(titled)
-                      : chapter->name[0] ? copy_text(chapter->name)
+                      : chapter->name[0] ? chapter_plain_name(chapter->name, chapter->archive)
                                          : copy_text(book->title);
         if (title) {
             free(chapter->title);
@@ -715,6 +717,7 @@ void book_remove_pages(const char *manga, const char *name)
             continue;
         free(chapter->path);
         chapter->path = NULL;
+        chapter->archive = false;
         chapter->pages = 0;
         chapter->offer = chapter->offer_count ? chapter->offers[0] : NULL;
         b.outdated = true; // if nobody else has it, it goes from the list
@@ -738,11 +741,16 @@ static bool enqueue(int index, int *place)
     int from = *place;
     bool is_new = b.view.pages[index].state == PAGE_UNLOADED;
     if (is_new) {
-        const char *folder = b.view.chapters[b.view.reading].path;
-        job = *place < MAX_QUEUE
-                  ? new_job(LOAD_PAGE, index, fs_join(folder, b.view.pages[index].name)) : NULL;
+        const Chapter *chapter = &b.view.chapters[b.view.reading];
+        job = *place < MAX_QUEUE ? new_job(LOAD_PAGE, index, copy_text(chapter->path)) : NULL;
         if (!job)
             return false;
+        job->archive = chapter->archive;
+        job->name = copy_text(b.view.pages[index].name);
+        if (!job->name) {
+            free_job(job);
+            return false;
+        }
         cut_queue(MAX_QUEUE - 1);
         job->generation = b.generation;
         b.view.pages[index].state = PAGE_LOADING;

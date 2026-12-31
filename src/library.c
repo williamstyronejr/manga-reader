@@ -1,4 +1,5 @@
 #include "library.h"
+#include "chapter.h"
 #include "cover.h"
 #include "fs.h"
 #include "picture.h"
@@ -51,9 +52,16 @@ static struct {
     int thread_count;
 } lib = {.lock = MUTEX_INIT, .work = CONDITION_INIT};
 
+static char *copy_text(const char *text)
+{
+    size_t size = strlen(text) + 1;
+    char *copy = malloc(size);
+    return copy ? memcpy(copy, text, size) : NULL;
+}
+
 // ---------------------------------------------------------------- Background
 
-static char *first_picture(const char *folder, const FsList *list)
+static const char *first_picture(const FsList *list)
 {
     const char *best = NULL;
     for (int i = 0; i < list->count; i++) {
@@ -62,12 +70,10 @@ static char *first_picture(const char *folder, const FsList *list)
             continue;
         if (!best)
             best = e->name;
-        if (picture_is_cover(e->name)) {
-            best = e->name;
-            break;
-        }
+        if (picture_is_cover(e->name))
+            return e->name;
     }
-    return best ? fs_join(folder, best) : NULL;
+    return best;
 }
 
 static void load_manga(const char *folder, uint64_t shown, Result *result)
@@ -75,34 +81,41 @@ static void load_manga(const char *folder, uint64_t shown, Result *result)
     FsList list;
     if (!fs_list(folder, &list))
         return;
-    char *picture = first_picture(folder, &list);
-    for (int i = 0; i < list.count; i++) {
-        if (!list.entries[i].is_dir)
-            continue;
-        result->chapters++;
-        if (picture)
-            continue;
-        // No cover next to the chapters: use the first page there is.
-        char *chapter = fs_join(folder, list.entries[i].name);
-        FsList pages;
-        if (chapter && fs_list(chapter, &pages)) {
-            picture = first_picture(chapter, &pages);
-            fs_list_free(&pages);
-        }
-        free(chapter);
-    }
     int pages = 0;
     for (int i = 0; i < list.count; i++)
         pages += !list.entries[i].is_dir && picture_is_supported(list.entries[i].name) &&
                  !picture_is_cover(list.entries[i].name);
+    const char *name = first_picture(&list);
+    char *picture = name ? fs_join(folder, name) : NULL, *inside = NULL;
+    chapter_keep(&list);
+    result->chapters = list.count;
+    // No cover next to the chapters: use the first page there is.
+    for (int i = 0; i < list.count && !picture; i++) {
+        bool archive = !list.entries[i].is_dir;
+        char *chapter = fs_join(folder, list.entries[i].name);
+        FsList files;
+        if (chapter && chapter_list_pages(chapter, archive, &files)) {
+            name = first_picture(&files);
+            if (name && archive) {
+                inside = copy_text(name);
+                picture = inside ? chapter : NULL;
+            } else if (name) {
+                picture = fs_join(chapter, name);
+            }
+            fs_list_free(&files);
+        }
+        if (picture != chapter)
+            free(chapter);
+    }
     if (result->chapters == 0 && pages)
         result->chapters = 1; // pages directly in the folder
     fs_list_free(&list);
     if (picture) {
         result->picture = cover_id(picture);
         if (!result->picture || result->picture != shown)
-            result->pixels = cover_load(picture, result->picture, lib.cache_dir);
+            result->pixels = cover_load(picture, inside, result->picture, lib.cache_dir);
     }
+    free(inside);
     free(picture);
 }
 

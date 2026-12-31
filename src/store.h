@@ -20,7 +20,7 @@ typedef struct {
 } Progress;
 
 typedef struct {
-    const char *name; // of its folder, or "" for pages without one
+    const char *name; // of its folder or file, or "" for pages without one
     Progress progress;
     int64_t choice; // the offer that the user wants for it, 0: the best one
     int64_t origin; // the offer that the pages on disk were taken from, 0: unknown

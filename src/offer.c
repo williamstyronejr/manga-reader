@@ -13,7 +13,7 @@ static bool is_letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c 
 // Signs between it and `end` do not matter.
 static bool follows(const char *start, const char *end, const char *words)
 {
-    while (end > start && (end[-1] == ' ' || end[-1] == '.' || end[-1] == '_' || end[-1] == '-'))
+    while (end > start && strchr(" ._-#([", end[-1]))
         end--;
     char word[16] = " ";
     size_t length = 0;
@@ -29,12 +29,15 @@ static bool follows(const char *start, const char *end, const char *words)
 }
 
 // The first number after one of the words, or else, with `any`, the first one that
-// is not after a word for a volume.
+// is not after a word for a volume. What is in brackets, such as the year or who made
+// it, only counts with a word.
 static double find_number(const char *name, const char *words, bool any)
 {
     double best = -1;
+    int depth = 0; // of brackets
     for (const char *s = name; *s;) {
         if (!is_digit(*s)) {
+            depth += (*s == '(' || *s == '[') - (depth && (*s == ')' || *s == ']'));
             s++;
             continue;
         }
@@ -50,7 +53,7 @@ static double find_number(const char *name, const char *words, bool any)
         digits[length] = 0;
         if (follows(name, start, words))
             return strtod(digits, NULL);
-        if (any && best < 0 && !follows(name, start, " v vol volume s season part "))
+        if (any && best < 0 && !depth && !follows(name, start, " v vol volume s season part "))
             best = strtod(digits, NULL);
     }
     return best;

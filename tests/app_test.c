@@ -20,6 +20,7 @@
 #include "../src/text.h"
 #include "../src/thread.h"
 #include "../src/ui.h"
+#include "../src/zip.h"
 
 #include <sqlite3.h>
 #include <stdio.h>
@@ -524,6 +525,8 @@ static void test_offers(void)
         {"Vol.03 Ch.010.5", 10.5}, {"Volume 3", -1}, {"Oneshot", -1}, {"", -1}, {"S2 - 14", 14},
         {"5 - The end", 5}, {"Episode_9", 9}, {"c001", 1}, {"3.", 3}, {"v2 c", -1},
         {"99999999999999999999999999999999999999999999999999", 1e31}, {"Ch", -1}, {"-1", 1},
+        {"Title v01 (2019) (Digital)", -1}, {"Title 005 (2019) (Team 9).cbz", 5},
+        {"[Team 9] c12.5.cbz", 12.5}, {"Chapter (5)", 5}, {"Ch. #7", 7}, {") 4 (", 4},
     };
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
         if (chapter_number(names[i].name) != names[i].number) {
@@ -2630,6 +2633,206 @@ static void test_covers(const char *root)
     app_stop();
 }
 
+typedef struct {
+    const char *name;
+    uint32_t color; // of the picture, 0: it is not one
+    bool packed;
+} Zipped;
+
+static void put(unsigned char **to, uint32_t value, int bytes)
+{
+    for (int i = 0; i < bytes; i++)
+        *(*to)++ = (unsigned char)(i < 4 ? value >> 8 * i : 0);
+}
+
+static void write_zip(const char *path, const Zipped *files, int count)
+{
+    static unsigned char file[1 << 20], directory[1 << 16];
+    unsigned char *out = file, *entry = directory;
+    char folder[200];
+    snprintf(folder, sizeof folder, "%.199s", path);
+    *strrchr(folder, '/') = 0;
+    for (int i = 0; i < count; i++) {
+        char *picture = fs_join(folder, "to be zipped.bmp");
+        size_t size = 5;
+        unsigned char *data = NULL;
+        if (files[i].color) {
+            write_picture(folder, "to be zipped.bmp", files[i].color);
+            data = fs_read(picture, 65535, &size);
+            CHECK(data);
+            remove(picture);
+        }
+        free(picture);
+        uint32_t length = (uint32_t)strlen(files[i].name), offset = (uint32_t)(out - file);
+        uint32_t packed = (uint32_t)size + (files[i].packed ? 5 : 0);
+        CHECK((size_t)(out - file) + packed + 400 < sizeof file);
+        // The same in both places, apart from where they start.
+        for (int k = 0; k < 2; k++) {
+            unsigned char **to = k ? &entry : &out;
+            put(to, k ? 0x02014b50 : 0x04034b50, 4);
+            put(to, 20, k ? 4 : 2); // version
+            put(to, 0, 2);
+            put(to, files[i].packed ? 8 : 0, 2);
+            put(to, 0, 8); // time, checksum
+            put(to, packed, 4);
+            put(to, (uint32_t)size, 4);
+            put(to, length, 2);
+            put(to, k ? 0 : 3, 2); // extra field, which only one of them has
+            put(to, 0, k ? 10 : 0);
+            if (k)
+                put(to, offset, 4);
+            memcpy(*to, files[i].name, length);
+            *to += length;
+            put(to, 0, k ? 0 : 3);
+        }
+        if (files[i].packed) { // as one block that is not made any smaller
+            put(&out, 1, 1);
+            put(&out, (uint32_t)size, 2);
+            put(&out, ~(uint32_t)size, 2);
+        }
+        memcpy(out, data ? data : (const unsigned char *)"notes", size);
+        out += size;
+        free(data);
+    }
+    uint32_t length = (uint32_t)(entry - directory), offset = (uint32_t)(out - file);
+    memcpy(out, directory, length);
+    out += length;
+    put(&out, 0x06054b50, 4);
+    put(&out, 0, 4);
+    put(&out, (uint32_t)count, 2);
+    put(&out, (uint32_t)count, 2);
+    put(&out, length, 4);
+    put(&out, offset, 4);
+    put(&out, 7, 2);
+    memcpy(out, "comment", 7);
+    out += 7;
+    CHECK(fs_write(path, file, (size_t)(out - file)));
+}
+
+// Whatever is in a file, reading it must not do any harm.
+static void test_broken_zips(const char *folder)
+{
+    static const Zipped files[] = {{"1.bmp", RED, true}, {"2.bmp", GREEN, false}};
+    char *good = fs_join(folder, "good.zip"), *bad = fs_join(folder, "bad.zip");
+    fs_make_dirs(folder);
+    size_t size, page;
+    write_zip(good, files, 2);
+    unsigned char *data = fs_read(good, 1 << 20, &size), *copy = malloc(size);
+    CHECK(data && copy);
+    uint32_t random = 1;
+    for (int i = 0; i < 400; i++) {
+        memcpy(copy, data, size);
+        size_t length = size;
+        if (i < 100) // cut off
+            length = i < 60 ? size - (size_t)i : (size_t)(i - 59);
+        for (int k = 0; i >= 100 && k < 1 + i % 3; k++) {
+            random = random * 1664525 + 1013904223;
+            // Mostly near the end, where the directory is.
+            size_t at = (random >> 8) % (i % 4 ? 180 : size);
+            copy[size - 1 - at] = (unsigned char)(i % 2 ? 255 : random >> 4);
+        }
+        CHECK(fs_write(bad, copy, length));
+        FsList names;
+        if (zip_list(bad, &names)) {
+            for (int k = 0; k < names.count; k++)
+                free(zip_read(bad, names.entries[k].name, 1 << 20, &page));
+            fs_list_free(&names);
+        }
+        free(zip_read(bad, "1.bmp", 1 << 20, &page));
+    }
+    unsigned char *whole = zip_read(good, "2.bmp", 1 << 20, &page);
+    CHECK(whole && page > 54 && memcmp(whole, "BM", 2) == 0);
+    free(whole);
+    CHECK(!zip_read(good, "2.bmp", page - 1, &page) && !zip_read(good, "3.bmp", 1 << 20, &page));
+    free(copy);
+    free(data);
+    free(good);
+    free(bad);
+}
+
+// Chapters in ZIP files work like those in folders.
+static void test_archives(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/archives", root);
+    test_broken_zips(inside(root, "zips"));
+    static const Zipped first[] = {
+        {"__MACOSX/pages/._1.bmp", PINK, false}, {"notes.txt", 0, false}, {"pages/", 0, false},
+        {"pages/.0.bmp", PINK, false}, {"pages/10.bmp", BLUE, false},
+        {"pages/2.bmp", GREEN, true}, {"/pages/1.bmp", RED, true}};
+    static const Zipped one[] = {{"1.bmp", YELLOW, true}};
+    fs_make_dirs(inside(books, "One"));
+    fs_make_dirs(inside(books, "Bad"));
+    write_zip(inside(books, "One/Chapter 1.cbz"), first, 7);
+    write_zip(inside(books, "One/Chapter 1.5.CBR"), one, 1); // the wrong name for a ZIP file
+    write_picture(inside(books, "One/Chapter 2"), "1.bmp", PINK);
+    write_zip(inside(books, "One/One v03 (2019).zip"), one, 1);
+    CHECK(fs_write(inside(books, "Bad/Chapter 1.cbr"), "Rar!\x1A\x07 and so on, for a while", 30));
+    app_start(books);
+    settle();
+    CHECK(library_find("One")->chapters == 4 && library_find("Bad")->chapters == 1);
+    CHECK(library_find("One")->cover.width && !library_find("Bad")->cover.width);
+    CHECK(on_screen(RED) && !on_screen(PINK));
+
+    open_manga("One");
+    Book *book = book_update();
+    CHECK(book->chapter_count == 4);
+    static const struct {
+        const char *name, *title;
+        double number;
+        int pages;
+    } chapters[] = {{"Chapter 1.cbz", "Chapter 1", 1, 3}, {"Chapter 1.5.CBR", "Chapter 1.5", 1.5, 1},
+                    {"Chapter 2", "Chapter 2", 2, 1}, {"One v03 (2019).zip", "One v03 (2019)", -1, 1}};
+    for (int i = 0; i < 4; i++) {
+        CHECK(strcmp(book->chapters[i].name, chapters[i].name) == 0);
+        CHECK(strcmp(book->chapters[i].title, chapters[i].title) == 0);
+        CHECK(book->chapters[i].number == chapters[i].number);
+        CHECK(book->chapters[i].pages == chapters[i].pages);
+    }
+
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    press(KEY_1);
+    static const uint32_t colors[] = {RED, GREEN, BLUE};
+    settle();
+    CHECK(book->page_count == 3);
+    press(KEY_HOME);
+    for (int i = 0; i < 3; i++) {
+        settle();
+        CHECK(color_at(WIDTH / 2, HEIGHT / 2, colors[i]));
+        press(KEY_PAGE_DOWN);
+    }
+    settle(); // on to the next file
+    CHECK(book->reading == 1 && color_at(WIDTH / 2, HEIGHT / 2, YELLOW));
+    press(KEY_BACK);
+    settle();
+    CHECK(book->chapters[0].progress.read);
+    press(KEY_BACK);
+
+    // Another first page in the same file.
+    write_zip(inside(books, "One/Chapter 1.cbz"), first + 4, 1);
+    reload("One", RED);
+    CHECK(on_screen(BLUE) && !on_screen(RED));
+
+    open_manga("One");
+    CHECK(book->chapters[0].progress.read && book->chapters[0].pages == 1);
+    app_remove("One", "Chapter 1.cbz");
+    WAIT_FOR(!exists(books, "One/Chapter 1.cbz"))
+    settle();
+    CHECK(book->chapter_count == 3 && library_find("One")->chapters == 3);
+    press(KEY_BACK);
+    settle();
+    CHECK(on_screen(YELLOW));
+
+    open_manga("Bad");
+    CHECK(book->chapter_count == 1 && book->chapters[0].pages == 0);
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->pages_listed && book->page_count == 0);
+    app_stop();
+}
+
 static void remove_downloads(const char *root, const char *books)
 {
     static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
@@ -2782,6 +2985,7 @@ int main(void)
     test_memory(root);
     test_quiet(root);
     test_covers(root);
+    test_archives(root);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;

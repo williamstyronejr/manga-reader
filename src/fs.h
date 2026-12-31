@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 typedef struct {
     char *name;
@@ -19,10 +20,18 @@ typedef struct {
 // Leaves out hidden entries. Returns false if the folder cannot be read.
 bool fs_list(const char *path, FsList *list);
 void fs_list_free(FsList *list);
+// For making one. `capacity` starts at 0. Returns false if out of memory.
+bool fs_list_add(FsList *list, int *capacity, const char *name, bool is_dir);
+void fs_list_sort(FsList *list);
 
 bool fs_stat(const char *path, uint64_t *size, uint64_t *modified);
 // Whole file as a malloc'ed buffer, or NULL (also if larger than limit).
 unsigned char *fs_read(const char *path, size_t limit, size_t *size);
+// For reading only parts of a file: opens it, or returns NULL if it is empty or cannot be
+// read. Close it with fclose.
+FILE *fs_open(const char *path, uint64_t *size);
+// Returns false if not all of it is there.
+bool fs_read_at(FILE *file, uint64_t offset, void *data, size_t size);
 // Makes a file readable as memory, without loading all of it. That stays for good.
 // Returns NULL if it cannot be done.
 const unsigned char *fs_map(const char *path, size_t *size);

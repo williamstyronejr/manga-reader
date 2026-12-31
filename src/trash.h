@@ -4,7 +4,7 @@
 
 #include <stdbool.h>
 
-// Takes a folder with all that is in it. Returns false if it cannot be done; then
+// Takes a file, or a folder with all that is in it. Returns false if it cannot be done; then
 // everything is still in its place. Slow; safe to call from any thread.
 bool trash_put(const char *path);
 
