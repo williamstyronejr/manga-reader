@@ -30,7 +30,8 @@ typedef struct {
 
 static const char *const sidebar_sizes[] = {"auto", "wide", "narrow", "hidden", NULL};
 static const char *const sidebar_sides[] = {"left", "right", NULL};
-static const char *const panel_styles[] = {"solid", "glass", NULL};
+static const char *const panel_styles[] = {"solid", "glass", "apple-glass", NULL}; // PanelStyle
+static const char *const apple_glass_styles[] = {"regular", "clear", NULL};
 
 #define AT(field) offsetof(Theme, field)
 #define BASE(field) .kind = COLOR, .at = AT(field)
@@ -103,10 +104,16 @@ static const Option options[] = {
      .about = "The edge that it is at"},
     {"panel-style", .kind = CHOICE, .at = AT(glass), .choices = panel_styles,
      .about = "What menus, questions, messages, the sidebar and the bar while reading are made of.\n"
-               "# Glass shows what is behind it, blurred"},
+               "# Glass shows what is behind it, blurred, and is drawn by the app. With apple-glass,\n"
+               "# macOS 26 and later draw their own instead; other systems then use glass"},
     {"glass-tint", .kind = NUMBER, .at = AT(glass_tint), .high = 100,
      .about = "How much of what is behind glass its color hides, in percent. Text is hard to read\n"
-               "# on glass with little of it"},
+               "# on glass with little of it. For glass that the app draws"},
+    {"apple-glass-style", .kind = CHOICE, .at = AT(apple_glass_clear),
+     .choices = apple_glass_styles,
+     .about = "Of the two kinds of glass that Apple has, clear shows more of what is behind it"},
+    {"apple-glass-tint", .kind = NUMBER, .at = AT(apple_glass_tint), .high = 100,
+     .about = "The same as glass-tint, for the glass of Apple"},
 };
 enum { OPTIONS = sizeof options / sizeof *options };
 
@@ -433,8 +440,14 @@ bool config_themes(FsList *list)
 {
     *list = (FsList){0};
     int capacity = 0;
+#ifdef __APPLE__ // elsewhere they work too, but look like others
+    const bool mac = true;
+#else
+    const bool mac = false;
+#endif
     for (int i = 0; i < built_in_theme_count; i++)
-        if (!fs_list_add(list, &capacity, built_in_themes[i].name, false))
+        if ((mac || !strstr(built_in_themes[i].text, "apple-glass")) &&
+            !fs_list_add(list, &capacity, built_in_themes[i].name, false))
             return false;
     char *path = config_path("themes");
     FsList files;

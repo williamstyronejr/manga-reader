@@ -6,6 +6,7 @@
 #include "../src/cover.h"
 #include "../src/download.h"
 #include "../src/fs.h"
+#include "../src/glass_layers.h"
 #include "../src/http.h"
 #include "../src/json.h"
 #include "../src/language.h"
@@ -43,6 +44,12 @@
 #else
 #define SLEEP_MS(ms) nanosleep(&(struct timespec){0, (ms) * 1000000L}, NULL)
 #define SET_ENV(name, value) setenv(name, value, 1)
+#endif
+
+#ifdef __APPLE__
+enum { MAC = 1 };
+#else
+enum { MAC = 0 };
 #endif
 
 #define CHECK(condition)                                                                  \
@@ -3303,7 +3310,7 @@ static void test_config(const char *root)
 
     // Chosen in the settings, and remembered.
     FsList names;
-    CHECK(config_themes(&names) && names.count == built_in_theme_count + 1);
+    CHECK(config_themes(&names) && names.count == built_in_theme_count + (MAC ? 1 : -1));
     CHECK(strcmp(names.entries[names.count - 1].name, "My own") == 0);
     fs_list_free(&names);
     press(KEY_S);
@@ -3434,6 +3441,103 @@ static void test_glass(const char *root)
     write_config("config", NULL);
     wait_for_config();
     CHECK(glass_count() == 0);
+    app_stop();
+}
+
+// How the window cuts a frame for glass that the system draws.
+static void test_system_glass(const char *root)
+{
+    static GlassLayers cut;
+    DrawList small = {.width = 200, .height = 100, .scale = 1, .background = 0x202020};
+    CHECK(glass_split(&cut, &small) && cut.count == 0 && cut.below.count == 0);
+    draw_quad(&small, (Quad){.w = 200, .h = 50, .color = 0xFFE0E0E0});
+    draw_quad(&small, (Quad){.w = 200, .h = 20, .color = 0x80102030, .kind = QUAD_GLASS, .v = 1});
+    draw_quad(&small, (Quad){.x = 10.5f, .y = 5, .w = 30, .h = 10, .color = 0xFFFFFFFF});
+    draw_quad(&small, (Quad){.x = 90, .y = 2, .w = 5, .h = 5, .color = 0x00FFFFFF}); // unseen
+    draw_quad(&small, (Quad){.y = 10, .w = 40, .h = 80, .color = 0x80405060, .kind = QUAD_GLASS,
+                             .u = 1, .v = 1});
+    draw_quad(&small, (Quad){.x = -5, .y = 80, .w = 20, .h = 40, .color = 0xFF00FF00});
+    draw_quad(&small, (Quad){.x = 50, .w = 9, .h = 9, .kind = QUAD_GLASS, .v = 1});
+    CHECK(glass_split(&cut, &small) && cut.count == 3);
+    // Below all glass are what came before it, and the reflection for the second one.
+    CHECK(cut.below.count == 2 && cut.below.quads[0].color == 0xFFE0E0E0);
+    CHECK(cut.below.quads[1].kind == QUAD_GLASS && cut.below.quads[1].color == 0x405060 &&
+          cut.below.quads[1].u == 1 && cut.below.width == 200 && cut.below.background == 0x202020);
+    const GlassLayer *l = cut.layers;
+    CHECK(l[0].glass.color == 0x80102030 && l[0].on_top.count == 2);
+    CHECK(l[0].x == 9 && l[0].y == 4 && l[0].w == 33 && l[0].h == 12); // with smooth edges
+    CHECK(l[1].on_top.count == 1 && l[1].on_top.quads[0].color == 0xFF00FF00);
+    CHECK(l[1].x == 0 && l[1].y == 79 && l[1].w == 16 && l[1].h == 21); // cut at the window
+    CHECK(l[2].on_top.count == 0 && l[2].w == 0 && l[2].h == 0);
+    CHECK(!l[0].same && !l[1].same && !l[2].same);
+    // Only what has changed is drawn again. What is behind the glass does not matter.
+    small.quads[0].color = 0xFF000000;
+    CHECK(glass_split(&cut, &small) && l[0].same && l[1].same && l[2].same);
+    small.quads[2].color = 0xFFFFFF00;
+    CHECK(glass_split(&cut, &small) && !l[0].same && l[1].same);
+    small.quads[5].x += 1;
+    CHECK(glass_split(&cut, &small) && l[0].same && !l[1].same);
+    // One is gone for a while: when it is back, it has to be drawn.
+    small.count = 4;
+    CHECK(glass_split(&cut, &small) && cut.count == 1 && l[0].same);
+    small.count = 7;
+    CHECK(glass_split(&cut, &small) && cut.count == 3 && l[0].same && !l[1].same);
+    // Pictures may be on their way, and an emptied atlas has other letters.
+    Image image = {.width = 1, .height = 1};
+    small.quads[2].kind = QUAD_IMAGE;
+    small.quads[2].image = &image;
+    glass_split(&cut, &small);
+    CHECK(glass_split(&cut, &small) && !l[0].same && l[1].same);
+    GlyphAtlas atlas = {.size = 64, .dirty_top = 10, .dirty_bottom = 20};
+    small.glyphs = &atlas;
+    CHECK(glass_split(&cut, &small) && l[1].same);
+    atlas.dirty_top = 0;
+    atlas.dirty_bottom = 64;
+    CHECK(glass_split(&cut, &small) && !l[1].same);
+    glass_forget(&cut);
+    atlas.dirty_bottom = 0;
+    CHECK(glass_split(&cut, &small) && !l[1].same);
+    while (small.count < 100)
+        draw_quad(&small, (Quad){.w = 9, .h = 9, .kind = QUAD_GLASS, .v = 1});
+    CHECK(!glass_split(&cut, &small)); // too many
+    small.count = 7;
+    CHECK(glass_split(&cut, &small) && cut.count == 3 && !l[1].same);
+    draw_list_free(&small);
+
+    // What the window is told, by theme and by option.
+    char books[100];
+    snprintf(books, sizeof books, "%s/system-glass", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    app_start(books);
+    settle();
+    CHECK(list.system_glass == SYSTEM_GLASS_NONE);
+    write_config("config", "theme = Glass\n");
+    wait_for_config();
+    CHECK(glass_count() == 1 && list.system_glass == SYSTEM_GLASS_NONE);
+    write_config("config", "theme = Apple Glass\n");
+    wait_for_config();
+    CHECK(!config_error(0) && config_check(stdout) && glass_count() == 1);
+    CHECK(list.system_glass == SYSTEM_GLASS_REGULAR && fabsf(list.system_tint - 0.3f) < 0.001f);
+    write_config("config", "theme = Light Apple Glass\napple-glass-style = clear\n"
+                           "apple-glass-tint = 55\n");
+    wait_for_config();
+    CHECK(!config_error(0) && theme.background == 0xFFF6F6F9);
+    CHECK(list.system_glass == SYSTEM_GLASS_CLEAR && fabsf(list.system_tint - 0.55f) < 0.001f);
+    // A menu over the library: the sidebar comes first, and is not drawn again for it.
+    CHECK(glass_split(&cut, &list) && cut.count == 1);
+    press(KEY_L);
+    settle();
+    CHECK(glass_split(&cut, &list) && cut.count == 2 && cut.below.count > 1);
+    settle();
+    list.glyphs->dirty_top = list.glyphs->dirty_bottom = 0; // as after drawing
+    CHECK(glass_split(&cut, &list));
+    CHECK(glass_split(&cut, &list) && l[0].same && l[1].same);
+    CHECK(l[1].x >= 0 && l[1].x + l[1].w <= list.width && l[1].w < list.width / 2);
+    press(KEY_BACK);
+    write_config("config", NULL);
+    wait_for_config();
+    CHECK(list.system_glass == SYSTEM_GLASS_NONE);
+    glass_layers_free(&cut);
     app_stop();
 }
 
@@ -4569,6 +4673,7 @@ int main(void)
     test_smooth_scrolling(root);
     test_config(root);
     test_glass(root);
+    test_system_glass(root);
     test_touch(root);
     test_pinching(root);
     test_covers(root);

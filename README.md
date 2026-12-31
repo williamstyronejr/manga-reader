@@ -152,6 +152,16 @@ are made of glass, which shows what is behind it, blurred. It looks much like th
 but is drawn by the app, so it is the same on every system. `glass-tint` says how much its
 color hides.
 
+With `panel-style = apple-glass`, or one of the themes Apple Glass and Light Apple Glass, it is
+the real one, which macOS 26 and later draw. These two options are only for that:
+
+    panel-style = apple-glass
+    apple-glass-style = clear     # or regular, which hides more
+    apple-glass-tint = 30         # how much its color hides, in percent
+
+Everywhere else, without OpenGL, and in pictures from `--screenshot`, the app draws its own glass
+instead.
+
 `background`, `text` and `accent` are enough for a theme, because the other colors follow
 them. A file with such lines in the folder `themes`, next to `config`, is a theme too: it
 shows up in the settings with the name of the file, and `theme = NAME` chooses it. What
@@ -285,6 +295,8 @@ CPU. `--cpu` forces that.
 | `src/platform_wayland.c` | Native Wayland window |
 | `src/wayland_text.c` | What the keys type, for that |
 | `src/platform_glfw.c` | Window everywhere else, until each gets a native one |
+| `src/glass_layers.c` | Cuts a frame into what is below and on top of glass, if the system draws the glass |
+| `src/glass_macos.c` | The glass of macOS 26 and later |
 | `src/gestures_macos.c` | Zooming with two fingers on macOS, which GLFW does not report |
 | `src/render_gl.c` | OpenGL renderer, the only file that uses OpenGL |
 | `src/render_cpu.c` | CPU renderer; must give the same picture. `build/render_test` compares them, if there is a screen |

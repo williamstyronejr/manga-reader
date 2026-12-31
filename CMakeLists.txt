@@ -122,6 +122,7 @@ set(app_sources
   src/extractor.c
   src/extractor_mangadex.c
   src/fs.c
+  src/glass_layers.c
   src/json.c
   src/language.c
   src/library.c
@@ -199,7 +200,7 @@ if(WIN32)
     target_link_options(manga-reader PRIVATE /ENTRY:mainCRTStartup)
   endif()
 elseif(APPLE)
-  target_sources(manga-reader PRIVATE src/gestures_macos.c src/present_macos.c)
+  target_sources(manga-reader PRIVATE src/gestures_macos.c src/glass_macos.c src/present_macos.c)
   target_link_libraries(manga-reader PRIVATE
     "-framework CoreGraphics" "-framework QuartzCore" "-framework Foundation" objc)
 else()

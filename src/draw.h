@@ -48,6 +48,9 @@ typedef struct {
 
 enum { MAX_UPCOMING = 32 };
 
+// Glass that the system draws, such as that of Apple.
+typedef enum { SYSTEM_GLASS_NONE, SYSTEM_GLASS_REGULAR, SYSTEM_GLASS_CLEAR } SystemGlass;
+
 typedef struct {
     int width, height;   // window size in physical pixels
     float scale;         // physical pixels per logical unit (2.0 on a 2x display)
@@ -57,6 +60,10 @@ typedef struct {
     GlyphAtlas *glyphs; // set if there are letters
     Image *upcoming[MAX_UPCOMING]; // see draw_prepare
     int upcoming_count;
+    // Which glass the window should use for QUAD_GLASS if the system has it, and how much of
+    // what is behind that its color hides, 0 to 1. Renderers do not look at this.
+    SystemGlass system_glass;
+    float system_tint;
 } DrawList;
 
 void draw_quad(DrawList *list, Quad quad);

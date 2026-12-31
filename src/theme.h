@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+typedef enum { PANEL_SOLID, PANEL_GLASS, PANEL_APPLE_GLASS } PanelStyle;
 typedef enum { SIDEBAR_AUTO, SIDEBAR_WIDE, SIDEBAR_NARROW, SIDEBAR_HIDDEN } SidebarSize;
 
 // Colors are 0xAARRGGBB and solid, except for the shade. What each is for, and the names that
@@ -22,8 +23,10 @@ typedef struct {
     float corner_radius, cover_size, cover_gap; // logical units
     int sidebar_size;                           // a SidebarSize
     int sidebar_right;                          // 1: it is at the right edge
-    int glass;                                  // 1: what lies on top of the rest is glass
+    int glass;                                  // a PanelStyle: of what lies on top of the rest
     float glass_tint;                           // how much its color hides, in percent
+    int apple_glass_clear;                      // 1: of the two kinds, the one that hides less
+    float apple_glass_tint;                     // like glass_tint
 } Theme;
 
 extern Theme theme;

@@ -16,6 +16,7 @@
 #include <windowsx.h>
 #elif defined(__APPLE__)
 #include "gestures_macos.h"
+#include "glass_macos.h"
 #endif
 
 static struct {
@@ -26,6 +27,53 @@ static struct {
     uint64_t ignore_text; // until then, unless another key comes first: see on_char
     bool repeated;        // the last key is being held
 } g;
+
+#ifdef __APPLE__
+// Draws the frame with the glass of the system, if the app wants it and it is there.
+static bool draw_with_system_glass(void)
+{
+    static GlassLayers layers;
+    static uint32_t *pixels;
+    static size_t capacity;
+    static bool told;
+    const DrawList *list = &plat.list;
+    if (list->system_glass && !glass_available() && !told) {
+        fprintf(stderr, "manga-reader: only macOS 26 and later have Apple's glass, "
+                        "so this is the app's own\n");
+        told = true;
+    }
+    if (!list->system_glass || !glass_available() || !glass_split(&layers, list) ||
+        !glass_begin(g.window, list)) {
+        glass_forget(&layers);
+        glass_hide();
+        return false;
+    }
+    bool complete = true;
+    for (int i = 0; i < layers.count; i++) {
+        const GlassLayer *layer = &layers.layers[i];
+        size_t need = (size_t)layer->w * (size_t)layer->h;
+        bool changed = need && !layer->same;
+        if (changed && need > capacity) {
+            free(pixels);
+            pixels = malloc(need * sizeof *pixels);
+            capacity = pixels ? need : 0;
+        }
+        if (changed && pixels)
+            complete = gl_render_part(&layer->on_top, layer->x, layer->y, layer->w, layer->h,
+                                      pixels) && complete;
+        glass_put(i, layer, changed ? pixels : NULL);
+    }
+    glass_end(layers.count);
+    if (!gl_render(&layers.below) || !complete)
+        plat.dirty = true;
+    return true;
+}
+#else
+static bool draw_with_system_glass(void)
+{
+    return false;
+}
+#endif
 
 static void draw_frame(void)
 {
@@ -39,7 +87,7 @@ static void draw_frame(void)
 
     if (g.gpu) {
         plat_build_frame(width, height, scale);
-        if (!gl_render(&plat.list))
+        if (!draw_with_system_glass() && !gl_render(&plat.list))
             plat.dirty = true;
         glfwSwapBuffers(g.window);
     } else {
