@@ -76,19 +76,24 @@ static void append(void *context, void *data, int size)
     b->size = need;
 }
 
-// Changes whenever the file does, so old thumbnails are never shown.
-static char *cache_path(const char *path, const char *cache_dir)
+uint64_t cover_id(const char *path)
 {
     uint64_t size, modified;
-    if (!cache_dir || !fs_stat(path, &size, &modified))
-        return NULL;
+    if (!fs_stat(path, &size, &modified))
+        return 0;
     uint64_t hash = 14695981039346656037u; // FNV-1a
     for (const char *p = path; *p; p++)
         hash = (hash ^ (unsigned char)*p) * 1099511628211u;
     hash = (hash ^ size) * 1099511628211u;
-    hash = (hash ^ modified) * 1099511628211u;
+    return (hash ^ modified) * 1099511628211u;
+}
+
+static char *cache_path(uint64_t id, const char *cache_dir)
+{
+    if (!cache_dir || !id)
+        return NULL;
     char name[40];
-    snprintf(name, sizeof name, "%016llx.jpg", (unsigned long long)hash);
+    snprintf(name, sizeof name, "%016llx.jpg", (unsigned long long)id);
     return fs_join(cache_dir, name);
 }
 
@@ -102,9 +107,9 @@ static uint32_t *pack(unsigned char *rgb, int count)
     return pixels;
 }
 
-uint32_t *cover_load(const char *path, const char *cache_dir)
+uint32_t *cover_load(const char *path, uint64_t id, const char *cache_dir)
 {
-    char *cached = cache_path(path, cache_dir);
+    char *cached = cache_path(id, cache_dir);
     int w = 0, h = 0;
     unsigned char *rgb = cached ? picture_load(cached, &w, &h) : NULL;
     if (rgb && (w != COVER_W || h != COVER_H)) {

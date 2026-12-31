@@ -137,13 +137,13 @@ static void draw_card(DrawList *list, Manga *manga, int index, float x, float y,
                                .color = ACCENT});
     }
     ui_cover(list, card, &manga->cover, manga->fade,
-             manga->state == MANGA_LOADED ? manga->title : NULL);
+             manga->known ? manga->title : NULL);
 
     text_draw(list, manga->title, x, y + h + 22 * s, 14 * s,
               hover || selected ? TEXT_BRIGHT : TEXT_NORMAL, w);
     if (going) {
         text_draw(list, "Deleting", x, y + h + 39 * s, 12 * s, TEXT_DIM, w);
-    } else if (manga->state == MANGA_LOADED) {
+    } else if (manga->known) {
         char chapters[32];
         snprintf(chapters, sizeof chapters, manga->chapters == 1 ? "%d chapter" : "%d chapters",
                  manga->chapters);

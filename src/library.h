@@ -6,6 +6,7 @@
 #define LIBRARY_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "draw.h"
 
@@ -15,8 +16,11 @@ typedef struct {
     char *title;
     MangaState state;
     bool outdated; // has changed while loading, so it has to be loaded again
-    int chapters; // known once loaded
-    Image cover;  // empty if there is none
+    // What follows can be shown. Stays so while it is loaded once more after a change.
+    bool known;
+    int chapters;
+    Image cover;      // empty if there is none
+    uint64_t picture; // the file that the cover is from, see cover_id
     float fade;   // for the view: 0 when a cover arrives, 1 once it is fully shown
     float grow;   // for the view: 1 while the pointer is on the card
 } Manga;
@@ -38,7 +42,8 @@ void library_rescan(void);
 // the next call.
 Library *library_update(void);
 const char *library_path(void);
-void library_reload(const char *title); // its chapters or cover have changed
+// Its chapters or cover have changed. What is known is shown until there is news.
+void library_reload(const char *title);
 void library_remove(const char *title); // it is not on disk any more
 Manga *library_find(const char *title); // NULL if there is none
 

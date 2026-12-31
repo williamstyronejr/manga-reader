@@ -234,20 +234,20 @@ static Job *new_job(JobKind kind, int index, char *path)
     return job;
 }
 
-static void clear_queue(void) // with the lock held
+static void cut_queue(int length) // with the lock held
 {
-    for (int i = 0; i < b.queued; i++) {
-        b.view.pages[b.queue[i]->index].state = PAGE_UNLOADED;
-        free_job(b.queue[i]);
+    while (b.queued > length) {
+        Job *job = b.queue[--b.queued];
+        b.view.pages[job->index].state = PAGE_UNLOADED;
+        free_job(job);
     }
-    b.queued = 0;
 }
 
 // Makes everything asked for so far obsolete, except for counting.
 static void request(Job *job)
 {
     mutex_lock(&b.lock);
-    clear_queue();
+    cut_queue(0);
     free_job(b.urgent);
     b.urgent = job;
     b.generation++;
@@ -728,18 +728,35 @@ int64_t book_choice(int chapter)
     return known ? known->choice : 0;
 }
 
-static void load(int index) // with the lock held
+// Puts a page at this place in the queue, and moves the place on by one, unless it is
+// loaded or a thread has it already. Returns whether it is new there. With the lock held.
+static bool enqueue(int index, int *place)
 {
-    if (index < 0 || index >= b.view.page_count || b.queued == MAX_QUEUE ||
-        b.view.pages[index].state != PAGE_UNLOADED)
-        return;
-    const char *folder = b.view.chapters[b.view.reading].path;
-    Job *job = new_job(LOAD_PAGE, index, fs_join(folder, b.view.pages[index].name));
-    if (!job)
-        return;
-    job->generation = b.generation;
-    b.view.pages[index].state = PAGE_LOADING;
-    b.queue[b.queued++] = job;
+    if (index < 0 || index >= b.view.page_count)
+        return false;
+    Job *job;
+    int from = *place;
+    bool is_new = b.view.pages[index].state == PAGE_UNLOADED;
+    if (is_new) {
+        const char *folder = b.view.chapters[b.view.reading].path;
+        job = *place < MAX_QUEUE
+                  ? new_job(LOAD_PAGE, index, fs_join(folder, b.view.pages[index].name)) : NULL;
+        if (!job)
+            return false;
+        cut_queue(MAX_QUEUE - 1);
+        job->generation = b.generation;
+        b.view.pages[index].state = PAGE_LOADING;
+        from = b.queued++;
+    } else {
+        while (from < b.queued && b.queue[from]->index != index)
+            from++;
+        if (from == b.queued)
+            return false;
+        job = b.queue[from];
+    }
+    memmove(&b.queue[*place + 1], &b.queue[*place], (size_t)(from - *place) * sizeof *b.queue);
+    b.queue[(*place)++] = job;
+    return is_new;
 }
 
 // How many bytes a page takes once loaded. The largest one so far stands in for those
@@ -791,20 +808,21 @@ void book_want(int first, int last, int before, int after)
             free_page(&b.view.pages[i]);
 
     mutex_lock(&b.lock);
-    clear_queue();
+    int place = 0;
+    bool news = false;
     for (int i = first; i <= last; i++)
-        load(i);
+        news = enqueue(i, &place) || news;
     // As long as no size is known, wait for the first page to tell.
     bool blind = !largest && first < b.view.page_count &&
                  b.view.pages[first].state != PAGE_BROKEN;
     for (int i = 1; !blind && (i <= before || i <= after); i++) {
         if (i <= after && last + i <= b.keep_last)
-            load(last + i);
+            news = enqueue(last + i, &place) || news;
         if (i <= before && first - i >= b.keep_first)
-            load(first - i);
+            news = enqueue(first - i, &place) || news;
     }
-    bool work = b.queued > 0;
+    cut_queue(place); // the rest is not wanted any more
     mutex_unlock(&b.lock);
-    if (work)
+    if (news)
         condition_wake_all(&b.work);
 }
