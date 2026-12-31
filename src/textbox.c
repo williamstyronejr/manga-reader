@@ -143,10 +143,10 @@ void textbox_draw(DrawList *list, TextBox *box, const char *hint, float x, float
 {
     float s = list->scale, size = 16 * s, pad = roundf(14 * s), room = w - 2 * pad;
     float edge = fmaxf(roundf(s), 1), left = x + pad, baseline = ui_baseline(y, h, size);
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 10 * s,
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(10 * s),
                            .color = box->idle ? theme.text_faint : theme.accent});
     draw_quad(list, (Quad){.x = x + edge, .y = y + edge, .w = w - 2 * edge, .h = h - 2 * edge,
-                           .radius = 10 * s - edge, .color = theme.card});
+                           .radius = theme_radius(10 * s) - edge, .color = theme.card});
 
     // The part of a long text that is visible follows the cursor.
     int end = (int)strlen(box->text);

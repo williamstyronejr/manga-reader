@@ -1,4 +1,4 @@
-// The settings screen: where the library is.
+// The settings screen: where the library is, how to read, and the theme.
 #ifndef SETTINGS_VIEW_H
 #define SETTINGS_VIEW_H
 

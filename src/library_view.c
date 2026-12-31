@@ -15,8 +15,6 @@
 
 // Logical units.
 #define MARGIN 28.0f
-#define GAP 20.0f
-#define MIN_CARD 150.0f
 #define HEADER 84.0f
 #define TAG_HEADER 122.0f // with the way back above it
 #define CAPTION 46.0f
@@ -169,7 +167,7 @@ static bool draw_way_back(DrawList *list, float offset)
     float w = text_width(text, 14 * s) + 20 * s;
     bool hover = ui_hover(x, y, w, h);
     if (hover)
-        draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s, .color = theme.card});
+        draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(8 * s), .color = theme.card});
     text_draw(list, text, x + 10 * s, ui_baseline(y, h, 14 * s), 14 * s,
               hover ? theme.text : theme.text_normal, 0);
     return ui_clicked(x, y, w, h);
@@ -186,7 +184,7 @@ static void draw_card(DrawList *list, Manga *manga, int index, float x, float y,
         manga->fade = v->drawn ? ui_approach(manga->fade, 1, 10, dt, 0.01f) : 1;
 
     float g = roundf(manga->grow * 4 * s);
-    Quad card = {.x = x - g, .y = y - g, .w = w + 2 * g, .h = h + 2 * g, .radius = 8 * s,
+    Quad card = {.x = x - g, .y = y - g, .w = w + 2 * g, .h = h + 2 * g, .radius = theme_radius(8 * s),
                  .color = theme.card};
     if (selected) {
         float ring = roundf(3 * s);
@@ -236,34 +234,34 @@ static void draw(DrawList *list, float dt)
     float header = v->has_tag ? TAG_HEADER : HEADER;
     find_selected(library);
 
-    int columns = (int)((width - 2 * MARGIN + GAP) / (MIN_CARD + GAP));
+    int columns = (int)((width - 2 * MARGIN + theme.cover_gap) / (theme.cover_size + theme.cover_gap));
     v->columns = columns < 1 ? 1 : columns;
-    float card_w = (width - 2 * MARGIN - GAP * (float)(v->columns - 1)) / (float)v->columns;
+    float card_w = (width - 2 * MARGIN - theme.cover_gap * (float)(v->columns - 1)) / (float)v->columns;
     card_w = floorf(fmaxf(card_w, 40) * s) / s; // whole pixels
     float card_h = roundf(card_w * 1.5f * s) / s;
-    v->row = card_h + CAPTION + GAP;
+    v->row = card_h + CAPTION + theme.cover_gap;
     int rows = (v->count + v->columns - 1) / v->columns;
 
     if (v->show_selected && v->selected >= 0) {
         float top = header + (float)(v->selected / v->columns) * v->row;
-        v->scroll.target = fminf(v->scroll.target, v->selected < v->columns ? 0 : top - GAP);
+        v->scroll.target = fminf(v->scroll.target, v->selected < v->columns ? 0 : top - theme.cover_gap);
         v->scroll.target = fmaxf(v->scroll.target, top + v->row - v->height);
     }
     v->show_selected = false;
-    float limit = fmaxf(header + (float)rows * v->row + MARGIN - GAP - v->height, 0);
+    float limit = fmaxf(header + (float)rows * v->row + MARGIN - theme.cover_gap - v->height, 0);
     ui_scroll(&v->scroll, limit, dt);
 
     // Everything moves by the same whole number of pixels, so that text stays
     // sharp and nothing wobbles.
     float offset = roundf(v->scroll.position * s);
     float top = roundf(header * s), step = roundf(v->row * s);
-    float w = roundf(card_w * s), h = roundf(card_h * s), step_x = w + roundf(GAP * s);
-    float left = roundf(((float)list->width - step_x * (float)v->columns + roundf(GAP * s)) / 2);
+    float w = roundf(card_w * s), h = roundf(card_h * s), step_x = w + roundf(theme.cover_gap * s);
+    float left = roundf(((float)list->width - step_x * (float)v->columns + roundf(theme.cover_gap * s)) / 2);
 
     char count[48];
     snprintf(count, sizeof count, "%d manga", v->count);
     const char *title = v->has_tag ? v->tag : "Library";
-    float right = left + step_x * (float)v->columns - roundf(GAP * s);
+    float right = left + step_x * (float)v->columns - roundf(theme.cover_gap * s);
     float title_w = text_width(title, 28 * s), title_y = (header - 32) * s - offset;
     if (v->has_tag) {
         if (draw_way_back(list, offset)) {

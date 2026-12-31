@@ -479,7 +479,7 @@ static bool button(DrawList *list, const char *text, float *x, bool on, float op
     *x -= w;
     bool hover = ui_hover(*x, 0, w, BAR * s);
     if (on || hover)
-        draw_quad(list, (Quad){.x = *x, .y = y, .w = w, .h = h, .radius = 7 * s,
+        draw_quad(list, (Quad){.x = *x, .y = y, .w = w, .h = h, .radius = theme_radius(7 * s),
                                .color = ui_opacity(on ? theme.accent : theme.card_hover, opacity)});
     text_draw(list, text, *x + 10 * s, ui_baseline(y, h, 13 * s), 13 * s,
               ui_opacity(on ? theme.accent_text : hover ? theme.text : theme.text_normal, opacity), 0);

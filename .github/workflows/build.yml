@@ -45,6 +45,16 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then test_program=build/Release/font_test.exe; fi
           "$test_program" 9032 3042 AC00 804C
 
+      - name: Draw without a window
+        run: |
+          program=build/manga-reader
+          if [ "$RUNNER_OS" = Windows ]; then program=build/Release/manga-reader.exe; fi
+          "$program" --check-config | grep "No errors"
+          "$program" --show-config | grep "# accent = #7c9cff"
+          mkdir -p "books/One/Chapter 1"
+          "$program" --screenshot shot.png --size 900x600 books | grep Drawn
+          test -s shot.png
+
       # Opens a real window, draws one frame and exits; fails if any step fails.
       - name: Open a window (Linux)
         if: runner.os == 'Linux'

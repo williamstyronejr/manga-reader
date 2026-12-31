@@ -141,6 +141,7 @@ typedef struct Job {
 
 static struct {
     char *library; // fixed while the thread runs
+    bool pretend; // set before the thread starts
     Thread thread;
     bool running; // main thread only
 
@@ -237,6 +238,23 @@ static bool upgrade(sqlite3 *db)
     return false;
 }
 
+// A copy that is gone when it is closed. If there is no file yet, it is empty.
+static bool open_copy(const char *path, sqlite3 **db)
+{
+    if (sqlite3_open(":memory:", db) != SQLITE_OK)
+        return complain(*db, "cannot make a copy");
+    sqlite3 *file = NULL;
+    if (sqlite3_open_v2(path, &file, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK) {
+        sqlite3_backup *copy = sqlite3_backup_init(*db, "main", file, "main");
+        if (copy) {
+            sqlite3_backup_step(copy, -1);
+            sqlite3_backup_finish(copy);
+        }
+    }
+    sqlite3_close(file);
+    return true;
+}
+
 // Returns NULL if it cannot be used. The file is then left as it is: it may be
 // possible to rescue what is in it.
 static sqlite3 *open_database(void)
@@ -244,8 +262,10 @@ static sqlite3 *open_database(void)
     char *folder = fs_data_dir(), *path = folder ? fs_join(folder, "library.db") : NULL;
     sqlite3 *db = NULL;
     if (path) {
-        fs_make_dirs(folder);
-        bool ok = sqlite3_open(path, &db) == SQLITE_OK || complain(db, path);
+        if (!st.pretend)
+            fs_make_dirs(folder);
+        bool ok = st.pretend ? open_copy(path, &db)
+                             : sqlite3_open(path, &db) == SQLITE_OK || complain(db, path);
         if (ok) {
             sqlite3_busy_timeout(db, 3000); // for another window that is writing
             // Saving does not wait for the disk itself. A power cut may lose the
@@ -871,6 +891,11 @@ THREAD_FUNCTION(database)
 }
 
 // ---------------------------------------------------------------- Main thread
+
+void store_pretend(void)
+{
+    st.pretend = true;
+}
 
 void store_start(const char *library_path)
 {

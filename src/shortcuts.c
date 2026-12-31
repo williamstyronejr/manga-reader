@@ -48,8 +48,8 @@ void shortcuts_draw(DrawList *list)
     float x = roundf((width - w) / 2), y = roundf((height - h) / 2);
     draw_quad(list, (Quad){.w = width, .h = height, .color = theme.shade});
     draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = 13 * s, .color = theme.panel_border});
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 12 * s,
+                           .radius = theme_radius(13 * s), .color = theme.panel_border});
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(12 * s),
                            .color = theme.panel});
     text_draw(list, "Shortcuts", x + PAD * s, y + 38 * s, 18 * s, theme.text, 0);
 
@@ -60,7 +60,7 @@ void shortcuts_draw(DrawList *list)
             float text_w = text_width(rows[i].keys[k], 13 * s);
             float key_w = roundf(fmaxf(text_w + 16 * s, 26 * s));
             draw_quad(list, (Quad){.x = roundf(left), .y = key_y, .w = key_w, .h = key_h,
-                                   .radius = 5 * s, .color = theme.panel_border});
+                                   .radius = theme_radius(5 * s), .color = theme.panel_border});
             text_draw(list, rows[i].keys[k], roundf(left) + (key_w - text_w) / 2,
                       ui_baseline(key_y, key_h, 13 * s), 13 * s, theme.text, 0);
             left += key_w + 6 * s;

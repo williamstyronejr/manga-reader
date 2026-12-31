@@ -1,5 +1,6 @@
 #include "settings_view.h"
 #include "app.h"
+#include "config.h"
 #include "fs.h"
 #include "language.h"
 #include "library.h"
@@ -18,12 +19,16 @@
 #define COLUMN 820.0f // the widest that everything gets
 
 // What the arrow keys go through.
-typedef enum { ROW_FOLDER, ROW_LANGUAGE, ROW_SMOOTH, ROW_LIMIT, ROW_COUNT } Row;
+typedef enum { ROW_FOLDER, ROW_LANGUAGE, ROW_SMOOTH, ROW_LIMIT, ROW_THEME, ROW_COUNT } Row;
 
 static struct {
     TextBox box;
     const char *error; // about what is in the box, or NULL
     char usual[1200];  // the folder that an empty box stands for
+    char config[1200]; // the path of that file
+    Row menu;          // what the open menu is for
+    FsList themes;     // in it
+    bool has_config;   // there is such a file
     Row selected;
     bool enter, show_selected; // for the next frame
     Scroll scroll;
@@ -42,6 +47,10 @@ void settings_view_open(void)
     char *usual = fs_default_library();
     snprintf(v.usual, sizeof v.usual, "%s", usual ? usual : "");
     free(usual);
+    char *folder = fs_config_dir(), *config = folder ? fs_join(folder, "config") : NULL;
+    snprintf(v.config, sizeof v.config, "%s", config ? config : "");
+    free(config);
+    free(folder);
 }
 
 static void use_folder(void)
@@ -77,11 +86,11 @@ static bool draw_row(DrawList *list, Row row, float x, float y, float w, float h
     bool selected = v.selected == row;
     if (selected)
         draw_quad(list, (Quad){.x = x - more, .y = y, .w = w + 2 * more, .h = h,
-                               .radius = 10 * s, .color = theme.accent});
+                               .radius = theme_radius(10 * s), .color = theme.accent});
     if (selected || hover) {
         float edge = selected ? fmaxf(roundf(s), 1) : 0;
         draw_quad(list, (Quad){.x = x - more + edge, .y = y + edge, .w = w + 2 * (more - edge),
-                               .h = h - 2 * edge, .radius = 10 * s - edge,
+                               .h = h - 2 * edge, .radius = theme_radius(10 * s) - edge,
                                .color = hover ? theme.card : theme.background});
     }
     bool enter = selected && v.enter;
@@ -114,23 +123,92 @@ static bool draw_switch(DrawList *list, Row row, const char *title, const char *
     return chosen;
 }
 
-static void draw_language(DrawList *list, float x, float *y, float w)
+// Something with a menu to choose from. Returns whether that was opened just now.
+static bool draw_choice(DrawList *list, Row row, const char *title, const char *about,
+                        const char *value, bool has_menu, float x, float *y, float w)
 {
     float s = list->scale, top = roundf((*y - v.scroll.position) * s);
-    const char *name = language_name(settings_get()->language);
-    float button_w = ui_menu_button_width("", name, s), button_x = roundf(x + w - button_w);
+    float button_w = ui_menu_button_width("", value, s), button_x = roundf(x + w - button_w);
     float room = fmaxf(w - button_w - 24 * s, 1);
-    const char *about = "Chapters show and download in this language. A manga can have its own, which "
-                        "is chosen above its chapters.";
     int lines = ui_lines(NULL, about, s, 0, 0, room, 0, 9);
     float h = 46 + LINE * (float)lines;
-    bool chosen = draw_row(list, ROW_LANGUAGE, x, top, w, roundf(h * s));
+    bool chosen = draw_row(list, row, x, top, w, roundf(h * s));
     *y += h;
-    text_draw(list, "Preferred language", x, top + 26 * s, 16 * s, theme.text, room);
+    text_draw(list, title, x, top + 26 * s, 16 * s, theme.text, room);
     ui_lines(list, about, s, x, top + 48 * s, room, theme.text_dim, 9);
-    ui_menu_button(list, "", name, button_x, top + 9 * s);
-    if (chosen)
-        ui_menu_open(button_x, top + roundf(9 * s), button_w, roundf(MENU_BUTTON * s));
+    if (has_menu)
+        ui_menu_button(list, "", value, button_x, top + 9 * s);
+    else
+        text_draw(list, value, x + w - text_width(value, 13 * s),
+                  ui_baseline(top + 9 * s, MENU_BUTTON * s, 13 * s), 13 * s, theme.text_dim, 0);
+    if (!chosen || !has_menu)
+        return false;
+    ui_menu_open(button_x, top + roundf(9 * s), button_w, roundf(MENU_BUTTON * s));
+    return true;
+}
+
+static void draw_language(DrawList *list, float x, float *y, float w)
+{
+    if (draw_choice(list, ROW_LANGUAGE, "Preferred language",
+                    "Chapters show and download in this language. A manga can have its own, which "
+                    "is chosen above its chapters.",
+                    language_name(settings_get()->language), true, x, y, w))
+        v.menu = ROW_LANGUAGE;
+}
+
+static void draw_theme(DrawList *list, float x, float *y, float w)
+{
+    char about[1400];
+    snprintf(about, sizeof about, config_picks_theme()
+                 ? "The colors of the app. Your config file chooses them: %s"
+                 : "The colors of the app. This file can change single ones, and more: %s",
+             v.config);
+    if (!draw_choice(list, ROW_THEME, "Theme", about, config_theme(), !config_picks_theme(), x, y,
+                     w))
+        return;
+    v.menu = ROW_THEME;
+    uint64_t size, modified;
+    v.has_config = fs_stat(v.config, &size, &modified);
+    fs_list_free(&v.themes);
+    config_themes(&v.themes);
+}
+
+// Everything in it is commented out, so it changes nothing yet.
+static void make_config(void)
+{
+    char *text = config_template(), *folder = fs_config_dir(), message[1300];
+    if (folder)
+        fs_make_dirs(folder);
+    bool ok = text && v.config[0] && fs_write(v.config, text, strlen(text));
+    snprintf(message, sizeof message,
+             ok ? "Open this file in a text editor: %s" : "This file cannot be made: %s", v.config);
+    ui_say(message, false);
+    free(text);
+    free(folder);
+}
+
+static void theme_menu(DrawList *list)
+{
+    MenuItem items[81];
+    int count = 0;
+    for (; ui_menu_is_open() && count < v.themes.count && count < 80; count++)
+        items[count] = (MenuItem){.text = v.themes.entries[count].name,
+                                  .checked = strcmp(v.themes.entries[count].name,
+                                                    config_theme()) == 0};
+    int themes = count;
+    if (count && !v.has_config)
+        items[count++] = (MenuItem){.text = "Change single colors, and more..."};
+    int chosen = ui_menu(list, items, count);
+    if (chosen < 0)
+        return;
+    if (chosen == themes) {
+        make_config();
+        return;
+    }
+    Settings settings = *settings_get();
+    snprintf(settings.theme, sizeof settings.theme, "%s", items[chosen].text);
+    settings_set(settings);
+    config_reload();
 }
 
 void settings_language_menu(DrawList *list)
@@ -163,7 +241,7 @@ void settings_view_draw(DrawList *list, float dt)
     float x = left - 10 * s, y = 22 * s - up, h = 34 * s, back_w = text_width(back, 14 * s) + 20 * s;
     bool hover = ui_hover(x, y, back_w, h);
     if (hover)
-        draw_quad(list, (Quad){.x = x, .y = y, .w = back_w, .h = h, .radius = 8 * s,
+        draw_quad(list, (Quad){.x = x, .y = y, .w = back_w, .h = h, .radius = theme_radius(8 * s),
                                .color = theme.card});
     text_draw(list, back, left, ui_baseline(y, h, 14 * s), 14 * s,
               hover ? theme.text : theme.text_normal, 0);
@@ -230,6 +308,7 @@ void settings_view_draw(DrawList *list, float dt)
         settings_set(settings);
         plat_request_redraw();
     }
+    draw_theme(list, left, &row_y, w);
     v.enter = false;
 
     float limit = fmaxf(row_y + 24 - (float)list->height / s, 0);
@@ -237,7 +316,10 @@ void settings_view_draw(DrawList *list, float dt)
         plat_request_redraw();
     v.limit = limit;
     ui_scroll_bar(list, &v.scroll, v.limit);
-    settings_language_menu(list);
+    if (v.menu == ROW_THEME)
+        theme_menu(list);
+    else
+        settings_language_menu(list);
 }
 
 void settings_view_event(const Event *event)

@@ -126,6 +126,38 @@ one at the top. This only changes the list, not the order in which chapters foll
 After the last page comes the next chapter. Pages much taller than wide (webtoons)
 fill the width and scroll in every view.
 
+### Colors and layout
+
+Choose a theme in the settings: Dark, Light, Black, Sepia, Forest or Rose. To change single
+colors and some of the layout, write what should be different into the file `config` in the
+config folder (see [below](#what-is-kept-where)). For example:
+
+    theme = Forest
+    accent = #f0a35e
+    corner-radius = 14
+    cover-size = 200
+    sidebar-side = right
+
+The app takes changes as soon as the file is saved. It says what is wrong with a line that
+it does not understand, and uses the rest. It never changes the file. To start from one with
+all options in it, explained and commented out, choose "Change single colors, and more..."
+from the menu with the themes, or run `manga-reader --show-config`.
+
+`background`, `text` and `accent` are enough for a theme, because the other colors follow
+them. A file with such lines in the folder `themes`, next to `config`, is a theme too: it
+shows up in the settings with the name of the file, and `theme = NAME` chooses it. What
+`config` says goes on top of the theme.
+
+An AI that can edit files and run programs can do all of this for you. Tell it what you want,
+and to start with `manga-reader --show-config`, which also tells it about these:
+
+    manga-reader --check-config                              # mistakes, and text that is hard to read
+    manga-reader --screenshot shot.png --screen settings     # what it looks like, without a window
+
+A screenshot shows your library, or the folder that is named after it. It saves nothing else and
+does not go on with downloads. On Windows these commands print nothing in a terminal unless
+their output goes to a file or another program, as in `manga-reader --show-config | more`.
+
 ### Languages and sources
 
 A manga can be linked to several websites, its sources. To add one, open the manga and
@@ -213,7 +245,7 @@ CPU. `--cpu` forces that.
 | `src/settings_view.c` | The settings screen |
 | `src/touch.c` | Tells taps, scrolling and flicks of a finger apart |
 | `src/textbox.c` | One line of text to type in |
-| `src/ui.c` | What the screens share: colors, animation, scrolling, menus |
+| `src/ui.c` | What the screens share: animation, scrolling, menus |
 | `src/library.c` | Finds manga and loads covers on background threads |
 | `src/names.c` | By which titles the manga in the library are known, to search them and to recognize them on websites |
 | `src/tags.c` | Which manga in the library have which tags |
@@ -228,6 +260,9 @@ CPU. `--cpu` forces that.
 | `src/json.c` | Reads JSON |
 | `src/offer.c` | Chapters on websites: matching and choosing them |
 | `src/language.c` | Names of languages |
+| `src/config.c` | The files with colors and layout: reading, checking, explaining and watching them. A new option is one line in its table |
+| `src/theme.c` | What they set, and the themes that are built in |
+| `src/screenshot.c` | Draws a screen into a picture file |
 | `src/settings.c` | What the user has chosen, kept in the config folder |
 | `src/book.c` | Lists chapters and loads pages of the open manga in the background |
 | `src/chapter.c` | What a chapter on disk is: a folder or a ZIP file |
@@ -257,6 +292,7 @@ To move a system to Vulkan, Metal or Direct3D, add a renderer next to
 | --- | --- | --- | --- |
 | Reading progress, sources, titles, tags, downloads to come (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
 | Settings (`settings.txt`) | `~/.config/manga-reader` | the same | `%APPDATA%\manga-reader` |
+| Colors and layout, written by you (`config`, `themes`) | the same as above | the same | the same |
 | Covers, safe to delete | `~/.cache/manga-reader` | `~/Library/Caches/manga-reader` | `%LOCALAPPDATA%\manga-reader\cache` |
 
 Progress belongs to the names of folders and files, so it is lost when a manga or a

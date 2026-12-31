@@ -34,6 +34,10 @@ static inline void condition_wait(Condition *c, Mutex *m)
 {
     SleepConditionVariableSRW(c, m, INFINITE, 0);
 }
+static inline void condition_wait_for(Condition *c, Mutex *m, int milliseconds)
+{
+    SleepConditionVariableSRW(c, m, (DWORD)milliseconds, 0);
+}
 static inline void condition_wake_all(Condition *c) { WakeAllConditionVariable(c); }
 // For background work: lets the calling thread give way to everything else.
 static inline void thread_lower_priority(void)
@@ -72,6 +76,15 @@ static inline void thread_join(Thread t) { pthread_join(t, NULL); }
 static inline void mutex_lock(Mutex *m) { pthread_mutex_lock(m); }
 static inline void mutex_unlock(Mutex *m) { pthread_mutex_unlock(m); }
 static inline void condition_wait(Condition *c, Mutex *m) { pthread_cond_wait(c, m); }
+static inline void condition_wait_for(Condition *c, Mutex *m, int milliseconds)
+{
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += milliseconds % 1000 * 1000000L;
+    until.tv_sec += milliseconds / 1000 + until.tv_nsec / 1000000000L;
+    until.tv_nsec %= 1000000000L;
+    pthread_cond_timedwait(c, m, &until);
+}
 static inline void condition_wake_all(Condition *c) { pthread_cond_broadcast(c); }
 static inline void thread_lower_priority(void)
 {

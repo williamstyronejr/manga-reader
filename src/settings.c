@@ -26,6 +26,11 @@ static void parse(char *text)
                 strcpy(current.library, line + 8);
             continue;
         }
+        if (strncmp(line, "theme ", 6) == 0) { // and so may this
+            if (strlen(line + 6) < sizeof current.theme)
+                strcpy(current.theme, line + 6);
+            continue;
+        }
         if (sscanf(line, "%31s %31s", name, value) != 2)
             continue;
         if (strcmp(name, "direction") == 0)
@@ -74,17 +79,19 @@ void settings_set(Settings settings)
     set_language(settings.language);
     loaded = true;
     char *folder = fs_config_dir(), *path = folder ? fs_join(folder, "settings.txt") : NULL;
-    char text[512];
+    char text[640];
     int size = snprintf(text, sizeof text,
                         "view %s\ndirection %s\nscrolling %s\nchapters %s\npages %s\n"
-                        "language %s\nerotica %s\n%s%s%s",
+                        "language %s\nerotica %s\n%s%s%s%s%s%s",
                         views[current.view],
                         current.right_to_left ? "right-to-left" : "left-to-right",
                         current.smooth_scrolling ? "smooth" : "steps",
                         current.last_first ? "last-first" : "first-first",
                         current.whole_chapter ? "all" : "limited", current.language,
                         current.erotica ? "show" : "hide", current.library[0] ? "library " : "",
-                        current.library, current.library[0] ? "\n" : "");
+                        current.library, current.library[0] ? "\n" : "",
+                        current.theme[0] ? "theme " : "", current.theme,
+                        current.theme[0] ? "\n" : "");
     if (path) {
         fs_make_dirs(folder);
         if (!fs_write(path, text, (size_t)size))

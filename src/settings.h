@@ -19,6 +19,7 @@ typedef struct {
     char language[16]; // to read in, see language.h; "" becomes English
     bool erotica; // whether searches show manga that their site calls that
     char library[256]; // the folder with the manga; "": the usual one
+    char theme[64]; // see config.h, where the config file can choose another; "": the usual one
 } Settings;
 
 const Settings *settings_get(void); // reads the file on first use

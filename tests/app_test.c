@@ -2,6 +2,7 @@
 // drawing with the CPU renderer and checking what comes out.
 #include "../src/app.h"
 #include "../src/book.h"
+#include "../src/config.h"
 #include "../src/cover.h"
 #include "../src/download.h"
 #include "../src/fs.h"
@@ -23,6 +24,7 @@
 #include "../src/textbox.h"
 #include "../src/text.h"
 #include "../src/thread.h"
+#include "../src/theme.h"
 #include "../src/touch.h"
 #include "../src/ui.h"
 #include "../src/zip.h"
@@ -3202,6 +3204,162 @@ static void test_smooth_scrolling(const char *root)
     app_stop();
 }
 
+static void write_config(const char *name, const char *text)
+{
+    char *folder = fs_config_dir(), *path = fs_join(folder, name);
+    if (text)
+        CHECK(fs_write(path, text, strlen(text)));
+    else
+        remove(path);
+    free(path);
+    free(folder);
+}
+
+// Waits until a change to the files is noticed.
+static void wait_for_config(void)
+{
+    settle();
+    for (int i = 0; i < 1000; i++) {
+        mutex_lock(&wake_lock);
+        bool news = woken;
+        mutex_unlock(&wake_lock);
+        if (news)
+            break;
+        SLEEP_MS(10);
+    }
+    settle();
+}
+
+static bool has_error(int index, const char *words)
+{
+    return config_error(index) && strstr(config_error(index), words);
+}
+
+static void test_config(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/config-books", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    char *folder = fs_config_dir(), *themes = fs_join(folder, "themes");
+    fs_make_dirs(themes);
+    free(themes);
+    free(folder);
+    app_start(books);
+    settle();
+    CHECK(strcmp(config_theme(), "Dark") == 0 && !config_picks_theme() && !config_error(0));
+    CHECK(memcmp(&theme, &theme_usual, sizeof theme) == 0 && on_screen(0x16161C));
+
+    // It is there as soon as it is saved. What is not set follows what is.
+    write_config("config", "\xEF\xBB\xBF# mine\r\n\r\n background=#203040 # as a comment\r\n"
+                           "accent = \"#f80\"\ncover-gap = 7.5\nshade = 01020304");
+    wait_for_config();
+    CHECK(!config_error(0) && on_screen(0x203040));
+    CHECK(theme.background == 0xFF203040 && theme.accent == 0xFFFF8800);
+    CHECK(theme.cover_gap == 7.5f && theme.shade == 0x04010203);
+    CHECK(theme.card == theme_mix(0xFF203040, theme_usual.text, 65));
+    CHECK(theme.text_normal != theme_usual.text_normal && theme.error == theme_usual.error);
+    CHECK(theme.accent_text == theme.background);
+
+    // Mistakes do not stop the rest.
+    write_config("config", "acent = #ffffff\nnonsense\naccent = red\ncover-size = 1000\n"
+                           "cover-gap = 1x\nsidebar-size = small\ntext = #12345678\n"
+                           "corner-radius =\nsidebar-side = right\n");
+    wait_for_config();
+    CHECK(has_error(0, "line 1: acent") && has_error(1, "line 2") && has_error(2, "line 3"));
+    CHECK(has_error(3, "from 80 to 400") && has_error(4, "line 5") && has_error(5, "hidden"));
+    CHECK(has_error(6, "line 7") && has_error(7, "line 8") && !config_error(8));
+    CHECK(theme.sidebar_right && theme.accent == theme_usual.accent);
+
+    // The bar on the other side, or none.
+    CHECK(near_color(window[(18 + 5) * list.width + WIDTH + 12], 0x2B2B35));
+    app_event(&(Event){.type = EVENT_CLICK, .x = WIDTH + 30, .y = 18 + 62 * SIDE_SETTINGS + 30});
+    settle();
+    CHECK(typing);
+    press(KEY_BACK);
+    write_config("config", "sidebar-size = hidden\n");
+    wait_for_config();
+    CHECK(!theme.sidebar_right && sidebar_width(&list) == 0 && sidebar_item() < 0);
+
+    // Themes: built in, from a file, and missing. The config file goes on top.
+    write_config("config", "theme = Light\ntext = #000000\n");
+    wait_for_config();
+    CHECK(config_picks_theme() && strcmp(config_theme(), "Light") == 0 && !config_error(0));
+    CHECK(theme.background == 0xFFF6F6F9 && theme.text == 0xFF000000);
+    CHECK(theme.panel >= theme.background && theme_contrast(theme.error, theme.background) >= 3);
+    write_config("themes/My own", "background = #102030\ntheme = Light\ntext = #ffffff\n");
+    write_config("config", "theme = My own\ntext = #eeeeee\n");
+    wait_for_config();
+    CHECK(theme.background == 0xFF102030 && theme.text == 0xFFEEEEEE);
+    CHECK(has_error(0, "themes/My own, line 2") && !config_error(1));
+    write_config("themes/My own", "background = #102031\n");
+    wait_for_config();
+    CHECK(theme.background == 0xFF102031 && !config_error(0));
+    write_config("config", "theme = ../config\naccent = #ffffff\n");
+    wait_for_config();
+    CHECK(has_error(0, "no such theme") && theme.accent == 0xFFFFFFFF);
+    write_config("config", NULL);
+    wait_for_config();
+    CHECK(memcmp(&theme, &theme_usual, sizeof theme) == 0 && !config_error(0));
+
+    // Chosen in the settings, and remembered.
+    FsList names;
+    CHECK(config_themes(&names) && names.count == built_in_theme_count + 1);
+    CHECK(strcmp(names.entries[names.count - 1].name, "My own") == 0);
+    fs_list_free(&names);
+    press(KEY_S);
+    for (int i = 0; i < 4; i++)
+        press(KEY_DOWN);
+    press(KEY_ENTER);
+    settle();
+    CHECK(ui_menu_is_open());
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    settle();
+    CHECK(strcmp(config_theme(), "Light") == 0 && on_screen(0xF6F6F9));
+    app_stop();
+    app_start(books);
+    settle();
+    CHECK(strcmp(config_theme(), "Light") == 0 && on_screen(0xF6F6F9));
+
+    // The file that the last item of the menu makes changes nothing.
+    press(KEY_S);
+    for (int i = 0; i < 4; i++)
+        press(KEY_DOWN);
+    press(KEY_ENTER);
+    settle();
+    press(KEY_END);
+    press(KEY_ENTER);
+    wait_for_config();
+    char *text = config_template();
+    folder = fs_config_dir();
+    char *path = fs_join(folder, "config");
+    size_t size = 0;
+    char *file = (char *)fs_read(path, 20000, &size);
+    CHECK(text && file && size == strlen(text) && memcmp(text, file, size) == 0);
+    CHECK(size < 15000 && !config_picks_theme() && !config_error(0));
+    free(file);
+    free(path);
+    free(folder);
+    // And what it says about the options is so: with all of them the app looks as usual.
+    for (char *line = text; line; line = strchr(line + 1, '\n')) {
+        line += *line == '\n';
+        size_t name = strncmp(line, "# ", 2) ? 0 : strspn(line + 2, "abcdefghijklmnopqrstuvwxyz-");
+        if (name && strncmp(line + 2 + name, " = ", 3) == 0)
+            line[0] = ' ';
+    }
+    write_config("config", text);
+    free(text);
+    wait_for_config();
+    CHECK(config_picks_theme() && !config_error(0));
+    CHECK(memcmp(&theme, &theme_usual, sizeof theme) == 0);
+    CHECK(config_check(stdout));
+    write_config("config", NULL);
+    Settings settings = *settings_get();
+    settings.theme[0] = 0;
+    settings_set(settings);
+    app_stop();
+}
+
 static void send_event(Event event)
 {
     event.x += (float)side();
@@ -4192,6 +4350,7 @@ int main(void)
     test_sidebar(root);
     test_tags(root);
     test_smooth_scrolling(root);
+    test_config(root);
     test_touch(root);
     test_covers(root);
     test_archives(root);
