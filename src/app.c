@@ -5,6 +5,7 @@
 #include "fs.h"
 #include "library.h"
 #include "library_view.h"
+#include "names.h"
 #include "reader_view.h"
 #include "remove.h"
 #include "search.h"
@@ -42,6 +43,22 @@ static bool link_to_open; // see app_paste; for the next EVENT_PASTE
 static bool open_added;   // open the next manga that gets added
 static int frames;        // drawn so far, up to 3
 static char *folder;      // of the library
+
+// Manga that sites have been asked about, in the order the answers came. Before one gets a
+// folder, it has to be clear that it is not in the library already.
+typedef struct Arrival {
+    struct Arrival *next;
+    DownloadResult result;
+    bool told; // the user, that there will be a question
+} Arrival;
+static struct {
+    Arrival *first;
+    bool asking; // the user, about the first
+    int answer;  // or -1. Waits for the next frame: this one may show the library as it is
+    char folders[MAX_SIMILAR][1024]; // that it may be the same as
+    int count;
+    bool blocked; // something else has to close before the user can be asked
+} arrivals = {.answer = -1};
 
 static void show(const Screen *next)
 {
@@ -83,6 +100,7 @@ void app_show_chapter(int chapter)
 
 void app_show_search(const char *words, bool for_open_manga)
 {
+    names_want();
     search_view_open(words, for_open_manga);
     show(&search_screen);
 }
@@ -123,10 +141,19 @@ void app_add(const char *link, bool to_open_manga)
         ui_say("Copy the address of a manga on mangadex.org first", false);
         return;
     }
+    names_want();
     if (to_open_manga && screen == &search_screen)
         app_show_manga(NULL);
     open_added = !to_open_manga;
     ui_say("Asking the site...", true);
+}
+
+bool app_is_adding(const char *link)
+{
+    bool adding = download_is_asking(link);
+    for (const Arrival *a = arrivals.first; a && !adding; a = a->next)
+        adding = strcmp(a->result.found.manga.url, link) == 0;
+    return adding;
 }
 
 void app_stay(void)
@@ -166,7 +193,116 @@ void app_refresh(void)
         ui_say("Looking for new chapters...", true);
 }
 
-static void take_look_up(const DownloadResult *result)
+static void drop_arrival(void)
+{
+    Arrival *first = arrivals.first;
+    arrivals.first = first->next;
+    arrivals.asking = false;
+    download_free(&first->result);
+    free(first);
+}
+
+static void add_arrival(const char *name)
+{
+    download_add(&arrivals.first->result, name);
+    drop_arrival();
+}
+
+static void add_new_arrival(void)
+{
+    const DownloadResult *result = &arrivals.first->result;
+    char *name = names_new_folder(result->found.title, result->site->name);
+    if (name) {
+        add_arrival(name);
+    } else {
+        ui_say("The site gave this manga no title", false);
+        drop_arrival();
+    }
+    free(name);
+}
+
+static void ask_about_arrival(const Similar *similar)
+{
+    const DownloadResult *result = &arrivals.first->result;
+    char about[300], texts[MAX_SIMILAR][300];
+    const char *answers[MAX_SIMILAR + 2];
+    snprintf(about, sizeof about, "%s has it as \"%.200s\"", result->site->name,
+             result->found.title);
+    arrivals.count = similar->count;
+    for (int i = 0; i < similar->count; i++) {
+        snprintf(arrivals.folders[i], sizeof arrivals.folders[i], "%s", similar->folders[i]);
+        snprintf(texts[i], sizeof texts[i], "Yes, it is \"%.250s\"", similar->folders[i]);
+        answers[i] = texts[i];
+    }
+    answers[similar->count] = "No, add it as another manga";
+    answers[similar->count + 1] = "Do not add it";
+    ui_say("", false);
+    ui_ask("Is this a manga that you already have?", about, answers, similar->count + 2);
+    arrivals.asking = true;
+    switched = plat_now_ns(); // a click on its way is not an answer
+}
+
+static void take_answer(void)
+{
+    int answer = arrivals.answer;
+    arrivals.answer = -1;
+    if (answer < 0)
+        return;
+    if (answer < arrivals.count) {
+        ui_say("Adding...", true);
+        add_arrival(arrivals.folders[answer]);
+    } else if (answer == arrivals.count) {
+        names_update();
+        ui_say("Adding...", true);
+        add_new_arrival();
+    } else {
+        ui_say("Not added", false);
+        drop_arrival();
+    }
+}
+
+// Finds out where the manga that have arrived belong.
+static void sort_arrivals(void)
+{
+    arrivals.blocked = false;
+    take_answer();
+    while (arrivals.first && !arrivals.asking) {
+        names_update();
+        // The one before may have the same title, so its folder has to be known.
+        if (download_is_adding() || !names_ready() ||
+            library_update()->state == LIBRARY_SCANNING)
+            return; // there will be a frame when that is over
+        const DownloadResult *result = &arrivals.first->result;
+        const char *linked = names_with_link(result->found.manga.url);
+        if (linked && remove_is_going(linked, NULL))
+            return; // it can come back after that
+        if (linked) {
+            char name[1024];
+            snprintf(name, sizeof name, "%s", linked);
+            add_arrival(name);
+            continue;
+        }
+        Similar similar = {0};
+        for (int i = 0; i < result->found.manga.title_count; i++)
+            names_add_similar(&similar, result->found.manga.titles[i].name, result->site->name);
+        for (int i = 0; i < similar.count; i++)
+            if (remove_is_going(similar.folders[i], NULL))
+                return; // it will not be there any more
+        if (!similar.count) {
+            add_new_arrival();
+            continue;
+        }
+        arrivals.blocked = screen == &reader_screen || ui_menu_is_open();
+        if (!arrivals.blocked)
+            ask_about_arrival(&similar);
+        else if (!arrivals.first->told)
+            ui_say("You may have this manga already. There will be a question later", false);
+        arrivals.first->told = true;
+        return;
+    }
+}
+
+static void take_look_up(DownloadResult *result)
 {
     char text[256];
     if (result->error) {
@@ -174,7 +310,19 @@ static void take_look_up(const DownloadResult *result)
         ui_say(text, false);
         return;
     }
+    if (!result->manga) {
+        Arrival *arrival = calloc(1, sizeof *arrival), **link = &arrivals.first;
+        if (!arrival)
+            return;
+        arrival->result = *result;
+        *result = (DownloadResult){0};
+        while (*link)
+            link = &(*link)->next;
+        *link = arrival;
+        return;
+    }
     store_sync(result->manga, &result->found.manga);
+    names_changed();
     const Book *book = book_update();
     if (book->title && strcmp(book->title, result->manga) == 0)
         book_reload();
@@ -266,6 +414,7 @@ static void after_removal(const Removal *removal)
     if (!chapter) {
         download_forget(manga); // what has failed in the meantime
         library_remove(manga);
+        names_changed();
         return;
     }
     const Book *book = book_update();
@@ -311,13 +460,18 @@ static void close_library(void)
             store_remove_download(result.manga, result.chapter);
         else if (result.chapter)
             store_downloaded(result.manga, result.chapter, result.offer);
-        else if (!result.error)
+        else if (!result.error && result.manga)
             store_sync(result.manga, &result.found.manga);
         download_free(&result);
     }
+    while (arrivals.first)
+        drop_arrival();
+    arrivals.answer = -1;
+    ui_stop_asking();
     remove_stop();
     take_removals(false);
     book_stop();
+    names_stop();
     store_stop();
     library_stop();
     free(folder);
@@ -366,17 +520,28 @@ void app_draw(DrawList *list)
     resume_downloads();
     take_downloads();
     take_removals(true);
+    sort_arrivals();
     const Screen *drawn;
     do { // again if a click has led to another screen
         drawn = screen;
         list->count = list->upcoming_count = 0;
         text_begin_frame();
         float dt = ui_begin();
+        bool asking = ui_is_asking(), clicked = ui.clicked;
+        ui.clicked = clicked && !asking;
         screen->draw(list, dt);
         if (screen == drawn)
             ui_draw_message(list);
+        if (asking && screen == drawn) {
+            ui.clicked = clicked;
+            arrivals.answer = ui_draw_question(list);
+            if (arrivals.answer >= 0)
+                plat_request_redraw();
+        }
         ui_end();
     } while (screen != drawn);
+    if (arrivals.blocked && screen != &reader_screen && !ui_menu_is_open())
+        plat_request_redraw(); // now there is room for the question
     // Opening the database while the first frame is on its way would make it late.
     if (++frames == 1)
         plat_request_redraw();
@@ -393,6 +558,10 @@ void app_event(const Event *event)
     if (event->type == EVENT_CLICK && plat_now_ns() - switched < DOUBLE_CLICK_NS)
         return;
     ui_event(event);
+    if (ui_is_asking()) {
+        ui_question_event(event);
+        return;
+    }
     Event changed = *event;
     if (event->type == EVENT_KEY && event->key == KEY_BACKSPACE && !screen->types) {
         changed.key = KEY_BACK;

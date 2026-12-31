@@ -34,6 +34,7 @@ typedef struct {
 typedef struct {
     const char *title;
     const char *other_title; // that people may know better; may be ""
+    const char *titles;      // all of them, with line breaks in between
     const char *url;         // what find_manga takes
     const char *cover;       // address of a small picture, or NULL
     const char *authors;     // may be "", like the next two

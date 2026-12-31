@@ -73,8 +73,16 @@ int ui_menu(DrawList *list, const MenuItem *items, int count);
 // The same, to ask whether this may go to the trash. Returns whether it may.
 bool ui_delete_menu(DrawList *list, const char *what);
 
+// A question in the middle of the window, on top of whichever screen. While it is there,
+// nothing else gets the pointer or the keys. The last answer is also what Escape means.
+void ui_ask(const char *question, const char *about, const char *const *answers, int count);
+bool ui_is_asking(void);
+void ui_question_event(const Event *event);
+int ui_draw_question(DrawList *list); // returns the answer, which closes it, or -1
+void ui_stop_asking(void);
+
 // A line at the bottom of the window. It goes away after a while, or if `stays` is
-// set, with the next one.
+// set, with the next one. "" is none.
 void ui_say(const char *text, bool stays);
 void ui_draw_message(DrawList *list); // on top of everything
 

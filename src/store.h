@@ -82,11 +82,17 @@ typedef struct {
 } SiteChapter;
 
 typedef struct {
+    const char *name, *language;
+} SiteTitle;
+
+typedef struct {
     const char *site, *url; // of the manga; adds a source if it is new
     const char *const *tags;
     int tag_count;
     const SiteChapter *chapters; // the best first, if there are several of one
     int chapter_count;
+    const SiteTitle *titles; // all that it is known by, the main one first
+    int title_count;
 } SiteManga;
 
 // Replaces what was known from this source. Do not call it after a failed or
@@ -119,6 +125,28 @@ typedef struct {
 void store_load_downloads(void);
 bool store_take_downloads(StoredDownloads *downloads); // free it with store_free_downloads
 void store_free_downloads(StoredDownloads *downloads);
+
+typedef struct {
+    const char *manga, *title;
+} StoredTitle;
+
+typedef struct {
+    const char *manga, *site, *url;
+} StoredLink;
+
+// What the websites call the manga of this library, and where they have them.
+typedef struct {
+    StoredTitle *titles;
+    int title_count;
+    StoredLink *links; // also of manga that are gone, which come last
+    int link_count;
+    Pool *texts;
+} StoredNames;
+
+// As with store_load, there always is an answer, and only the latest question counts.
+void store_load_names(void);
+bool store_take_names(StoredNames *names); // free it with store_free_names
+void store_free_names(StoredNames *names);
 
 int64_t store_now(void); // ms since 1970
 

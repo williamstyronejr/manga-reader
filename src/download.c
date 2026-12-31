@@ -25,6 +25,7 @@ typedef struct Item {
     DownloadResult result; // where it is described
     State state;
     bool cancelled;
+    bool found;       // look-ups: only the folder is missing
     bool told;        // whether download_take has told that it failed
     char *folder;     // chapters: where the pages go until all are there
     FoundPages pages;
@@ -116,17 +117,10 @@ static bool has_cover(const char *folder)
     return found;
 }
 
-static const char *look_up(Session *session, Item *item)
+static const char *make_folder(Session *session, Item *item)
 {
     DownloadResult *r = &item->result;
-    const char *error = r->site->find_manga(session, item->link, item->language, &r->found);
-    if (error || should_stop(item))
-        return error;
-    if (!r->manga) {
-        r->manga = copy_text(r->found.title);
-        if (r->manga && !fs_make_safe(r->manga))
-            return "The site gave this manga no title";
-    }
+    const char *error = NULL;
     char *folder = manga_folder(item);
     if (!folder)
         return out_of_memory;
@@ -146,6 +140,14 @@ static const char *look_up(Session *session, Item *item)
     }
     free(folder);
     return error;
+}
+
+static const char *look_up(Session *session, Item *item)
+{
+    DownloadResult *r = &item->result;
+    const char *error = item->found ? NULL : r->site->find_manga(session, item->link,
+                                                                 item->language, &r->found);
+    return error || should_stop(item) || !r->manga ? error : make_folder(session, item);
 }
 
 // Finds out what the pages are, and which are there from last time.
@@ -483,6 +485,35 @@ bool download_look_up(const char *link, const char *manga, const char *language)
     return true;
 }
 
+void download_add(DownloadResult *found, const char *folder)
+{
+    Item *item = calloc(1, sizeof *item);
+    if (item) {
+        item->result = *found;
+        item->result.manga = copy_text(folder);
+        item->found = true;
+        item->link = copy_text(found->found.manga.url);
+        *found = (DownloadResult){0};
+    }
+    if (item && item->link && item->result.manga) {
+        add_item(item);
+        return;
+    }
+    if (item)
+        free_item(item);
+    download_free(found);
+}
+
+bool download_is_adding(void)
+{
+    bool adding = false;
+    mutex_lock(&d.lock);
+    for (const Item *item = d.items; item && !adding; item = item->next)
+        adding = item->found;
+    mutex_unlock(&d.lock);
+    return adding;
+}
+
 bool download_is_asking(const char *link)
 {
     bool asking = false;
@@ -531,11 +562,11 @@ bool download_chapter(const char *manga, const char *chapter, const char *site, 
 }
 
 // Is this item about the manga, or if one is given, about its chapter? With the lock held.
-// Look-ups for new manga never are: these have no name yet, or only their thread knows it.
+// Look-ups for new manga are not, as long as it is not decided where they go.
 static bool is_about(const Item *item, const char *manga, const char *chapter)
 {
     const DownloadResult *r = &item->result;
-    return !r->asked_for_new && strcmp(r->manga, manga) == 0 &&
+    return r->manga && strcmp(r->manga, manga) == 0 &&
            (!chapter || (r->chapter && strcmp(r->chapter, chapter) == 0));
 }
 

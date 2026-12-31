@@ -61,6 +61,7 @@ set(app_sources
   src/language.c
   src/library.c
   src/library_view.c
+  src/names.c
   src/offer.c
   src/picture.c
   src/pool.c

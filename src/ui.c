@@ -20,6 +20,17 @@ static struct {
     bool show_selected, enter, pointed;
 } menu;
 
+enum { MAX_ANSWERS = 5 };
+static struct {
+    bool open;
+    bool drawing; // as above
+    char question[100], about[300];
+    char answers[MAX_ANSWERS][300];
+    int count;
+    int selected; // -1: none, so that Enter meant for something else does no harm
+    int answer;   // from the keys, or -1
+} question;
+
 void ui_event(const Event *event)
 {
     if (event->type == EVENT_POINTER_LEFT)
@@ -52,8 +63,9 @@ void ui_end(void)
 
 bool ui_hover(float x, float y, float w, float h)
 {
-    return (!menu.open || menu.drawing) && ui.has_pointer && ui.pointer_x >= x && ui.pointer_x < x + w && ui.pointer_y >= y &&
-           ui.pointer_y < y + h;
+    return (!menu.open || menu.drawing) && (!question.open || question.drawing) &&
+           ui.has_pointer && ui.pointer_x >= x && ui.pointer_x < x + w &&
+           ui.pointer_y >= y && ui.pointer_y < y + h;
 }
 
 bool ui_clicked(float x, float y, float w, float h)
@@ -336,6 +348,86 @@ bool ui_delete_menu(DrawList *list, const char *what)
     return ui_menu(list, (MenuItem[]){{.text = text}, {.text = "Cancel"}}, 2) == 0;
 }
 
+// ---------------------------------------------------------------- Question
+
+void ui_ask(const char *text, const char *about, const char *const *answers, int count)
+{
+    memset(&question, 0, sizeof question);
+    question.open = true;
+    question.selected = question.answer = -1;
+    snprintf(question.question, sizeof question.question, "%s", text);
+    snprintf(question.about, sizeof question.about, "%s", about);
+    question.count = count < MAX_ANSWERS ? count : MAX_ANSWERS;
+    for (int i = 0; i < question.count; i++)
+        snprintf(question.answers[i], sizeof question.answers[i], "%s", answers[i]);
+    plat_request_redraw();
+}
+
+bool ui_is_asking(void)
+{
+    return question.open;
+}
+
+void ui_stop_asking(void)
+{
+    question.open = false;
+}
+
+void ui_question_event(const Event *event)
+{
+    if (event->type != EVENT_KEY)
+        return;
+    if (event->key == KEY_DOWN)
+        question.selected = question.selected < question.count - 1 ? question.selected + 1 : 0;
+    else if (event->key == KEY_UP)
+        question.selected = question.selected > 0 ? question.selected - 1 : question.count - 1;
+    else if (event->key == KEY_ENTER)
+        question.answer = question.selected;
+    else if (event->key == KEY_BACK)
+        question.answer = question.count - 1;
+}
+
+int ui_draw_question(DrawList *list)
+{
+    if (!question.open)
+        return -1;
+    float s = list->scale, pad = roundf(22 * s), row = roundf(38 * s);
+    float w = roundf(fminf(520 * s, (float)list->width - 24 * s));
+    float h = roundf(84 * s) + (float)question.count * row + pad;
+    float x = roundf(((float)list->width - w) / 2), y = roundf(((float)list->height - h) / 2);
+    y = fmaxf(y, 0);
+    draw_quad(list, (Quad){.w = (float)list->width, .h = (float)list->height,
+                           .color = 0x99000000});
+    draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
+                           .radius = 13 * s, .color = 0xFF464654});
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 12 * s,
+                           .color = 0xFF2B2B35});
+    float room = fmaxf(w - 2 * pad, 1);
+    text_draw(list, question.question, x + pad, y + 36 * s, 18 * s, TEXT_BRIGHT, room);
+    text_draw(list, question.about, x + pad, y + 61 * s, 14 * s, TEXT_NORMAL, room);
+    question.drawing = true;
+    int chosen = question.answer;
+    for (int i = 0; i < question.count; i++) {
+        float top = y + roundf(84 * s) + (float)i * row, left = x + pad - roundf(12 * s);
+        float width = w - 2 * (pad - roundf(12 * s));
+        bool hover = ui_hover(left, top, width, row);
+        if (hover || i == question.selected)
+            draw_quad(list, (Quad){.x = left, .y = top + s, .w = width, .h = row - 2 * s,
+                                   .radius = 8 * s, .color = 0xFF3F3F4D});
+        if (i == question.selected)
+            draw_quad(list, (Quad){.x = left, .y = top + 9 * s, .w = 3 * s, .h = row - 18 * s,
+                                   .radius = 1.5f * s, .color = ACCENT});
+        text_draw(list, question.answers[i], x + pad, ui_baseline(top, row, 15 * s), 15 * s,
+                  hover || i == question.selected ? TEXT_BRIGHT : TEXT_NORMAL, room);
+        if (ui_clicked(left, top, width, row))
+            chosen = i;
+    }
+    question.drawing = false;
+    question.answer = -1;
+    question.open = chosen < 0;
+    return chosen;
+}
+
 // ---------------------------------------------------------------- Message
 
 static struct {
@@ -355,7 +447,7 @@ void ui_say(const char *text, bool stays)
 void ui_draw_message(DrawList *list)
 {
     float s = list->scale, opacity = message.stays ? 1 : ui_fade_out(message.gone, 1);
-    if (opacity <= 0)
+    if (opacity <= 0 || !message.text[0])
         return;
     float size = 14 * s;
     float room = (float)list->width - 80 * s, h = roundf(40 * s);

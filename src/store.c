@@ -87,6 +87,15 @@ static const char *const steps[] = {
 
     // Whether the user has deleted it in the app. The rest is kept in case it comes back.
     "ALTER TABLE manga ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;",
+
+    // All the titles that a site has for a manga, the main one first. In other languages, or
+    // translated in another way.
+    "CREATE TABLE title("
+    "  source INTEGER NOT NULL REFERENCES source ON DELETE CASCADE,"
+    "  position INTEGER NOT NULL,"
+    "  name TEXT NOT NULL,"
+    "  language TEXT NOT NULL,"
+    "  PRIMARY KEY(source, position)) WITHOUT ROWID;",
 };
 enum { VERSION = sizeof steps / sizeof *steps };
 
@@ -103,12 +112,13 @@ typedef enum {
     REMOVE_DOWNLOAD,
     REMOVED,
     LOAD_DOWNLOADS,
+    LOAD_NAMES,
 } JobKind;
 
 typedef struct Job {
     struct Job *next;
     JobKind kind;
-    int question; // see below
+    int question; // see below; for LOAD and LOAD_NAMES
     Progress progress;
     int64_t session;
     int64_t id;       // of a source or an offer
@@ -131,6 +141,9 @@ static struct {
     bool answered;
     StoredManga answer;
     StoredDownloads downloads;
+    int names_question; // the same for store_load_names
+    bool names_answered;
+    StoredNames names;
 } st = {.lock = MUTEX_INIT, .work = CONDITION_INIT};
 
 // ---------------------------------------------------------------- Memory
@@ -153,6 +166,7 @@ static void free_job(Job *job)
     if (job->found) {
         free((void *)job->found->tags);
         free((void *)job->found->chapters);
+        free((void *)job->found->titles);
         free(job->found);
     }
     pool_free(job->texts);
@@ -299,6 +313,21 @@ static bool write_tags(sqlite3 *db, const SiteManga *found, int64_t source)
     return ok;
 }
 
+static bool write_titles(sqlite3 *db, const SiteManga *found, int64_t source)
+{
+    sqlite3_stmt *add;
+    bool ok = sqlite3_prepare_v2(db, "INSERT INTO title(source, position, name, language)"
+                                     " VALUES(?3, ?4, ?1, ?2)",
+                                 -1, &add, NULL) == SQLITE_OK;
+    for (int i = 0; ok && i < found->title_count; i++) {
+        sqlite3_bind_int(add, 4, i);
+        ok = repeat(add, 2, (const char *const[]){found->titles[i].name, found->titles[i].language},
+                    source);
+    }
+    sqlite3_finalize(add);
+    return ok;
+}
+
 static bool write_offers(sqlite3 *db, const SiteManga *found, int64_t source)
 {
     sqlite3_stmt *add;
@@ -343,12 +372,13 @@ static bool write_source(sqlite3 *db, const char *library, const Job *job)
     sqlite3_finalize(add);
 
     // What is not found again stays that way.
-    char forget[160];
+    char forget[240];
     snprintf(forget, sizeof forget, "UPDATE offer SET listed = 0 WHERE source = %lld;"
-                                    "DELETE FROM source_tag WHERE source = %lld",
-             (long long)source, (long long)source);
+                                    "DELETE FROM source_tag WHERE source = %lld;"
+                                    "DELETE FROM title WHERE source = %lld",
+             (long long)source, (long long)source, (long long)source);
     return source && run(db, forget) && write_tags(db, found, source) &&
-           write_offers(db, found, source);
+           write_titles(db, found, source) && write_offers(db, found, source);
 }
 
 static void write_job(sqlite3 *db, const char *library, const Job *job)
@@ -366,6 +396,7 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
     switch (job->kind) {
     case LOAD:
     case LOAD_DOWNLOADS:
+    case LOAD_NAMES:
         break;
     case MARK:
         // Keeps the time: marking is not reading.
@@ -644,6 +675,44 @@ static StoredDownloads read_downloads(sqlite3 *db, const char *library)
     return all;
 }
 
+static StoredNames read_names(sqlite3 *db, const char *library, const Job *job)
+{
+    StoredNames names = {0};
+    run(db, "BEGIN"); // so that all of it is from the same moment
+    sqlite3_stmt *s = execute(db,
+        "SELECT manga.name, title.name FROM title JOIN source ON source.id = title.source"
+        " JOIN manga ON manga.id = source.manga JOIN library ON library.id = manga.library"
+        " WHERE library.path = ?1 AND NOT manga.deleted"
+        " ORDER BY manga.id, source.id, title.position", library, job);
+    for (bool more = s != NULL;
+         more && array_grow(&names.titles, names.title_count, sizeof *names.titles);
+         more = sqlite3_step(s) == SQLITE_ROW) {
+        StoredTitle title = {pool_text(&names.texts, (const char *)sqlite3_column_text(s, 0)),
+                             pool_text(&names.texts, (const char *)sqlite3_column_text(s, 1))};
+        if (!title.manga || !title.title)
+            break;
+        names.titles[names.title_count++] = title;
+    }
+    sqlite3_finalize(s);
+    s = execute(db,
+        "SELECT manga.name, source.site, source.url FROM source"
+        " JOIN manga ON manga.id = source.manga JOIN library ON library.id = manga.library"
+        " WHERE library.path = ?1 ORDER BY manga.deleted, source.id", library, job);
+    for (bool more = s != NULL;
+         more && array_grow(&names.links, names.link_count, sizeof *names.links);
+         more = sqlite3_step(s) == SQLITE_ROW) {
+        StoredLink link = {pool_text(&names.texts, (const char *)sqlite3_column_text(s, 0)),
+                           pool_text(&names.texts, (const char *)sqlite3_column_text(s, 1)),
+                           pool_text(&names.texts, (const char *)sqlite3_column_text(s, 2))};
+        if (!link.manga || !link.site || !link.url)
+            break;
+        names.links[names.link_count++] = link;
+    }
+    sqlite3_finalize(s);
+    run(db, "COMMIT");
+    return names;
+}
+
 // Returns false if another window looks after the downloads of this library.
 static bool lock_downloads(const char *library, intptr_t *lock)
 {
@@ -705,8 +774,11 @@ THREAD_FUNCTION(database)
         mutex_unlock(&st.lock);
 
         StoredManga manga = {0};
+        StoredNames names = {0};
         if (db && job->kind == LOAD)
             manga = read_manga(db, library, job);
+        else if (db && job->kind == LOAD_NAMES)
+            names = read_names(db, library, job);
         else if (db && job->kind == LOAD_DOWNLOADS)
             tries = TRIES; // once there is nothing else to do
         else if (db)
@@ -719,8 +791,15 @@ THREAD_FUNCTION(database)
             mutex_unlock(&st.lock);
             plat_wake();
             mutex_lock(&st.lock);
+        } else if (job->kind == LOAD_NAMES && job->question == st.names_question) {
+            st.names = names;
+            st.names_answered = true;
+            mutex_unlock(&st.lock);
+            plat_wake();
+            mutex_lock(&st.lock);
         } else {
             store_free(&manga);
+            store_free_names(&names);
         }
         free_job(job);
     }
@@ -747,6 +826,12 @@ static void discard_answer(void) // with the lock held
     st.answered = false;
 }
 
+static void discard_names(void) // with the lock held
+{
+    store_free_names(&st.names);
+    st.names_answered = false;
+}
+
 void store_stop(void)
 {
     if (st.running) {
@@ -764,6 +849,7 @@ void store_stop(void)
     }
     st.last = NULL;
     discard_answer();
+    discard_names();
     store_free_downloads(&st.downloads);
     free(st.library);
     st.library = NULL;
@@ -945,6 +1031,44 @@ void store_free_downloads(StoredDownloads *downloads)
     *downloads = (StoredDownloads){0};
 }
 
+void store_load_names(void)
+{
+    Job *job = new_job(LOAD_NAMES, "", "");
+    mutex_lock(&st.lock);
+    discard_names();
+    st.names_question++;
+    if (job)
+        job->question = st.names_question;
+    mutex_unlock(&st.lock);
+    add_job(job);
+    if (!job || !st.running) { // nobody else will answer
+        mutex_lock(&st.lock);
+        st.names_answered = true;
+        mutex_unlock(&st.lock);
+    }
+}
+
+bool store_take_names(StoredNames *names)
+{
+    mutex_lock(&st.lock);
+    bool answered = st.names_answered;
+    if (answered) {
+        *names = st.names;
+        st.names = (StoredNames){0};
+        st.names_answered = false;
+    }
+    mutex_unlock(&st.lock);
+    return answered;
+}
+
+void store_free_names(StoredNames *names)
+{
+    free(names->titles);
+    free(names->links);
+    pool_free(names->texts);
+    *names = (StoredNames){0};
+}
+
 // Copies all of it, because the thread gets to it later.
 static bool copy_site(Job *job, const SiteManga *from)
 {
@@ -953,9 +1077,15 @@ static bool copy_site(Job *job, const SiteManga *from)
         return false;
     const char **tags = calloc((size_t)from->tag_count + 1, sizeof *tags);
     SiteChapter *chapters = calloc((size_t)from->chapter_count + 1, sizeof *chapters);
+    SiteTitle *titles = calloc((size_t)from->title_count + 1, sizeof *titles);
     *to = (SiteManga){pool_text(&job->texts, from->site), pool_text(&job->texts, from->url), tags,
-                      from->tag_count, chapters, from->chapter_count};
-    bool ok = to->site && to->url && tags && chapters;
+                      from->tag_count, chapters, from->chapter_count, titles, from->title_count};
+    bool ok = to->site && to->url && tags && chapters && titles;
+    for (int i = 0; ok && i < from->title_count; i++) {
+        titles[i] = (SiteTitle){pool_text(&job->texts, from->titles[i].name),
+                                pool_text(&job->texts, from->titles[i].language)};
+        ok = titles[i].name && titles[i].language;
+    }
     for (int i = 0; ok && i < from->tag_count; i++)
         ok = (tags[i] = pool_text(&job->texts, from->tags[i])) != NULL;
     for (int i = 0; ok && i < from->chapter_count; i++) {

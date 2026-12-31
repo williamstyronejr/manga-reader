@@ -65,6 +65,8 @@ int main(int argc, char **argv)
                                         "The Second Key", "", "Rain on Copper"};
     static const char *const tags[] = {"Fantasy", "Mystery", "Slice of Life", "Drama",
                                        "Historical", "Award Winning", "Long Strip"};
+    static const SiteTitle titles[] = {{TITLE, "en"}, {"The Watchmaker's Island", "en"},
+                                       {"Tokeishi no Shima", "ja"}};
     // One site with many languages and teams...
     for (int i = 1; i <= 24; i++)
         add("harbor", i, names[i % 8], "Lantern Scans", "en");
@@ -77,14 +79,14 @@ int main(int argc, char **argv)
     for (int i = 1; i <= 12; i++)
         add("harbor", i, "", "Lanterne", "fr");
     store_sync(TITLE, &(SiteManga){"Example Harbor", "https://harbor.example/clockmaker", tags, 7,
-                                   chapters, count});
+                                   chapters, count, titles, 3});
     // ...and one with a single language that is ahead.
     count = 0;
     for (int i = 1; i <= 28; i++)
         add("quick", i, "", i % 2 ? "" : "Quick Team", "en"); // no titles at all
     static const char *const more_tags[] = {"fantasy", "Adventure", "Mystery"};
     store_sync(TITLE, &(SiteManga){"Quick Sample", "https://quick.example/m/88", more_tags, 3,
-                                   chapters, count});
+                                   chapters, count, titles, 1});
     store_stop();
     puts("Added \"" TITLE "\"");
     return EXIT_SUCCESS;

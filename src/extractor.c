@@ -37,6 +37,7 @@ void found_manga_free(FoundManga *found)
 {
     free((void *)found->manga.tags);
     free((void *)found->manga.chapters);
+    free((void *)found->manga.titles);
     pool_free(found->texts);
     *found = (FoundManga){0};
 }
