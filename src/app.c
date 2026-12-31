@@ -12,6 +12,7 @@
 #include "search_view.h"
 #include "settings.h"
 #include "settings_view.h"
+#include "sidebar.h"
 #include "store.h"
 #include "text.h"
 #include "trash.h"
@@ -561,6 +562,46 @@ const char *app_use_library(const char *typed)
 
 // ---------------------------------------------------------------- Screens
 
+static SidebarItem current_item(void)
+{
+    const Screen *place = screen == &detail_screen ? manga_from : screen;
+    return place == &search_screen     ? SIDE_SEARCH
+           : place == &settings_screen ? SIDE_SETTINGS : SIDE_LIBRARY;
+}
+
+static void go_to(SidebarItem item)
+{
+    if (item == current_item() && screen != &detail_screen &&
+        !(screen == &search_screen && search_view_is_for_open_manga()))
+        return; // already there
+    book_close();
+    if (item == SIDE_LIBRARY)
+        app_show_library();
+    else if (item == SIDE_SEARCH)
+        app_show_search(NULL, false);
+    else
+        app_show_settings();
+}
+
+// The screen gets what is right of the sidebar, and does not have to know about it.
+static void draw_screen(DrawList *list, float dt)
+{
+    const Screen *drawn = screen;
+    float side = screen == &reader_screen ? 0 : sidebar_width(list);
+    list->width -= (int)side;
+    ui.pointer_x -= side;
+    screen->draw(list, dt);
+    if (screen == drawn)
+        ui_draw_message(list);
+    list->width += (int)side;
+    ui.pointer_x += side;
+    for (int i = 0; side > 0 && i < list->count; i++)
+        list->quads[i].x += side;
+    int item = side > 0 && screen == drawn ? sidebar_draw(list, current_item()) : -1;
+    if (item >= 0)
+        go_to((SidebarItem)item);
+}
+
 void app_draw(DrawList *list)
 {
     take_chosen_names();
@@ -576,9 +617,7 @@ void app_draw(DrawList *list)
         float dt = ui_begin();
         bool asking = ui_is_asking(), clicked = ui.clicked;
         ui.clicked = clicked && !asking;
-        screen->draw(list, dt);
-        if (screen == drawn)
-            ui_draw_message(list);
+        draw_screen(list, dt);
         if (asking && screen == drawn) {
             ui.clicked = clicked;
             arrivals.answer = ui_draw_question(list);

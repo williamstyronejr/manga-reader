@@ -137,6 +137,7 @@ set(app_sources
   src/settings.c
   src/settings_view.c
   src/shortcuts.c
+  src/sidebar.c
   src/store.c
   src/text.c
   src/textbox.c

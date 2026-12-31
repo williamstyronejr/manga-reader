@@ -68,32 +68,21 @@ static void open_language_menu(void)
     ui_menu_open(v.language.x, v.language.y, v.language.w, v.language.h);
 }
 
-// In the top right corner, up to right: the settings, the language to read in, for every
-// manga that has none of its own, and ways to find one. Returns their width.
+// In the top right corner: the language to read in, for every manga that has none of its
+// own, and left of it a way to add one. Returns their width.
 static float draw_buttons(DrawList *list, float right, float offset)
 {
-    float s = list->scale, gap = roundf(8 * s), x = right;
+    float s = list->scale, gap = roundf(8 * s);
     const char *name = language_name(settings_get()->language);
     float w = ui_menu_button_width("Language", name, s);
-    float settings_w = ui_button_width("Settings", s);
-    if (right - settings_w - gap - w >= MARGIN * s) { // S does the same
-        if (ui_button(list, "Settings", roundf(right - settings_w), roundf(26 * s) - offset))
-            app_show_settings();
-        x = roundf(right - settings_w) - gap;
-    }
-    v.language = (Quad){.x = roundf(x - w), .y = roundf(26 * s) - offset, .w = w,
+    v.language = (Quad){.x = roundf(right - w), .y = roundf(26 * s) - offset, .w = w,
                         .h = roundf(MENU_BUTTON * s)};
     if (ui_menu_button(list, "Language", name, v.language.x, v.language.y))
         open_language_menu();
-    float left = v.language.x - gap - ui_button_width("Search", s);
-    if (left < MARGIN * s)
-        return right - v.language.x; // F does the same
-    if (ui_button(list, "Search", left, v.language.y))
-        app_show_search(NULL, false);
     const char *add = "Add from copied link";
-    float add_x = left - gap - ui_button_width(add, s);
+    float add_x = v.language.x - gap - ui_button_width(add, s);
     if (add_x < 200 * s)
-        return right - left; // Ctrl+V does the same
+        return right - v.language.x; // Ctrl+V does the same
     if (ui_button(list, add, add_x, v.language.y))
         app_paste(false);
     return right - add_x;

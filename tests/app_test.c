@@ -350,16 +350,32 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
 // ---------------------------------------------------------------- Helpers
 
 enum { WIDTH = 900, HEIGHT = 700, FIRST_ROW = 224 }; // of the chapters, without a source
-static uint32_t pixels[WIDTH * HEIGHT];
+enum { SIDEBAR = 68 };
+static uint32_t pixels[WIDTH * HEIGHT]; // without the sidebar
+static uint32_t window[(WIDTH + SIDEBAR) * HEIGHT];
 static DrawList list;
 static int drawn; // frames
+
+// Where the screen starts, right of the sidebar. The reader has none.
+static int side(void)
+{
+    return book_update()->reading >= 0 ? 0 : SIDEBAR;
+}
+
+// Draws the last frame into `window` and `pixels`.
+static void render(void)
+{
+    cpu_render(&list, window, list.width);
+    for (int y = 0; y < HEIGHT; y++)
+        memcpy(pixels + y * WIDTH, window + (y + 1) * list.width - WIDTH, WIDTH * sizeof *pixels);
+}
 
 static void draw(void)
 {
     pass_time(16000000);
     redraw_at = 0;
     drawn++;
-    list.width = WIDTH;
+    list.width = WIDTH + side();
     list.height = HEIGHT;
     list.scale = 1;
     list.count = 0;
@@ -396,7 +412,7 @@ static Library *settle(void)
         if (!redraw)
             SLEEP_MS(1);
     }
-    cpu_render(&list, pixels, WIDTH);
+    render();
     return library_update();
 }
 
@@ -421,9 +437,16 @@ static void press(Key key)
     app_event(&(Event){.type = EVENT_KEY, .key = key});
 }
 
+// Positions are on the screen, without the sidebar.
+static void point_at(float x, float y)
+{
+    app_event(&(Event){.type = EVENT_POINTER, .x = x + (float)side(), .y = y});
+}
+
 static void click_at(float x, float y)
 {
     pass_time(1000000000); // not a double click
+    x += (float)side();
     app_event(&(Event){.type = EVENT_CLICK, .x = x, .y = y});
     app_event(&(Event){.type = EVENT_RELEASE, .x = x, .y = y});
 }
@@ -784,7 +807,7 @@ static void test_options(void)
     press(KEY_ENTER);
     press(KEY_HOME);
     settle();
-    app_event(&(Event){.type = EVENT_POINTER, .x = WIDTH - 30, .y = 20});
+    point_at(WIDTH - 30, 20);
     draw();
     click_at(WIDTH - 30, 20);
     settle();
@@ -931,7 +954,7 @@ static void test_progress(void)
     CHECK(!book->chapters[2].progress.read);
     press(KEY_R);
     CHECK(book->chapters[2].progress.read && book->chapters[2].progress.page == 0);
-    app_event(&(Event){.type = EVENT_POINTER, .x = WIDTH - 60, .y = FIRST_ROW});
+    point_at(WIDTH - 60, FIRST_ROW);
     draw();
     click_at(WIDTH - 60, FIRST_ROW);
     settle();
@@ -1118,13 +1141,13 @@ static void test_sources(void)
     // One chapter from elsewhere, chosen with the pointer: its button, then the
     // third entry, which is Team A.
     const float row_y = 72 + 72 + 30 + 6 + 30 + 16 + 12 + 2 * 44 + 22, button_x = 690;
-    app_event(&(Event){.type = EVENT_POINTER, .x = button_x, .y = row_y});
+    point_at(button_x, row_y);
     draw();
     click_at(button_x, row_y);
     draw();
     CHECK(ui_menu_is_open() && book->reading == -1);
     const float item_y = row_y + 16 + 4 + 6 + 2 * 32 + 16;
-    app_event(&(Event){.type = EVENT_POINTER, .x = button_x, .y = item_y});
+    point_at(button_x, item_y);
     draw();
     click_at(button_x, item_y);
     settle();
@@ -1397,7 +1420,7 @@ static void draw_text(const char *text)
     list.background = 0;
     text_begin_frame();
     text_draw(&list, text, 10, 100, 40, 0xFFFFFFFF, 0);
-    cpu_render(&list, pixels, WIDTH);
+    render();
 }
 
 #define DRAW_UNTIL(text, condition)                                                            \
@@ -1991,14 +2014,14 @@ static void test_reading(const char *folder)
     CHECK(color_at(x, y, GREEN));
 
     // Zoomed in, dragging moves the page instead of turning it.
-    app_event(&(Event){.type = EVENT_POINTER, .x = x, .y = y});
+    point_at(x, y);
     for (int i = 0; i < 5; i++)
         scroll(-120, false, true);
     settle();
     CHECK(color_at(50, y, GREEN));
     pass_time(1000000000);
     app_event(&(Event){.type = EVENT_CLICK, .x = x, .y = y});
-    app_event(&(Event){.type = EVENT_POINTER, .x = 10, .y = 10});
+    point_at(10, 10);
     app_event(&(Event){.type = EVENT_RELEASE, .x = 10, .y = 10});
     settle();
     CHECK(color_at(x, y, GREEN));
@@ -2020,7 +2043,7 @@ static void test_reading(const char *folder)
     CHECK(book->reading == 3);
 
     // Leaving with the button on screen, once moving the pointer has shown it.
-    app_event(&(Event){.type = EVENT_POINTER, .x = 40, .y = 20});
+    point_at(40, 20);
     draw();
     click_at(40, 20);
     settle();
@@ -2438,7 +2461,7 @@ static void test_deleting(const char *root)
     CHECK(library_find("Own 100%")->chapters == 2);
 
     // With the mouse: the button in the row of the first chapter.
-    app_event(&(Event){.type = EVENT_POINTER, .x = 700, .y = FIRST_ROW + 20});
+    point_at(700, FIRST_ROW + 20);
     settle();
     float right = 872 + 12, can = 0;
     can = right - text_width("Mark as unread", 13) - 24 - 15;
@@ -2746,6 +2769,72 @@ static int frames_needed(void)
     return drawn - before - 3; // see settle
 }
 
+static void click_sidebar(int item)
+{
+    pass_time(1000000000);
+    app_event(&(Event){.type = EVENT_CLICK, .x = 30, .y = 18 + 62 * (float)item + 30});
+    app_event(&(Event){.type = EVENT_RELEASE, .x = 30, .y = 18 + 62 * (float)item + 30});
+    settle();
+}
+
+// Which item of the sidebar is marked as the current one.
+static int sidebar_item(void)
+{
+    int found = -1;
+    for (int i = 0; i < 3; i++)
+        if (near_color(window[(18 + 62 * i + 5) * list.width + 12], 0x2B2B35)) {
+            CHECK(found < 0);
+            found = i;
+        }
+    return found;
+}
+
+static void test_sidebar(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/sidebar", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    app_start(books);
+    settle();
+    Book *book = book_update();
+    CHECK(sidebar_item() == 0);
+    click_sidebar(1);
+    CHECK(sidebar_item() == 1 && typing);
+    type("one");
+    settle();
+    click_at(300, 176); // what is there of it
+    settle();
+    CHECK(book->title && sidebar_item() == 1);
+    click_sidebar(1); // back to the search, not to where the click is on the screen
+    CHECK(!book->title && typing && sidebar_item() == 1);
+    click_sidebar(2);
+    CHECK(sidebar_item() == 2 && typing);
+    click_sidebar(0);
+    CHECK(sidebar_item() == 0 && !typing);
+    open_manga("One");
+    CHECK(sidebar_item() == 0);
+    click_sidebar(0);
+    CHECK(!book->title && sidebar_item() == 0);
+
+    // A click there closes an open menu and does nothing else.
+    press(KEY_L);
+    settle();
+    CHECK(ui_menu_is_open());
+    click_sidebar(2);
+    CHECK(!ui_menu_is_open() && sidebar_item() == 0);
+
+    // The page gets the whole window.
+    open_manga("One");
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->reading == 0 && list.width == WIDTH);
+    press(KEY_BACK);
+    settle();
+    CHECK(list.width == WIDTH + SIDEBAR);
+    app_stop();
+}
+
 // No frames are drawn while nothing on screen changes, even if something is going to.
 static void test_quiet(const char *root)
 {
@@ -2786,18 +2875,18 @@ static void test_quiet(const char *root)
 
     // The bar with the buttons stays for as long as the pointer is on it.
     const int button_x = 40, button_y = 20;
-    app_event(&(Event){.type = EVENT_POINTER, .x = button_x, .y = button_y});
+    point_at(button_x, button_y);
     CHECK(frames_needed() < 55 && !redraw_at); // the page number fades
     pass_time(60000000000u);
     app_event(&(Event){.type = EVENT_POINTER_LEFT});
     redraw = false;
     draw();
-    cpu_render(&list, pixels, WIDTH);
+    render();
     CHECK(!redraw && redraw_at > plat_now_ns() && !color_at(180, 5, list.background));
     settle();
     CHECK(color_at(180, 5, list.background)); // gone
     CHECK(book_update()->reading == 0);
-    app_event(&(Event){.type = EVENT_POINTER, .x = button_x, .y = button_y});
+    point_at(button_x, button_y);
     settle();
     pass_time(60000000000u);
     click_at(button_x, button_y);
@@ -2945,7 +3034,11 @@ static void test_smooth_scrolling(const char *root)
     app_stop();
 }
 
-static void send_event(Event event) { app_event(&event); }
+static void send_event(Event event)
+{
+    event.x += (float)side();
+    app_event(&event);
+}
 
 // Moves a finger by this much in 10 steps, with a frame after each. It then rests for a
 // while or not before it is lifted.
@@ -3084,13 +3177,13 @@ static void test_touch(const char *root)
     touch_up(send_event, 1);
     draw();
     draw();
-    cpu_render(&list, pixels, WIDTH);
+    render();
     CHECK(!color_at(180, 5, list.background));
     touch_down(send_event, 1, x, y, 1);
     touch_up(send_event, 1);
     for (int i = 0; i < 60; i++)
         draw();
-    cpu_render(&list, pixels, WIDTH);
+    render();
     CHECK(color_at(180, 5, list.background));
 
     // The strip follows the finger, and a zoomed page does to all sides.
@@ -3142,7 +3235,7 @@ static Manga *reload(const char *title, uint32_t color)
     for (int i = 0; library_find(title)->state != MANGA_LOADED; i++) {
         CHECK(i < 10000);
         draw();
-        cpu_render(&list, pixels, WIDTH);
+        render();
         const Manga *manga = library_find(title);
         CHECK(manga->known && (manga->state == MANGA_LOADED || on_screen(color)));
         SLEEP_MS(1);
@@ -3928,6 +4021,7 @@ int main(void)
     test_deleting(root);
     test_memory(root);
     test_quiet(root);
+    test_sidebar(root);
     test_smooth_scrolling(root);
     test_touch(root);
     test_covers(root);
