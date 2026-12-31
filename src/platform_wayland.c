@@ -43,7 +43,8 @@ enum {
     KEY_CODE_F = 33,
     KEY_CODE_V = 47,
     MAX_PASTE = 64 * 1024,
-    CONTROL = 4          // bit for Ctrl, the same in every keyboard layout
+    SHIFT = 1,           // bits for these keys, the same in every keyboard layout
+    CONTROL = 4
 };
 // How often to redraw while the GPU is loading. Drawing with the CPU takes time
 // away from the loading, so only the size of the window has to be right at once.
@@ -92,7 +93,7 @@ static struct {
         int steps;
     } pending; // what the current pointer frame has brought so far
 
-    bool control; // whether Ctrl is held down
+    bool control, shift; // whether these are held down
     uint32_t held; // code of the key to repeat, or 0
     uint64_t repeat_at;                  // ns
     uint64_t repeat_delay, repeat_every; // ns; every is 0 if switched off
@@ -500,6 +501,7 @@ static Key translate_key(uint32_t code)
     case 14: return KEY_BACKSPACE;
     case 111: return KEY_DELETE;
     case 1: return KEY_BACK;
+    case 59: return KEY_HELP; // F1
     case 63: return KEY_F5;
     // These are places on the keyboard, named after the US layout. For zooming,
     // the number pad works in every layout.
@@ -544,11 +546,11 @@ static void on_keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t
 {
     (void)data, (void)keyboard, (void)serial, (void)surface;
     w.held = 0;
-    w.control = false;
+    w.control = w.shift = false;
     wayland_text_modifiers(0, 0, 0, 0); // sent again when we get the keyboard back
 }
 
-// Returns whether the key does anything.
+// Returns whether the key does something that repeats.
 static bool press_key(uint32_t code, bool repeated)
 {
     if (plat.text_input && !w.control) {
@@ -576,9 +578,11 @@ static bool press_key(uint32_t code, bool repeated)
             plat_paste();
     }
     Key key = translate_key(code);
+    if (w.shift && !w.control && wayland_text_is_question_mark(code))
+        key = KEY_HELP;
     if (key)
         plat_event((Event){.type = EVENT_KEY, .key = key, .control = w.control});
-    return key != KEY_NONE;
+    return key != KEY_NONE && key != KEY_HELP;
 }
 
 static void on_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time,
@@ -602,6 +606,7 @@ static void on_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t seri
 {
     (void)data, (void)keyboard, (void)serial;
     w.control = depressed & CONTROL;
+    w.shift = (depressed | latched) & SHIFT;
     wayland_text_modifiers(depressed, latched, locked, group);
 }
 

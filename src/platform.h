@@ -36,6 +36,7 @@ typedef enum {
     KEY_R,
     KEY_S,
     KEY_T,
+    KEY_HELP, // the question mark, wherever it is, or F1. Does not repeat
 } Key;
 
 typedef enum {

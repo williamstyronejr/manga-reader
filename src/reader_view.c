@@ -4,6 +4,7 @@
 #include "detail_view.h"
 #include "library.h"
 #include "settings.h"
+#include "shortcuts.h"
 #include "text.h"
 #include "ui.h"
 
@@ -56,6 +57,7 @@ static struct {
     bool bar_live;       // the title bar was visible in the last frame, for clicks
     bool on_bar;         // the pointer was on it, which keeps it there
     const char *message; // shown instead of the page number
+    bool help;           // the list of shortcuts is open, and gets all keys and clicks
 
     bool pressed, dragged;
     float press_x, press_y, drag_x, drag_y; // physical pixels
@@ -492,6 +494,12 @@ static float update_bar(void)
     return v.on_bar ? 1 : ui_fade_out(v.bar, FADE);
 }
 
+static void show_help(bool show)
+{
+    v.help = show;
+    v.pressed = false; // whatever the button was held for
+}
+
 static void draw_title_bar(DrawList *list, const Book *book, float opacity)
 {
     float s = v.s, h = BAR * s;
@@ -519,6 +527,8 @@ static void draw_title_bar(DrawList *list, const Book *book, float opacity)
         turned = button(list, settings.right_to_left ? "Right to left" : "Left to right", &right,
                         false, opacity, live);
     }
+    right -= 10 * s;
+    bool helping = button(list, "?", &right, v.help, opacity, live);
 
     float room = right - left - 24 * s, baseline = ui_baseline(0, h, 14 * s);
     const char *chapter = book->chapters[book->reading].title;
@@ -551,7 +561,9 @@ static void draw_title_bar(DrawList *list, const Book *book, float opacity)
         set_view((ReaderView)view);
     else if (turned)
         turn_around();
-    if (view >= 0 || turned)
+    else if (helping)
+        show_help(true);
+    if (view >= 0 || turned || helping)
         plat_request_redraw();
 }
 
@@ -612,9 +624,20 @@ void reader_view_draw(DrawList *list, float dt)
             draw_sheet(list, book, dt);
         track(book);
     }
+    bool help = v.help, clicked = ui.clicked, has_pointer = ui.has_pointer;
+    if (help) // nothing below the list is under the pointer
+        ui.clicked = ui.has_pointer = false;
     float bar = update_bar();
     draw_note(list, book, bar);
     draw_title_bar(list, book, bar); // may lead to another screen
+    if (help) {
+        shortcuts_draw(list);
+        ui.has_pointer = has_pointer;
+        if (clicked) {
+            show_help(false);
+            plat_request_redraw();
+        }
+    }
 }
 
 // ---------------------------------------------------------------- Moving around
@@ -840,6 +863,15 @@ static void on_click(float x)
 
 void reader_view_event(const Event *event)
 {
+    if (event->type == EVENT_KEY && event->key == KEY_HELP) {
+        show_help(!v.help);
+        return;
+    }
+    if (v.help) { // a click closes it when drawing
+        if (event->type == EVENT_KEY && event->key == KEY_BACK)
+            show_help(false);
+        return;
+    }
     switch (event->type) {
     case EVENT_POINTER:
         if (v.pressed)

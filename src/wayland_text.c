@@ -184,6 +184,12 @@ bool wayland_text_type(uint32_t code, char *text, size_t size)
     return false;
 }
 
+bool wayland_text_is_question_mark(uint32_t code)
+{
+    return ready() && k.xkb.xkb_state_key_get_one_sym(k.state, code + CODE_OFFSET) ==
+                          XKB_KEY_question;
+}
+
 char wayland_text_letter(uint32_t code)
 {
     if (!ready())
