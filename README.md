@@ -89,6 +89,7 @@ the back button of the mouse go back.
 
 The view and the direction can also be changed in the bar that appears at the top
 of the reader when the pointer moves. They apply to all manga and are remembered.
+Changing the view also resets the zoom, so that the page fits again.
 With right to left, the left arrow key goes on to the next page. In the dual view,
 wide pages are shown alone. The strip has every page of the chapter below the other.
 
