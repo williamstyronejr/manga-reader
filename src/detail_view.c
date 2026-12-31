@@ -40,6 +40,7 @@ typedef enum {
 static struct {
     Scroll scroll;
     int selected; // -1: none
+    int pointed;  // the row whose buttons were visible in the last frame, counted from 1
     bool show_selected;
     float fade; // of the cover
     Menu menu;  // which one, if one is open
@@ -706,6 +707,8 @@ void detail_view_draw(DrawList *list, float dt)
     float top = roundf(list_top * s) - offset, row = roundf(ROW * s);
     int first = (int)fmaxf(floorf(-top / row), 0);
     bool roomy = row_w >= ROOMY * s;
+    int pointed = v.pointed;
+    v.pointed = 0;
     for (int i = first; i < v.count && top + (float)i * row < (float)list->height; i++) {
         const Chapter *chapter = &book->chapters[i];
         float y = top + (float)i * row;
@@ -716,7 +719,11 @@ void detail_view_draw(DrawList *list, float dt)
         if (selected)
             draw_quad(list, (Quad){.x = left, .y = y + 11 * s, .w = 3 * s, .h = row - 22 * s,
                                    .radius = 1.5f * s, .color = ACCENT});
-        float state_w = draw_state(list, book, i, left + row_w, y, row, hover, roomy);
+        // A finger must not hit buttons that were not there before it.
+        bool buttons = hover && (!ui.tapped || i + 1 == pointed);
+        if (buttons)
+            v.pointed = i + 1;
+        float state_w = draw_state(list, book, i, left + row_w, y, row, buttons, roomy);
         float offer_w, state_room = fmaxf(state_w, (STATE + (roomy ? DELETE_WIDTH : 0)) * s);
         draw_offer(list, book, i, left + row_w - state_room, y, row,
                    fminf(row_w * 0.3f, 240 * s), hover, &offer_w);
@@ -760,8 +767,7 @@ static void select_chapter(int index)
 
 void detail_view_event(const Event *event)
 {
-    if (event->type == EVENT_SCROLL)
-        ui_scroll_event(&v.scroll, event);
+    ui_scroll_event(&v.scroll, event);
     if (event->type != EVENT_KEY)
         return;
     switch (event->key) {

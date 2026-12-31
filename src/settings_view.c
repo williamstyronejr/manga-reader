@@ -242,8 +242,7 @@ void settings_view_draw(DrawList *list, float dt)
 
 void settings_view_event(const Event *event)
 {
-    if (event->type == EVENT_SCROLL)
-        ui_scroll_event(&v.scroll, event);
+    ui_scroll_event(&v.scroll, event);
     if (event->type == EVENT_TEXT && ui_menu_is_open())
         return;
     if (v.selected != ROW_FOLDER) {

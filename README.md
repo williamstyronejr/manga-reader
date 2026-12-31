@@ -88,6 +88,12 @@ the back button of the mouse go back.
 | F5 | look for changes; for a manga, also on its websites | |
 | Ctrl+V | add the manga whose address was copied | |
 
+On a touch screen, lists and pages follow the finger and glide on after a flick. In the
+reader, swipe to the side to turn the page, or tap the left or right third of it; a tap in the
+middle shows and hides the title bar. Rest the finger on a chapter for a moment and lift it to
+get the buttons in its row. This works on Windows and with the native Wayland window (see
+below), but not yet on X11 and GNOME. Zooming with two fingers is not supported yet.
+
 The view and the direction can also be changed in the bar that appears at the top
 of the reader when the pointer moves. They apply to all manga and are remembered.
 Changing the view also resets the zoom, so that the page fits again.
@@ -192,6 +198,7 @@ CPU. `--cpu` forces that.
 | `src/shortcuts.c` | The list of keys in the reader |
 | `src/search_view.c` | The search screen |
 | `src/settings_view.c` | The settings screen |
+| `src/touch.c` | Tells taps, scrolling and flicks of a finger apart |
 | `src/textbox.c` | One line of text to type in |
 | `src/ui.c` | What the screens share: colors, animation, scrolling, menus |
 | `src/library.c` | Finds manga and loads covers on background threads |

@@ -437,8 +437,7 @@ static void select_item(int index)
 
 void search_view_event(const Event *event)
 {
-    if (event->type == EVENT_SCROLL)
-        ui_scroll_event(&v.scroll, event);
+    ui_scroll_event(&v.scroll, event);
     if (textbox_event(&v.box, event) || event->type != EVENT_KEY)
         return;
     switch (event->key) {

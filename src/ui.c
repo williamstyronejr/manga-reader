@@ -33,10 +33,15 @@ static struct {
 
 void ui_event(const Event *event)
 {
-    if (event->type == EVENT_POINTER_LEFT)
+    if (event->type == EVENT_POINTER_LEFT || (event->touch && event->type == EVENT_SCROLL))
         ui.has_pointer = false;
+    if (event->type == EVENT_TOUCH)
+        ui.ignore_tap = false; // until something says otherwise
     if (event->type != EVENT_POINTER && event->type != EVENT_CLICK)
         return;
+    if (event->type == EVENT_CLICK && event->touch && ui.ignore_tap)
+        return;
+    ui.tapped = event->type == EVENT_CLICK && event->touch;
     ui.has_pointer = true;
     ui.pointer_x = event->x;
     ui.pointer_y = event->y;
@@ -57,6 +62,10 @@ float ui_begin(void)
 void ui_end(void)
 {
     ui.clicked = false;
+    if (ui.tapped) { // nothing stays under a finger that is gone
+        ui.tapped = ui.has_pointer = false;
+        plat_request_redraw();
+    }
     if (ui.moving)
         plat_request_redraw();
 }
@@ -163,6 +172,7 @@ void ui_cover(DrawList *list, Quad card, Image *cover, float fade, const char *t
 // ---------------------------------------------------------------- Menu
 
 #define MENU_ROW 32.0f
+#define WHEEL_ROW 40.0f // how far to scroll for one row
 
 static const char arrow[] = "\xE2\x8C\x84";
 
@@ -237,10 +247,11 @@ bool ui_menu_event(const Event *event)
         return false;
     if (event->type == EVENT_POINTER)
         menu.pointed = true;
-    if (event->type == EVENT_SCROLL)
-        menu.wheel += event->amount;
+    if (event->type == EVENT_SCROLL) // rows are higher than a step of the wheel
+        menu.wheel += event->touch ? event->amount * WHEEL_ROW / MENU_ROW : event->amount;
     if (event->type != EVENT_KEY)
-        return event->type == EVENT_SCROLL;
+        return event->type == EVENT_SCROLL || event->type == EVENT_TOUCH ||
+               event->type == EVENT_FLING;
     int page = menu.rows > 1 ? menu.rows - 1 : 1;
     switch (event->key) { // cut down to what there is when drawing
     case KEY_UP:
@@ -314,8 +325,8 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
         menu.first = menu.selected - menu.rows / 2;
     }
     menu.selected = clamp(menu.selected, 0, count - 1);
-    int steps = (int)(menu.wheel / 40);
-    menu.wheel -= (float)steps * 40;
+    int steps = (int)(menu.wheel / WHEEL_ROW);
+    menu.wheel -= (float)steps * WHEEL_ROW;
     menu.first += steps;
     if (menu.show_selected)
         menu.first = clamp(menu.first, menu.selected - menu.rows + 1, menu.selected);
@@ -495,16 +506,28 @@ void ui_draw_message(DrawList *list)
 
 void ui_scroll_event(Scroll *scroll, const Event *event)
 {
-    scroll->target += event->amount;
-    if (event->smooth)
-        scroll->position = scroll->target;
+    if (event->type == EVENT_SCROLL) {
+        // A finger holds on to what is below it.
+        scroll->target = (event->touch ? scroll->position : scroll->target) + event->amount;
+        if (event->smooth)
+            scroll->position = scroll->target;
+    } else if (event->type == EVENT_TOUCH) {
+        ui.ignore_tap = fabsf(scroll->target - scroll->position) > 1;
+        scroll->target = scroll->position;
+    } else if (event->type == EVENT_FLING) {
+        scroll->target = scroll->glide_to = scroll->position + event->amount / GLIDE;
+        scroll->gliding = true;
+    }
 }
 
 void ui_scroll(Scroll *scroll, float limit, float dt)
 {
     float before = scroll->position;
-    scroll->target = fmaxf(0, fminf(scroll->target, limit));
-    scroll->position = ui_approach(scroll->position, scroll->target, 18, dt, 0.3f);
+    scroll->gliding = scroll->gliding && scroll->target == scroll->glide_to;
+    scroll->target = scroll->glide_to = fmaxf(0, fminf(scroll->target, limit));
+    scroll->position = ui_approach(scroll->position, scroll->target,
+                                   scroll->gliding ? GLIDE : 18, dt, 0.3f);
+    scroll->gliding = scroll->gliding && scroll->position != scroll->target;
     scroll->position = fmaxf(0, fminf(scroll->position, limit));
     if (scroll->position != before) {
         scroll->bar = 1;

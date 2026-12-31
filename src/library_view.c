@@ -325,8 +325,7 @@ static void on_key(Key key)
 
 void library_view_event(const Event *event)
 {
-    if (event->type == EVENT_SCROLL)
-        ui_scroll_event(&v.scroll, event);
-    else if (event->type == EVENT_KEY)
+    ui_scroll_event(&v.scroll, event);
+    if (event->type == EVENT_KEY)
         on_key(event->key);
 }
