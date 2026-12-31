@@ -704,7 +704,7 @@ static void test_options(void)
     press(KEY_2);
     press(KEY_HOME); // not where we left off
     settle();
-    CHECK(saved("view dual\ndirection left-to-right\nscrolling steps\nlanguage en\nerotica hide\n"));
+    CHECK(saved("view dual\ndirection left-to-right\nscrolling steps\npages limited\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
     CHECK(color_at(x - 2, y, RED) && color_at(x + 1, y, GREEN)); // no gap
 
@@ -746,7 +746,7 @@ static void test_options(void)
     press(KEY_HOME);
     press(KEY_D);
     settle();
-    CHECK(saved("view dual\ndirection right-to-left\nscrolling steps\nlanguage en\nerotica hide\n"));
+    CHECK(saved("view dual\ndirection right-to-left\nscrolling steps\npages limited\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, GREEN) && color_at(right, y, RED));
     press(KEY_S); // other pairs
     settle();
@@ -841,7 +841,7 @@ static void test_options(void)
     CHECK(color_at(x, y, GREEN) && !color_at(60, y, GREEN));
     press(KEY_D);
     settle();
-    CHECK(saved("view single\ndirection left-to-right\nscrolling steps\nlanguage en\nerotica hide\n"));
+    CHECK(saved("view single\ndirection left-to-right\nscrolling steps\npages limited\nlanguage en\nerotica hide\n"));
     press(KEY_BACK);
     settle();
 }
@@ -2579,6 +2579,12 @@ static void test_memory(const char *root)
         snprintf(path, sizeof path, "%s/Long/Chapter 3", books);
         write_plain_page(path, name, 400, 600, colors[i]);
     }
+    for (int i = 0; i < 104; i++) {
+        bool large = i < 4;
+        snprintf(name, sizeof name, "%d.webp", i + 1);
+        snprintf(path, sizeof path, "%s/Many/Chapter %d", books, large ? 1 : 2);
+        write_plain_page(path, name, large ? 1600 : 40, large ? 12000 : 60, colors[i % 8]);
+    }
     app_start(books);
     settle();
     open_manga("Long");
@@ -2657,6 +2663,35 @@ static void test_memory(const char *root)
         settle();
     }
     CHECK(color_at(x, y, YELLOW) && strcmp(pages_loaded(), "-#####--") == 0);
+
+    // Without the limit it is the whole chapter, also if that is more than can wait to
+    // be loaded at once.
+    Settings settings = *settings_get();
+    settings.whole_chapter = true;
+    settings_set(settings);
+    settle();
+    CHECK(color_at(x, y, YELLOW) && strcmp(pages_loaded(), "########") == 0);
+    press(KEY_BACK);
+    press(KEY_BACK);
+    settle();
+    open_manga("Many");
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->page_count == 4 && strcmp(pages_loaded(), "####") == 0); // 293 MB
+    press(KEY_END);
+    settle();
+    CHECK(color_at(x, y, YELLOW) && strcmp(pages_loaded(), "####") == 0);
+    press(KEY_RIGHT);
+    settle();
+    CHECK(book->reading == 1 && book->page_count == 100);
+    for (int i = 0; i < 100; i++)
+        CHECK(book->pages[i].state == PAGE_LOADED);
+    settings.whole_chapter = false;
+    settings_set(settings);
+    settle();
+    for (int i = 0; i < 100; i++)
+        CHECK((book->pages[i].state == PAGE_LOADED) == (i < 4));
     app_stop();
 }
 
@@ -2778,6 +2813,17 @@ static void test_smooth_scrolling(const char *root)
     press(KEY_BACK);
     settle();
     CHECK(settings_get()->smooth_scrolling && !typing);
+    press(KEY_S);
+    press(KEY_DOWN);
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    settle();
+    CHECK(settings_get()->whole_chapter && settings_get()->smooth_scrolling);
+    press(KEY_ENTER);
+    settle();
+    CHECK(!settings_get()->whole_chapter);
+    press(KEY_BACK);
+    settle();
 
     open_manga("One");
     press(KEY_HOME);

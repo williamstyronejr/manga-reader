@@ -117,6 +117,28 @@ float ui_baseline(float y, float h, float size)
     return roundf(y + h / 2 + size * 0.36f);
 }
 
+int ui_lines(DrawList *list, const char *text, float s, float x, float y, float width,
+             uint32_t color, int most)
+{
+    float size = 13 * s;
+    int lines = 0;
+    while (*text && lines < most) {
+        size_t length = text_fit(text, size, width, true);
+        length = length ? length : strlen(text); // too narrow for a single letter
+        if (list) {
+            char line[600];
+            bool last = lines == most - 1 && text[length];
+            // If there is more, the dots at the end say so.
+            snprintf(line, sizeof line, "%.*s", last ? (int)sizeof line - 1 : (int)length, text);
+            text_draw(list, line, x, y + (float)lines * LINE * s, size, color, last ? width : 0);
+        }
+        text += length;
+        text += strspn(text, " \n");
+        lines++;
+    }
+    return lines;
+}
+
 void ui_cover(DrawList *list, Quad card, Image *cover, float fade, const char *title)
 {
     bool has_cover = cover && cover->width;

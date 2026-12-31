@@ -15,7 +15,8 @@ enum { WORKERS = 2, MAX_QUEUE = 64 };
 // Larger pages are halved. Few screens can show more, and memory is limited.
 enum { MAX_WIDTH = 4096, MAX_AREA = 16 << 20 };
 // Bytes for the pages in memory, on the GPU or not. Enough for usual pages; tall strips
-// can take 200 MB each. See book_want for what is loaded even if it is too much.
+// can take 200 MB each. See book_want for what is loaded even if it is too much. The user
+// can switch this off.
 #define MAX_MEMORY ((size_t)256 << 20)
 
 typedef enum { LIST_CHAPTERS, LIST_PAGES, LOAD_PAGE, COUNT_PAGES } JobKind;
@@ -769,10 +770,11 @@ static size_t page_memory(int index, size_t largest)
 // Is there room for this page too? The one closest to the screen always gets it.
 static bool make_room(int index, size_t largest, bool closest, size_t *used)
 {
+    bool limited = !settings_get()->whole_chapter;
     if (index < 0 || index >= b.view.page_count)
         return false;
     size_t size = page_memory(index, largest);
-    if (!closest && *used + size > MAX_MEMORY)
+    if (limited && !closest && *used + size > MAX_MEMORY)
         return false;
     *used += size;
     return true;
@@ -781,6 +783,8 @@ static bool make_room(int index, size_t largest, bool closest, size_t *used)
 void book_want(int first, int last, int before, int after)
 {
     size_t largest = 0, used = 0;
+    if (settings_get()->whole_chapter) // more than fit in the queue follow later
+        before = after = b.view.page_count;
     for (int i = 0; i < b.view.page_count; i++) {
         size_t size = page_memory(i, 0);
         largest = size > largest ? size : largest;

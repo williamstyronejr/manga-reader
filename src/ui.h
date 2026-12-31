@@ -14,6 +14,8 @@
 #define TEXT_NORMAL 0xFFC4C4D0
 #define TEXT_DIM 0xFF80808E
 #define TEXT_FAINT 0xFF4C4C5A
+#define WARNING 0xFFE8B98C
+#define LINE 18.0f // of small text, in logical units
 
 typedef struct {
     bool has_pointer;
@@ -39,6 +41,10 @@ uint64_t ui_seconds_from_now(float seconds);
 float ui_fade_out(uint64_t gone, float seconds);
 
 void ui_centered(DrawList *list, const char *text, float y, float size, uint32_t color);
+// Small text in as many lines as it needs, but no more than `most`; y is the first
+// baseline. Returns how many. Without a list it only counts them.
+int ui_lines(DrawList *list, const char *text, float s, float x, float y, float width,
+             uint32_t color, int most);
 // The baseline that puts text in the middle of a box.
 float ui_baseline(float y, float h, float size);
 
