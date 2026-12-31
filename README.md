@@ -120,8 +120,8 @@ also shows what each site calls it. Its chapters, titles and tags go, and downlo
 stop. What you have read stays, and so does everything on disk, such as chapters that you have
 downloaded from there.
 
-- The language to read in is chosen in the library. A manga can have its own, which
-  is chosen above its chapters.
+- The language to read in is chosen in the library or the settings. A manga can have its
+  own, which is chosen above its chapters.
 - The list shows the chapters on disk together with those that the sources have in
   that language. The same chapter on several sites is one entry; what tells is the
   number. Folders and files are matched by the number in their name; what is in brackets,

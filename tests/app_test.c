@@ -2787,10 +2787,25 @@ static void test_smooth_scrolling(const char *root)
 
     press(KEY_S);
     settle();
-    CHECK(!settings_get()->smooth_scrolling);
-    click_at(300, 390);
+    CHECK(!settings_get()->smooth_scrolling && strcmp(settings_get()->language, "en") == 0);
+    click_at(300, 390); // the language, first by hand
     settle();
-    CHECK(settings_get()->smooth_scrolling && color_at(840, 380, 0x7C9CFF));
+    CHECK(ui_menu_is_open());
+    type("x"); // not meant for the box
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    settle();
+    CHECK(!ui_menu_is_open() && strcmp(settings_get()->language, "en") != 0);
+    type(" ");
+    settle();
+    CHECK(ui_menu_is_open());
+    press(KEY_UP);
+    press(KEY_ENTER);
+    settle();
+    CHECK(!ui_menu_is_open() && strcmp(settings_get()->language, "en") == 0);
+    click_at(300, 455);
+    settle();
+    CHECK(settings_get()->smooth_scrolling && color_at(830, 443, 0x7C9CFF));
     press(KEY_ENTER); // now it has the keyboard
     settle();
     CHECK(!settings_get()->smooth_scrolling && typing);
@@ -2798,7 +2813,9 @@ static void test_smooth_scrolling(const char *root)
     settle();
     CHECK(settings_get()->smooth_scrolling);
     press(KEY_UP); // to the folder, where Enter would choose what is in the box
+    press(KEY_UP);
     type("x");
+    press(KEY_DOWN);
     press(KEY_DOWN);
     press(KEY_ENTER);
     settle();
@@ -2808,14 +2825,15 @@ static void test_smooth_scrolling(const char *root)
     settle();
     CHECK(!settings_get()->smooth_scrolling && typing);
     press(KEY_DOWN);
+    press(KEY_DOWN);
     press(KEY_ENTER);
     settle();
     press(KEY_BACK);
     settle();
     CHECK(settings_get()->smooth_scrolling && !typing);
     press(KEY_S);
-    press(KEY_DOWN);
-    press(KEY_DOWN);
+    for (int i = 0; i < 3; i++)
+        press(KEY_DOWN);
     press(KEY_ENTER);
     settle();
     CHECK(settings_get()->whole_chapter && settings_get()->smooth_scrolling);
