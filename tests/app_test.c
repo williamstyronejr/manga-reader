@@ -9,14 +9,17 @@
 #include "../src/json.h"
 #include "../src/language.h"
 #include "../src/library.h"
+#include "../src/library_view.h"
 #include "../src/names.h"
 #include "../src/picture.h"
 #include "../src/remove.h"
 #include "../src/settings.h"
 #include "../src/render_cpu.h"
 #include "../src/search.h"
+#include "../src/sidebar.h"
 #include "../src/store.h"
 #include "../src/system_font.h"
+#include "../src/tags.h"
 #include "../src/textbox.h"
 #include "../src/text.h"
 #include "../src/thread.h"
@@ -2781,7 +2784,7 @@ static void click_sidebar(int item)
 static int sidebar_item(void)
 {
     int found = -1;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < SIDE_COUNT; i++)
         if (near_color(window[(18 + 62 * i + 5) * list.width + 12], 0x2B2B35)) {
             CHECK(found < 0);
             found = i;
@@ -2797,31 +2800,31 @@ static void test_sidebar(const char *root)
     app_start(books);
     settle();
     Book *book = book_update();
-    CHECK(sidebar_item() == 0);
-    click_sidebar(1);
-    CHECK(sidebar_item() == 1 && typing);
+    CHECK(sidebar_item() == SIDE_LIBRARY);
+    click_sidebar(SIDE_SEARCH);
+    CHECK(sidebar_item() == SIDE_SEARCH && typing);
     type("one");
     settle();
     click_at(300, 176); // what is there of it
     settle();
-    CHECK(book->title && sidebar_item() == 1);
-    click_sidebar(1); // back to the search, not to where the click is on the screen
-    CHECK(!book->title && typing && sidebar_item() == 1);
-    click_sidebar(2);
-    CHECK(sidebar_item() == 2 && typing);
-    click_sidebar(0);
-    CHECK(sidebar_item() == 0 && !typing);
+    CHECK(book->title && sidebar_item() == SIDE_SEARCH);
+    click_sidebar(SIDE_SEARCH); // back to the search, not to where the click is on the screen
+    CHECK(!book->title && typing && sidebar_item() == SIDE_SEARCH);
+    click_sidebar(SIDE_SETTINGS);
+    CHECK(sidebar_item() == SIDE_SETTINGS && typing);
+    click_sidebar(SIDE_LIBRARY);
+    CHECK(sidebar_item() == SIDE_LIBRARY && !typing);
     open_manga("One");
-    CHECK(sidebar_item() == 0);
-    click_sidebar(0);
-    CHECK(!book->title && sidebar_item() == 0);
+    CHECK(sidebar_item() == SIDE_LIBRARY);
+    click_sidebar(SIDE_LIBRARY);
+    CHECK(!book->title && sidebar_item() == SIDE_LIBRARY);
 
     // A click there closes an open menu and does nothing else.
     press(KEY_L);
     settle();
     CHECK(ui_menu_is_open());
-    click_sidebar(2);
-    CHECK(!ui_menu_is_open() && sidebar_item() == 0);
+    click_sidebar(SIDE_SETTINGS);
+    CHECK(!ui_menu_is_open() && sidebar_item() == SIDE_LIBRARY);
 
     // The page gets the whole window.
     open_manga("One");
@@ -2832,6 +2835,171 @@ static void test_sidebar(const char *root)
     press(KEY_BACK);
     settle();
     CHECK(list.width == WIDTH + SIDEBAR);
+    app_stop();
+}
+
+// A tag as the library has it, with these manga and no others.
+static bool tag_has(const char *name, int count, const char *first, const char *last)
+{
+    const Tag *tag = tags_find(name);
+    const Library *library = library_update();
+    return tag && tag->count == count &&
+           strcmp(library->manga[tag->manga[0]].title, first) == 0 &&
+           strcmp(library->manga[tag->manga[count - 1]].title, last) == 0;
+}
+
+// The database answers when it has the time.
+static bool tags_arrived(void)
+{
+    tags_update();
+    return tags_ready();
+}
+
+static void test_tags(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/tags", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, "Two/Chapter 1"), "1.bmp", GREEN);
+    write_picture(inside(books, "Zed/Chapter 1"), "1.bmp", BLUE);
+    app_start(books);
+    settle();
+    Book *book = book_update();
+    int count;
+
+    // There are none yet.
+    press(KEY_T);
+    WAIT_FOR(tags_arrived())
+    settle();
+    tags_list(&count);
+    CHECK(sidebar_item() == SIDE_TAGS && tags_ready() && count == 0);
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    press(KEY_BACK);
+    settle();
+    CHECK(sidebar_item() == SIDE_LIBRARY && on_screen(RED));
+
+    // More than fit in two rows. Those that differ in capitals only are the same.
+    static const SiteChapter chapter[] = {{"t/1", "", "", "en", 1, -1}};
+    static const char *const many[] = {"Romance", "Action", "Comedy", "Drama", "Fantasy",
+        "Slice of Life", "Girls' Love", "School Life", "Supernatural", "Martial Arts",
+        "Historical", "Magic", "Monsters", "Survival", "Adventure", "Award Winning",
+        "Psychological", "Zombies", "Time Travel", "Reincarnation", "Post-Apocalyptic"};
+    static const char *const few[] = {"action", "Drama"};
+    store_sync("One", &(SiteManga){"Site A", "https://a.example/t1", many, 21, chapter, 1, NULL, 0},
+               false);
+    store_sync("One", &(SiteManga){"Site B", "https://b.example/t1", few, 2, chapter, 1, NULL, 0},
+               false);
+    store_sync("Zed", &(SiteManga){"Site A", "https://a.example/t2", few, 2, chapter, 1, NULL, 0},
+               false);
+    tags_changed();
+    WAIT_FOR(tags_arrived())
+    click_sidebar(SIDE_TAGS);
+    const Tag *tags = tags_list(&count);
+    CHECK(count == 21 && strcmp(tags[0].name, "Action") == 0 &&
+          strcmp(tags[20].name, "Zombies") == 0);
+    CHECK(tag_has("Action", 2, "One", "Zed") && tag_has("DRAMA", 2, "One", "Zed") &&
+          tag_has("Magic", 1, "One", "One") && !tags_find("Mag") && !tags_find(""));
+
+    // The first of them. Only the manga that have it are there, with their covers.
+    click_at(100, 107);
+    settle();
+    CHECK(strcmp(library_view_tag(), "Action") == 0 && sidebar_item() == SIDE_TAGS);
+    CHECK(on_screen(RED) && on_screen(BLUE) && !on_screen(GREEN));
+    CHECK(!library_find("Two")->cover.width);
+    click_at(270, 236); // the second
+    settle();
+    CHECK(book->title && strcmp(book->title, "Zed") == 0 && sidebar_item() == SIDE_TAGS);
+    CHECK(strcmp(app_manga_is_from(), "Action") == 0);
+    press(KEY_BACK);
+    settle();
+    CHECK(!book->title && on_screen(RED) && on_screen(BLUE) && !on_screen(GREEN));
+
+    // With the keys, and back to all tags.
+    press(KEY_HOME);
+    press(KEY_RIGHT);
+    press(KEY_RIGHT);
+    press(KEY_RIGHT); // there is no third
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->title && strcmp(book->title, "Zed") == 0);
+    click_at(50, 39); // the way back
+    settle();
+    CHECK(!book->title && on_screen(BLUE));
+    click_at(50, 39);
+    settle();
+    CHECK(sidebar_item() == SIDE_TAGS && !on_screen(BLUE) && !on_screen(RED));
+    press(KEY_END);
+    press(KEY_ENTER);
+    settle();
+    CHECK(strcmp(library_view_tag(), "Zombies") == 0 && on_screen(RED) && !on_screen(BLUE));
+    click_sidebar(SIDE_TAGS); // also from one tag to all
+    CHECK(sidebar_item() == SIDE_TAGS && !on_screen(RED));
+    click_sidebar(SIDE_LIBRARY);
+    CHECK(on_screen(RED) && on_screen(GREEN) && on_screen(BLUE));
+
+    // Those above the chapters. The rest shows after a click on their number.
+    open_manga("Zed");
+    click_at(325, 156);
+    settle();
+    CHECK(!book->title && strcmp(library_view_tag(), "Action") == 0 && on_screen(RED));
+    open_manga("One");
+    int x = WIDTH, before = 0;
+    for (int i = 144 * WIDTH + 280; i < 300 * WIDTH; i++)
+        before += near_color(pixels[i], 0x24242C);
+    do {
+        x -= 6;
+        CHECK(x > 280);
+        point_at((float)x, 186);
+        settle();
+    } while (!color_at(x, 177, 0x3A3A46));
+    click_at((float)x, 186);
+    settle();
+    int after = 0;
+    for (int i = 144 * WIDTH + 280; i < 300 * WIDTH; i++)
+        after += near_color(pixels[i], 0x24242C);
+    CHECK(book->title && after > before);
+    click_at(290, 156);
+    settle();
+    CHECK(!book->title && strcmp(library_view_tag(), "Action") == 0);
+
+    // The manga move when there are others, and the tag still has the same ones.
+    press(KEY_HOME);
+    press(KEY_RIGHT);
+    press(KEY_RIGHT); // Zed
+    write_picture(inside(books, "Alpha/Chapter 1"), "1.bmp", GREEN);
+    library_rescan();
+    settle();
+    CHECK(library_update()->count == 4 && tag_has("Action", 2, "One", "Zed"));
+    CHECK(on_screen(RED) && on_screen(BLUE) && !on_screen(GREEN));
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->title && strcmp(book->title, "Zed") == 0);
+
+    // One that is deleted leaves its tags, and those that nothing else has.
+    app_remove("Zed", NULL);
+    CHECK(!book->title);
+    WAIT_FOR(!library_find("Zed"))
+    settle();
+    CHECK(sidebar_item() == SIDE_TAGS && tag_has("Action", 1, "One", "One"));
+    CHECK(on_screen(RED) && !on_screen(BLUE));
+    open_manga("One");
+    app_remove_source(0);
+    WAIT_FOR(tags_arrived())
+    settle();
+    CHECK(tag_has("Action", 1, "One", "One") && !tags_find("Magic"));
+    app_remove_source(0);
+    WAIT_FOR(tags_arrived())
+    CHECK(!tags_find("Action"));
+    press(KEY_BACK);
+    settle();
+    CHECK(!book->title && !on_screen(RED)); // it says that there is nothing
+    press(KEY_ENTER);
+    press(KEY_DOWN);
+    press(KEY_BACK);
+    press(KEY_BACK);
+    settle();
+    CHECK(sidebar_item() == SIDE_LIBRARY && on_screen(RED));
     app_stop();
 }
 
@@ -4022,6 +4190,7 @@ int main(void)
     test_memory(root);
     test_quiet(root);
     test_sidebar(root);
+    test_tags(root);
     test_smooth_scrolling(root);
     test_touch(root);
     test_covers(root);

@@ -10,7 +10,7 @@
 #define NARROW 68.0f
 #define ICON 20.0f
 
-static const char *const names[] = {"Library", "Search", "Settings"}; // by SidebarItem
+static const char *const names[] = {"Library", "Search", "Tags", "Settings"}; // by SidebarItem
 
 static bool is_wide(const DrawList *list)
 {
@@ -45,6 +45,12 @@ static void draw_icon(DrawList *list, SidebarItem item, float x, float y, uint32
         box(list, x, y, 4, 4, 8, 8, 4, behind);
         for (int i = 0; i < 6; i++)
             box(list, x, y, 12 + (float)i * 0.8f, 12 + (float)i * 0.8f, 2.2f, 2.2f, 1.1f, color);
+        break;
+    case SIDE_TAGS: // a number sign
+        box(list, x, y, 6, 2, 2, 16, 1, color);
+        box(list, x, y, 12, 2, 2, 16, 1, color);
+        box(list, x, y, 2, 6, 16, 2, 1, color);
+        box(list, x, y, 2, 12, 16, 2, 1, color);
         break;
     case SIDE_SETTINGS: // sliders
         for (int i = 0; i < 3; i++) {

@@ -56,7 +56,9 @@ const char *manga_name(const Manga *manga); // to show
 const char *library_name(const char *title); // the same; the title itself if there is none
 
 // Says which part of the list matters now: [first, last) is loaded, nearest to
-// the start first, and covers outside [keep_first, keep_last) are dropped.
-void library_want(int first, int last, int keep_first, int keep_last);
+// the start first, and covers outside [keep_first, keep_last) are dropped. If only some of
+// the manga are shown, `only` has their positions, in rising order, and the numbers are
+// about those; otherwise it is NULL.
+void library_want(const int *only, int first, int last, int keep_first, int keep_last);
 
 #endif

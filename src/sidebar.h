@@ -4,7 +4,7 @@
 
 #include "draw.h"
 
-typedef enum { SIDE_LIBRARY, SIDE_SEARCH, SIDE_SETTINGS, SIDE_COUNT } SidebarItem;
+typedef enum { SIDE_LIBRARY, SIDE_SEARCH, SIDE_TAGS, SIDE_SETTINGS, SIDE_COUNT } SidebarItem;
 
 // In whole physical pixels. Narrower if there is little room.
 float sidebar_width(const DrawList *list);

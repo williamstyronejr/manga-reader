@@ -14,6 +14,8 @@
 #include "settings_view.h"
 #include "sidebar.h"
 #include "store.h"
+#include "tags.h"
+#include "tags_view.h"
 #include "text.h"
 #include "trash.h"
 #include "ui.h"
@@ -34,6 +36,8 @@ static const Screen library_screen = {library_view_draw, library_view_event, fal
 static const Screen detail_screen = {detail_view_draw, detail_view_event, false};
 static const Screen reader_screen = {reader_view_draw, reader_view_event, false};
 
+static const Screen tags_screen = {tags_view_draw, tags_view_event, false};
+static const Screen tag_screen = {library_view_draw_tag, library_view_tag_event, false};
 static const Screen search_screen = {search_view_draw, search_view_event, true};
 static const Screen settings_screen = {settings_view_draw, settings_view_event, true};
 
@@ -84,7 +88,7 @@ void app_show_manga(const char *title)
         return;
     }
     if (title) {
-        manga_from = screen == &search_screen ? &search_screen : &library_screen;
+        manga_from = screen == &search_screen || screen == &tag_screen ? screen : &library_screen;
         book_open(library_path(), title);
         detail_view_reset();
     } else {
@@ -112,6 +116,21 @@ void app_show_settings(void)
     show(&settings_screen);
 }
 
+void app_show_tags(void)
+{
+    book_close();
+    tags_want();
+    show(&tags_screen);
+}
+
+void app_show_tag(const char *tag)
+{
+    library_view_set_tag(tag);
+    book_close(); // the text may have been from there
+    tags_want();
+    show(&tag_screen);
+}
+
 void app_leave_manga(void)
 {
     if (manga_from == &library_screen) {
@@ -119,12 +138,16 @@ void app_leave_manga(void)
         return;
     }
     book_close();
-    app_show_search(NULL, false);
+    if (manga_from == &tag_screen)
+        show(&tag_screen);
+    else
+        app_show_search(NULL, false);
 }
 
 const char *app_manga_is_from(void)
 {
-    return manga_from == &library_screen ? "Library" : "Search";
+    return manga_from == &library_screen ? "Library"
+           : manga_from == &tag_screen   ? library_view_tag() : "Search";
 }
 
 // ---------------------------------------------------------------- Downloads
@@ -221,6 +244,7 @@ void app_remove_source(int source)
     store_remove_source(book->title, stored->sources[source].id);
     store_load_names(CHOSEN_NAMES); // the title may have been from there
     names_changed();
+    tags_changed();
     book_reload();
 }
 
@@ -364,6 +388,7 @@ static void take_look_up(DownloadResult *result)
     }
     store_sync(result->manga, &result->found.manga, result->refresh);
     names_changed();
+    tags_changed();
     const Book *book = book_update();
     if (book->title && strcmp(book->title, result->manga) == 0)
         book_reload();
@@ -519,6 +544,7 @@ static void close_library(void)
     take_removals(false);
     book_stop();
     names_stop();
+    tags_stop();
     store_stop();
     library_stop();
     free(folder);
@@ -550,6 +576,7 @@ const char *app_use_library(const char *typed)
         open_library(path);
         load_stored();
         library_view_reset();
+        tags_view_reset();
         char text[256];
         snprintf(text, sizeof text, "Your library is now %.200s", path);
         ui_say(text, false);
@@ -565,13 +592,14 @@ const char *app_use_library(const char *typed)
 static SidebarItem current_item(void)
 {
     const Screen *place = screen == &detail_screen ? manga_from : screen;
-    return place == &search_screen     ? SIDE_SEARCH
-           : place == &settings_screen ? SIDE_SETTINGS : SIDE_LIBRARY;
+    return place == &search_screen                             ? SIDE_SEARCH
+           : place == &tags_screen || place == &tag_screen ? SIDE_TAGS
+           : place == &settings_screen                     ? SIDE_SETTINGS : SIDE_LIBRARY;
 }
 
 static void go_to(SidebarItem item)
 {
-    if (item == current_item() && screen != &detail_screen &&
+    if (item == current_item() && screen != &detail_screen && screen != &tag_screen &&
         !(screen == &search_screen && search_view_is_for_open_manga()))
         return; // already there
     book_close();
@@ -579,6 +607,8 @@ static void go_to(SidebarItem item)
         app_show_library();
     else if (item == SIDE_SEARCH)
         app_show_search(NULL, false);
+    else if (item == SIDE_TAGS)
+        app_show_tags();
     else
         app_show_settings();
 }
