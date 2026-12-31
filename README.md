@@ -52,6 +52,23 @@ Close the app whenever you like: what is still to be downloaded goes on the next
 runs. So do chapters that failed because the site could not be reached. With two windows
 open, only the first does that.
 
+The app looks for new chapters of all manga in your library when you open it, and twice a day
+while it stays open. If there are any that you do not have, a panel in the corner says so until
+you close it, with its cross or with Escape in the library. Click a manga in it to open it, or
+"Download" to get all of them. The library shows how many are new below the cover, until you
+open the manga. While you read, the panel waits.
+
+- What the app finds later on, while it stays open, also shows up as a notification of your
+  system, so you see it with the window hidden. On Linux this needs `notify-send` (the package
+  `libnotify`). There is none on Windows yet. Nothing is looked for while the app is closed; it
+  catches up the next time you open it.
+- Only chapters in the language that you read the manga in count. Those that you have on disk or
+  have read do not, and neither do those that a site only links to elsewhere.
+- F5 in the library looks right away. If the site cannot be reached, the app tries again after 15
+  minutes.
+- "Look for new chapters" in the settings switches this off. "Download new chapters" gets them
+  without asking.
+
 Choosing another library folder moves no files. To take your manga along, move the folder
 yourself first and choose it after that: what you have read, sources and choices are kept.
 Downloads that are not finished wait until their folder is chosen again.
@@ -93,7 +110,7 @@ the back button of the mouse go back.
 | `T` | library: all tags; chapters: choose the title to show | |
 | `?`, F1 | | show or hide the list of these keys |
 | Delete | move to the trash, after asking | |
-| F5 | look for changes; for a manga, also on its websites | |
+| F5 | look for changes, also on the websites: for all manga, or the one that is open | |
 | Ctrl+V | add the manga whose address was copied | |
 
 On a touch screen, lists and pages follow the finger and glide on after a flick. In the
@@ -270,6 +287,8 @@ CPU. `--cpu` forces that.
 | `src/tags.c` | Which manga in the library have which tags |
 | `src/store.c` | The database: progress, sources, titles, tags, choices, downloads to come. Extractors hand over what they find with `store_sync` |
 | `src/download.c` | Looks up manga and downloads chapters on background threads |
+| `src/updates.c` | Finds out twice a day which manga have more chapters now, on a background thread |
+| `src/news.c` | The panel that tells about new chapters |
 | `src/remove.c` | Deletes manga and chapters on a background thread, once no download is busy there |
 | `src/trash.c` | The trash of each system |
 | `src/search.c` | Searches a website and loads the covers of what it finds, on background threads |
@@ -312,7 +331,7 @@ To move a system to Vulkan, Metal or Direct3D, add a renderer next to
 
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Reading progress, sources, titles, tags, downloads to come (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
+| Reading progress, sources, titles, tags, new chapters, downloads to come (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
 | Settings (`settings.txt`) | `~/.config/manga-reader` | the same | `%APPDATA%\manga-reader` |
 | Colors and layout, written by you (`config`, `themes`) | the same as above | the same | the same |
 | Covers, safe to delete | `~/.cache/manga-reader` | `~/Library/Caches/manga-reader` | `%LOCALAPPDATA%\manga-reader\cache` |
@@ -330,7 +349,8 @@ there of this manga, where are the pages of this chapter, and which manga have t
 words in their title. `src/extractor.h`
 describes them, `src/extractor_mangadex.c` is an example. Requests, retries, limits,
 files and the database are taken care of. Then add it to the list in
-`src/extractor.c`.
+`src/extractor.c`. If the site can tell for many manga at once whether they have changed, a fifth
+function, `find_marks`, saves asking for each when looking for new chapters.
 
 ## Startup time
 

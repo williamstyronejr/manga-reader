@@ -13,6 +13,7 @@
 #include "../src/library.h"
 #include "../src/library_view.h"
 #include "../src/names.h"
+#include "../src/news.h"
 #include "../src/picture.h"
 #include "../src/remove.h"
 #include "../src/settings.h"
@@ -77,6 +78,15 @@ void plat_request_redraw(void) { redraw = true; }
 void plat_redraw_at(uint64_t ns) { redraw_at = !redraw_at || ns < redraw_at ? ns : redraw_at; }
 void plat_paste(void) { pastes++; }
 void plat_text_input(bool on) { typing = on; }
+static int notices; // counted
+static char last_notice[1000];
+void plat_notify(const char *title, const char *text)
+{
+    CHECK(strcmp(title, "New chapters") == 0);
+    notices++;
+    snprintf(last_notice, sizeof last_notice, "%s", text);
+}
+uint64_t plat_elapsed_ns(void) { return plat_now_ns(); }
 uint64_t plat_now_ns(void)
 {
     mutex_lock(&wake_lock);
@@ -158,6 +168,7 @@ static struct {
     bool more;       // one more chapter than before
     bool slow;       // pages do not come until it is over
     int pages, asked, reports, searches; // counted
+    int marks, look_ups; // counted: requests about many manga, and about one
     int erotica;     // whether the last search asked for it
 } web = {.lock = MUTEX_INIT, .broken_page = -1};
 
@@ -312,6 +323,22 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
     static const char find[] = "/manga?limit=20&offset=";
     if (strncmp(path, find, sizeof find - 1) == 0)
         return find_answer(atoi(path + sizeof find - 1), strstr(path, "&title=") + 7);
+    if (strncmp(path, "/manga?limit=100&contentRating", 30) == 0) {
+        CHECK(strstr(path, "=pornographic&ids%5B%5D=0000000"));
+        WEB(web.marks++);
+        char text[1000];
+        snprintf(text, sizeof text, "{\"data\":[");
+        for (const char *ids = path; (ids = strstr(ids, "&ids%5B%5D="));) {
+            size_t used = strlen(text);
+            ids += 11;
+            if (ids[7] != '9') // that one is unknown
+                snprintf(text + used, sizeof text - used,
+                         "%s{\"id\":\"%.36s\",\"attributes\":{\"latestUploadedChapter\":\"%s\"}}",
+                         text[used - 1] == '}' ? "," : "", ids, more ? "later" : "first");
+        }
+        strcat(text, "],\"total\":1}");
+        return answer_text(text);
+    }
     int id = atoi(path + 7);
     if (!strstr(path, "/feed?")) {
         // 1: a usual one; 2: every volume starts with chapter 1; 3: with a bad title; 4 and
@@ -322,15 +349,17 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
             "", "", "",
             "{\"en\":\"Attack on Titan\"},{\"ja\":\"\xE9\x80\xB2\xE6\x92\x83\"},{\"en\":\"\"}", ""};
         char text[1000];
+        WEB(web.look_ups++);
         if (id < 1 || id > 5)
             return answer(404, "{}", 2);
         snprintf(text, sizeof text,
                  "{\"data\":{\"id\":\"x\",\"attributes\":{\"title\":{\"ja-ro\":\"no\",\"en\":\"%s\"},"
-                 "\"altTitles\":[%s],\"chapterNumbersResetOnNewVolume\":%s,\"tags\":[{\"attributes\":{\"name\":"
+                 "\"altTitles\":[%s],\"latestUploadedChapter\":\"%s\","
+                 "\"chapterNumbersResetOnNewVolume\":%s,\"tags\":[{\"attributes\":{\"name\":"
                  "{\"en\":\"Isekai\"}}},{\"attributes\":{\"name\":{\"en\":\"Action\"}}}]},"
                  "\"relationships\":[{\"type\":\"author\"},{\"type\":\"cover_art\",\"attributes\":"
                  "{\"fileName\":\"c.png\"}}]}}",
-                 titles[id - 1], others[id - 1], id == 2 ? "true" : "false");
+                 titles[id - 1], others[id - 1], more ? "later" : "first", id == 2 ? "true" : "false");
         return answer_text(text);
     }
     char *list = calloc(1, 20000);
@@ -418,8 +447,10 @@ static Library *settle(void)
             loading = loading || book->pages[k].state == PAGE_LOADING;
         for (int k = 0; k < book->chapter_count; k++)
             loading = loading || book->chapters[k].pages < 0;
-        quiet = news || redraw || redraw_at || loading ? 0 : quiet + 1;
-        if (!news && !redraw && !loading && redraw_at > plat_now_ns())
+        // The next look for new chapters is not worth waiting for.
+        bool soon = redraw_at && redraw_at < plat_now_ns() + 60000000000u;
+        quiet = news || redraw || soon || loading ? 0 : quiet + 1;
+        if (!news && !redraw && !loading && soon && redraw_at > plat_now_ns())
             pass_time(redraw_at - plat_now_ns()); // sleeps
         if (!redraw)
             SLEEP_MS(1);
@@ -742,7 +773,7 @@ static void test_options(void)
     press(KEY_HOME); // not where we left off
     settle();
     CHECK(saved("view dual\ndirection left-to-right\nscrolling steps\nchapters first-first\n"
-                "pages limited\nlanguage en\nerotica hide\n"));
+                "pages limited\nupdates off\nnew-chapters tell\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
     CHECK(color_at(x - 2, y, RED) && color_at(x + 1, y, GREEN)); // no gap
 
@@ -785,7 +816,7 @@ static void test_options(void)
     press(KEY_D);
     settle();
     CHECK(saved("view dual\ndirection right-to-left\nscrolling steps\nchapters first-first\n"
-                "pages limited\nlanguage en\nerotica hide\n"));
+                "pages limited\nupdates off\nnew-chapters tell\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, GREEN) && color_at(right, y, RED));
     press(KEY_S); // other pairs
     settle();
@@ -881,7 +912,7 @@ static void test_options(void)
     press(KEY_D);
     settle();
     CHECK(saved("view single\ndirection left-to-right\nscrolling steps\nchapters first-first\n"
-                "pages limited\nlanguage en\nerotica hide\n"));
+                "pages limited\nupdates off\nnew-chapters tell\nlanguage en\nerotica hide\n"));
     press(KEY_BACK);
     settle();
 }
@@ -1079,8 +1110,8 @@ static void test_sources(void)
     };
     static const char *const tags_a[] = {"Romance", "Action", "Comedy"};
     static const char *const tags_b[] = {"action", "Drama"};
-    SiteManga a = {"Site A", "https://a.example/b2", tags_a, 3, first, 8, NULL, 0};
-    SiteManga other = {"Site B", "https://b.example/b2", tags_b, 2, second, 4, NULL, 0};
+    SiteManga a = {"Site A", "https://a.example/b2", tags_a, 3, first, 8, NULL, 0, NULL};
+    SiteManga other = {"Site B", "https://b.example/b2", tags_b, 2, second, 4, NULL, 0, NULL};
     store_sync("B 2", &a, false);
     store_sync("B 2", &other, false);
     press(KEY_F5);
@@ -1220,7 +1251,7 @@ static void test_sources(void)
         {"a/3.5", "Half way", "", "en", 3.5, -1},
     };
     store_downloaded("B 2", "Chapter 2", book->stored.offers[1].id);
-    store_sync("B 2", &(SiteManga){"Site A", "https://a.example/b2", tags_a, 1, later, 2, NULL, 0},
+    store_sync("B 2", &(SiteManga){"Site A", "https://a.example/b2", tags_a, 1, later, 2, NULL, 0, NULL},
                true);
     press(KEY_F5);
     settle();
@@ -1256,13 +1287,13 @@ static void test_sources(void)
     settle();
     CHECK(book->chapter_count == 3 && !book->stored.language[0]);
     press(KEY_BACK);
-    settings_set((Settings){0});
+    settings_set((Settings){.no_updates = true});
     settle();
     CHECK(strcmp(settings_get()->language, "en") == 0);
 
     CHECK(ask("SELECT count(*) FROM pragma_foreign_key_check") == 0);
     CHECK(ask("SELECT count(*) FROM offer") == 12);
-    CHECK(ask("PRAGMA user_version") == 7);
+    CHECK(ask("PRAGMA user_version") == 8);
 }
 
 static void test_json(void)
@@ -2085,7 +2116,7 @@ static void test_reading(const char *folder)
             SLEEP_MS(1);
     }
     settle();
-    settings_set((Settings){0});
+    settings_set((Settings){.no_updates = true});
     while (book->title) {
         press(KEY_BACK);
         settle();
@@ -2103,7 +2134,7 @@ static void test_remembering(const char *books)
     snprintf(folder, sizeof folder, "%s/New Adventure", books);
     snprintf(other, sizeof other, "%s/../away", books);
     CHECK(ask("SELECT count(*) FROM download") == 0); // all of those before are over
-    CHECK(ask("PRAGMA user_version") == 7);
+    CHECK(ask("PRAGMA user_version") == 8);
     char *full = fs_absolute(books);
     CHECK(full && exists(full, "New Adventure/cover.bmp")); // also in what is a full path
     free(full);
@@ -2895,11 +2926,11 @@ static void test_tags(const char *root)
         "Historical", "Magic", "Monsters", "Survival", "Adventure", "Award Winning",
         "Psychological", "Zombies", "Time Travel", "Reincarnation", "Post-Apocalyptic"};
     static const char *const few[] = {"action", "Drama"};
-    store_sync("One", &(SiteManga){"Site A", "https://a.example/t1", many, 21, chapter, 1, NULL, 0},
+    store_sync("One", &(SiteManga){"Site A", "https://a.example/t1", many, 21, chapter, 1, NULL, 0, NULL},
                false);
-    store_sync("One", &(SiteManga){"Site B", "https://b.example/t1", few, 2, chapter, 1, NULL, 0},
+    store_sync("One", &(SiteManga){"Site B", "https://b.example/t1", few, 2, chapter, 1, NULL, 0, NULL},
                false);
-    store_sync("Zed", &(SiteManga){"Site A", "https://a.example/t2", few, 2, chapter, 1, NULL, 0},
+    store_sync("Zed", &(SiteManga){"Site A", "https://a.example/t2", few, 2, chapter, 1, NULL, 0, NULL},
                false);
     tags_changed();
     WAIT_FOR(tags_arrived())
@@ -3112,9 +3143,21 @@ static void test_smooth_scrolling(const char *root)
     press(KEY_ENTER);
     settle();
     CHECK(!ui_menu_is_open() && strcmp(settings_get()->language, "en") == 0);
+    click_at(300, 455); // looking for new chapters, which is off in these tests, and...
+    settle();
+    CHECK(!settings_get()->no_updates && color_at(830, 443, 0x7C9CFF));
     click_at(300, 455);
     settle();
-    CHECK(settings_get()->smooth_scrolling && color_at(830, 443, 0x7C9CFF));
+    press(KEY_DOWN); // ...downloading them
+    press(KEY_ENTER);
+    settle();
+    CHECK(settings_get()->no_updates && settings_get()->fetch_new);
+    press(KEY_ENTER);
+    settle();
+    CHECK(!settings_get()->fetch_new && !settings_get()->smooth_scrolling);
+    click_at(300, 619);
+    settle();
+    CHECK(settings_get()->smooth_scrolling && color_at(830, 607, 0x7C9CFF));
     press(KEY_ENTER); // now it has the keyboard
     settle();
     CHECK(!settings_get()->smooth_scrolling && typing);
@@ -3124,8 +3167,8 @@ static void test_smooth_scrolling(const char *root)
     press(KEY_UP); // to the folder, where Enter would choose what is in the box
     press(KEY_UP);
     type("x");
-    press(KEY_DOWN);
-    press(KEY_DOWN);
+    for (int i = 0; i < 4; i++)
+        press(KEY_DOWN);
     press(KEY_ENTER);
     settle();
     CHECK(!settings_get()->smooth_scrolling && typing);
@@ -3133,15 +3176,15 @@ static void test_smooth_scrolling(const char *root)
     press(KEY_ENTER);
     settle();
     CHECK(!settings_get()->smooth_scrolling && typing);
-    press(KEY_DOWN);
-    press(KEY_DOWN);
+    for (int i = 0; i < 4; i++)
+        press(KEY_DOWN);
     press(KEY_ENTER);
     settle();
     press(KEY_BACK);
     settle();
     CHECK(settings_get()->smooth_scrolling && !typing);
     press(KEY_S);
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 5; i++)
         press(KEY_DOWN);
     press(KEY_ENTER);
     settle();
@@ -3314,7 +3357,7 @@ static void test_config(const char *root)
     CHECK(strcmp(names.entries[names.count - 1].name, "My own") == 0);
     fs_list_free(&names);
     press(KEY_S);
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 6; i++)
         press(KEY_DOWN);
     press(KEY_ENTER);
     settle();
@@ -3330,7 +3373,7 @@ static void test_config(const char *root)
 
     // The file that the last item of the menu makes changes nothing.
     press(KEY_S);
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 6; i++)
         press(KEY_DOWN);
     press(KEY_ENTER);
     settle();
@@ -4397,7 +4440,7 @@ static void test_chosen_titles(const char *root)
 
     // Pages without a folder of their own are called like the manga.
     static const SiteTitle titles[] = {{"Wasp", "en"}, {"Bee", "en"}};
-    const SiteManga wasp = {"Site A", "https://a.example/w", NULL, 0, NULL, 0, titles, 2};
+    const SiteManga wasp = {"Site A", "https://a.example/w", NULL, 0, NULL, 0, titles, 2, NULL};
     store_sync("Bee", &wasp, true); // it is not known, so nothing happens
     open_manga("Bee");
     CHECK(book->stored.source_count == 0);
@@ -4425,7 +4468,7 @@ static void test_chosen_titles(const char *root)
     static const SiteChapter chapters[] = {{"b/1", "", "", "en", 1, -1}, {"b/7", "", "", "en", 7, -1}};
     static const SiteTitle others[] = {{"Titans", "en"}};
     store_sync("Attack on Titan",
-               &(SiteManga){"Site B", "https://b.example/t", NULL, 0, chapters, 2, others, 1}, false);
+               &(SiteManga){"Site B", "https://b.example/t", NULL, 0, chapters, 2, others, 1, NULL}, false);
     press(KEY_F5);
     WAIT_FOR(book->stored.source_count == 2)
     WAIT_FOR(!download_is_asking(LINK(4)))
@@ -4485,7 +4528,7 @@ static void test_chosen_titles(const char *root)
     pick(KEY_T, KEY_DOWN, 1);
     WAIT_FOR(strcmp(library_name("Attack on Titan"), "Titans") == 0)
     store_sync("Attack on Titan",
-               &(SiteManga){"Site C", "https://c.example/t", NULL, 0, NULL, 0, others, 1}, false);
+               &(SiteManga){"Site C", "https://c.example/t", NULL, 0, NULL, 0, others, 1, NULL}, false);
     press(KEY_F5);
     settle();
     CHECK(book->stored.source_count == 2 && book->stored.title_count == 1);
@@ -4514,6 +4557,191 @@ static void test_chosen_titles(const char *root)
     settle();
     CHECK(strcmp(book->title, "Shingeki no Kyojin") == 0 && library->count == 4);
     app_stop();
+}
+
+static void set_updates(bool by_itself, bool fetch)
+{
+    Settings settings = *settings_get();
+    settings.no_updates = !by_itself;
+    settings.fetch_new = fetch;
+    settings_set(settings);
+}
+
+// As if the site had it only from now on.
+static void forget_new_chapter(void)
+{
+    ask("DELETE FROM offer WHERE number = 6");
+    ask("UPDATE source SET mark = 'first'");
+}
+
+// Asks the site, which has it, and waits until the app would tell about it.
+static void check_for_new_chapter(void)
+{
+    press(KEY_F5);
+    WAIT_FOR(ask("SELECT count(*) FROM offer WHERE number = 6") == 1)
+    for (int i = 0; i < 200; i++) {
+        draw();
+        SLEEP_MS(1);
+    }
+    settle();
+}
+
+static void click_panel(float right, float up) // counted from its bottom left corner
+{
+    Quad panel = news_panel(&list);
+    CHECK(panel.w > 0);
+    click_at(panel.x + right - (float)side(), panel.y + panel.h - up);
+}
+
+static void test_updates(const char *root)
+{
+    const uint64_t minute = 60000000000u, half_day = 12 * 60 * minute;
+    char books[100];
+    snprintf(books, sizeof books, "%s/updates", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    WEB(web.more = false);
+    app_start(books);
+    settle();
+    paste(LINK(1));
+    WAIT_FOR(book_update()->title && book_update()->listed && book_update()->chapter_count > 1)
+    app_stop();
+    // Sites that nobody knows, and manga that the site does not know or that are gone.
+    ask("INSERT INTO source(manga, site, url, synced) SELECT id, 'Nobody', 'x', 0 FROM manga"
+        " WHERE name = 'New Adventure'");
+    ask("INSERT INTO source(manga, site, url, synced) SELECT id, 'MangaDex', '" LINK(9) "', 0"
+        " FROM manga WHERE name = 'New Adventure'");
+    ask("INSERT INTO manga(library, name) SELECT library, 'Gone' FROM manga"
+        " WHERE name = 'New Adventure' LIMIT 1");
+    ask("INSERT INTO source(manga, site, url, synced) SELECT id, 'MangaDex', '" LINK(3) "', 0"
+        " FROM manga WHERE name = 'Gone'");
+
+    // Asks once when the app is opened, about all manga at once. Nothing has changed.
+    set_updates(true, false);
+    WEB(web.marks = web.look_ups = 0);
+    app_start(books);
+    WAIT_FOR(counted(&web.marks) == 1)
+    settle();
+    CHECK(counted(&web.look_ups) == 0 && !news_waiting() && notices == 0);
+    CHECK(redraw_at > plat_now_ns() + 14 * minute); // no frames are drawn until then
+
+    // Half a day later there is a new chapter. The window is hidden, so nothing is drawn.
+    WEB(web.more = true);
+    pass_time(half_day - 2 * minute);
+    app_work();
+    settle();
+    CHECK(counted(&web.marks) == 1);
+    pass_time(2 * minute);
+    for (int i = 0; !notices; i++) {
+        CHECK(i < 10000);
+        pass_time(16000000);
+        app_work();
+        SLEEP_MS(1);
+    }
+    CHECK(strcmp(last_notice, "New Adventure: Chapter 6: New") == 0);
+    CHECK(counted(&web.marks) == 2 && counted(&web.look_ups) == 1);
+    settle();
+    CHECK(news_waiting() && news_count("New Adventure") == 1 && news_count("One") == 0);
+    CHECK(news_panel(&list).w > 0);
+
+    // It is still there after a restart, but the system does not tell again.
+    app_stop();
+    app_start(books);
+    WAIT_FOR(news_waiting())
+    WAIT_FOR(counted(&web.marks) == 3)
+    settle();
+    CHECK(notices == 1 && counted(&web.look_ups) == 1);
+    // What is below the panel does not get the click.
+    click_panel(200, 20);
+    settle();
+    CHECK(!book_update()->title && news_waiting());
+    click_panel(40, 20); // the button
+    CHECK(!exists(books, "New Adventure/Chapter 6"));
+    WAIT_FOR(exists(books, "New Adventure/Chapter 6"))
+    settle();
+    CHECK(!news_waiting() && news_panel(&list).w <= 0 && news_count("New Adventure") == 1);
+    open_manga("New Adventure");
+    CHECK(news_count("New Adventure") == 0);
+    press(KEY_BACK);
+    settle();
+    CHECK(ask("SELECT count(*) FROM news") == 0);
+
+    // Not news: a chapter that is on disk, or was read.
+    forget_new_chapter();
+    check_for_new_chapter();
+    CHECK(!news_waiting() && counted(&web.look_ups) == 2);
+    char *chapter = fs_join(books, "New Adventure/Chapter 6");
+    CHECK(fs_rename(chapter, inside(root, "gone 6")));
+    free(chapter);
+    ask("UPDATE chapter SET read = 1 WHERE name = 'Chapter 6'");
+    forget_new_chapter();
+    check_for_new_chapter();
+    CHECK(!news_waiting() && counted(&web.look_ups) == 3);
+    ask("UPDATE chapter SET read = 0");
+
+    // Without the site: once more after a while. Escape closes the panel for good.
+    forget_new_chapter();
+    WEB(web.down = true);
+    int before = counted(&web.marks);
+    press(KEY_F5);
+    settle();
+    for (int i = 0; i < 300; i++) { // it waits between its attempts
+        pass_time(minute / 60);
+        SLEEP_MS(2);
+        settle();
+    }
+    CHECK(!news_waiting() && counted(&web.marks) == before);
+    WEB(web.down = false);
+    pass_time(15 * minute);
+    WAIT_FOR(news_waiting())
+    settle();
+    CHECK(notices == 2);
+    press(KEY_BACK);
+    settle();
+    CHECK(!news_waiting() && news_count("New Adventure") == 1);
+    app_stop();
+    CHECK(ask("SELECT count(*) FROM news WHERE told") == 1);
+
+    // Downloaded without asking. The panel leads to the manga.
+    forget_new_chapter();
+    CHECK(ask("SELECT count(*) FROM news") >= 0);
+    ask("DELETE FROM news");
+    set_updates(true, true);
+    app_start(books);
+    WAIT_FOR(news_waiting())
+    WAIT_FOR(exists(books, "New Adventure/Chapter 6"))
+    settle();
+    CHECK(news_waiting() && notices == 2);
+    CHECK(ask("SELECT count(*) FROM news WHERE asked") == 1);
+    click_panel(60, 30);
+    settle();
+    CHECK(book_update()->title && strcmp(book_update()->title, "New Adventure") == 0);
+    CHECK(!news_waiting());
+    app_stop();
+
+    // Switched off, it only asks when the user wants it to.
+    set_updates(false, false);
+    before = counted(&web.marks);
+    app_start(books);
+    settle();
+    CHECK(!redraw_at);
+    pass_time(3 * half_day);
+    settle();
+    CHECK(counted(&web.marks) == before);
+    press(KEY_F5);
+    WAIT_FOR(counted(&web.marks) == before + 1)
+    settle();
+    // Deleting a manga takes its news along.
+    app_stop();
+    ask("INSERT INTO news(offer) SELECT max(id) FROM offer");
+    app_start(books);
+    WAIT_FOR(news_waiting())
+    app_remove("New Adventure", NULL);
+    WAIT_FOR(!exists(books, "New Adventure"))
+    settle();
+    CHECK(!news_waiting());
+    app_stop();
+    CHECK(ask("SELECT count(*) FROM news") == 0);
+    WEB(web.more = false);
 }
 
 static void remove_downloads(const char *root, const char *books)
@@ -4554,6 +4782,9 @@ int main(void)
     SET_ENV("APPDATA", cache);
     SET_ENV("XDG_DATA_HOME", cache);
     test_typed_folders();
+    Settings settings = *settings_get(); // only where it is about that
+    settings.no_updates = true;
+    settings_set(settings);
 
     write_picture(inside(books, "B 10/Chapter 1"), "1.bmp", 0xC00000);
     write_picture(inside(books, "B 2/Chapter 1"), "1.bmp", 0x00C000);
@@ -4680,6 +4911,7 @@ int main(void)
     test_archives(root);
     test_titles(root);
     test_chosen_titles(root);
+    test_updates(root);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;

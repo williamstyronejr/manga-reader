@@ -19,7 +19,16 @@
 #define COLUMN 820.0f // the widest that everything gets
 
 // What the arrow keys go through.
-typedef enum { ROW_FOLDER, ROW_LANGUAGE, ROW_SMOOTH, ROW_LIMIT, ROW_THEME, ROW_COUNT } Row;
+typedef enum {
+    ROW_FOLDER,
+    ROW_LANGUAGE,
+    ROW_UPDATES,
+    ROW_FETCH,
+    ROW_SMOOTH,
+    ROW_LIMIT,
+    ROW_THEME,
+    ROW_COUNT
+} Row;
 
 static struct {
     TextBox box;
@@ -285,6 +294,20 @@ void settings_view_draw(DrawList *list, float dt)
     draw_language(list, left, &row_y, w);
     Settings settings = *settings_get();
     bool changed = false;
+    if (draw_switch(list, ROW_UPDATES, "Look for new chapters",
+                    "The app asks the websites of all manga in your library when you open it, and "
+                    "twice a day while it stays open. F5 in the library does that at any time.",
+                    "", !settings.no_updates, left, &row_y, w)) {
+        settings.no_updates = !settings.no_updates;
+        changed = true;
+    }
+    if (draw_switch(list, ROW_FETCH, "Download new chapters",
+                    "On: chapters that come out are downloaded without asking.\n"
+                    "Off: the app only tells you about them.",
+                    "", settings.fetch_new, left, &row_y, w)) {
+        settings.fetch_new = !settings.fetch_new;
+        changed = true;
+    }
     if (draw_switch(list, ROW_SMOOTH, "Smooth scrolling",
                     "While reading, the arrow keys move the page evenly for as long as you hold "
                     "them, and it glides to a stop.",

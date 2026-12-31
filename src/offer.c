@@ -101,6 +101,17 @@ char *offer_title(const Offer *offer)
     return print(offer, offer->title[0] ? ": " : "", offer->title);
 }
 
+bool offer_is_called(const Offer *offer, const char *name)
+{
+    if (offer->number >= 0)
+        return chapter_number(name) == offer->number &&
+               (offer->volume < 0 || chapter_volume(name) == offer->volume);
+    char *folder = offer_folder(offer);
+    bool same = folder && fs_natural_compare(name, folder) == 0;
+    free(folder);
+    return same;
+}
+
 static int compare_chapters(const Offer *a, const Offer *b)
 {
     if (a->number >= 0 && b->number >= 0 && a->volume != b->volume)

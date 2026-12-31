@@ -43,6 +43,10 @@ static void parse(char *text)
             current.last_first = strcmp(value, "last-first") == 0;
         if (strcmp(name, "pages") == 0)
             current.whole_chapter = strcmp(value, "all") == 0;
+        if (strcmp(name, "updates") == 0)
+            current.no_updates = strcmp(value, "off") == 0;
+        if (strcmp(name, "new-chapters") == 0)
+            current.fetch_new = strcmp(value, "download") == 0;
         if (strcmp(name, "language") == 0)
             set_language(value);
         for (int i = 0; strcmp(name, "view") == 0 && i < 3; i++)
@@ -82,12 +86,15 @@ void settings_set(Settings settings)
     char text[640];
     int size = snprintf(text, sizeof text,
                         "view %s\ndirection %s\nscrolling %s\nchapters %s\npages %s\n"
+                        "updates %s\nnew-chapters %s\n"
                         "language %s\nerotica %s\n%s%s%s%s%s%s",
                         views[current.view],
                         current.right_to_left ? "right-to-left" : "left-to-right",
                         current.smooth_scrolling ? "smooth" : "steps",
                         current.last_first ? "last-first" : "first-first",
-                        current.whole_chapter ? "all" : "limited", current.language,
+                        current.whole_chapter ? "all" : "limited",
+                        current.no_updates ? "off" : "on",
+                        current.fetch_new ? "download" : "tell", current.language,
                         current.erotica ? "show" : "hide", current.library[0] ? "library " : "",
                         current.library, current.library[0] ? "\n" : "",
                         current.theme[0] ? "theme " : "", current.theme,

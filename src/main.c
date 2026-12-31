@@ -45,6 +45,7 @@ int main(int argc, char **argv)
         .height = 800,
         .draw = app_draw,
         .event = app_event,
+        .work = app_work,
     };
     const char *folder = NULL, *picture = NULL, *screen = "library";
     int width = app.width, height = app.height;

@@ -67,6 +67,8 @@ typedef struct {
     int milliseconds;
 } PageReport;
 
+enum { MAX_MARKS = 100 };
+
 typedef struct {
     const char *name; // for people, and in the database
     const char *host; // for people: where to copy links from
@@ -82,6 +84,12 @@ typedef struct {
     const char *(*find_pages)(Session *session, const char *chapter, FoundPages *found);
     // NULL if the site has no search.
     const char *(*search)(Session *session, const SearchQuery *query, FoundList *found);
+
+    // Which of many manga have more chapters now, without asking for each: sets marks[i] to the
+    // `mark` that find_manga would give for links[i], or leaves it NULL if the site does not
+    // know that manga. There are no more than MAX_MARKS. NULL if the site has no such thing.
+    const char *(*find_marks)(Session *session, const char *const *links, int count,
+                              const char **marks, Pool **texts);
 
     // For sites that want to know, or NULL. Called some time later, when there is
     // nothing better to do. Returns false if the site does not take it.

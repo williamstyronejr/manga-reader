@@ -6,6 +6,7 @@
 
 void app_draw(DrawList *list);
 void app_event(const Event *event);
+void app_work(void); // what goes on even if nothing can be drawn, see AppDesc
 void app_start(const char *library_path);
 void app_stop(void); // saves everything
 // Before app_start: only to look at. Nothing is saved, and downloads do not go on.
@@ -42,5 +43,6 @@ void app_remove(const char *manga, const char *chapter);
 void app_set_title(const char *title);
 void app_remove_source(int source);
 void app_refresh(void); // asks the sources of the open manga for news
+void app_check(void);   // asks those of all manga in the library
 
 #endif
