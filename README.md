@@ -66,6 +66,9 @@ there and press F5; the space on the disk is only free once you empty it. On a n
 drive Windows has no Recycle Bin and asks before it deletes for good. What you have read,
 sources and choices are kept, in case you add the manga again.
 
+The bar on the left leads to the library, the search and the settings. In narrow windows it
+only shows small icons, and while you read it is not there.
+
 Click a manga to see its chapters, and a chapter to read it. Escape, Backspace or
 the back button of the mouse go back.
 
@@ -200,6 +203,7 @@ CPU. `--cpu` forces that.
 | `src/detail_view.c` | The screen with the chapters of a manga |
 | `src/reader_view.c` | The screen that shows pages |
 | `src/shortcuts.c` | The list of keys in the reader |
+| `src/sidebar.c` | The bar on the left, to get from one screen to another |
 | `src/search_view.c` | The search screen |
 | `src/settings_view.c` | The settings screen |
 | `src/touch.c` | Tells taps, scrolling and flicks of a finger apart |
