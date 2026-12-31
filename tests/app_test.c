@@ -2419,7 +2419,7 @@ static void test_deleting(const char *root)
     open_manga("Loose");
     press(KEY_HOME);
     delete_selected(true);
-    WAIT_FOR(!exists(books, "Loose"))
+    WAIT_FOR(!exists(books, "Loose") && !book->title) // the folder goes a moment earlier
     settle();
     CHECK(!book->title && library->count == 3 && !library_find("Loose"));
     // Those behind it have moved up, with their covers.
@@ -3075,7 +3075,7 @@ static void test_archives(const char *root)
     open_manga("One");
     CHECK(book->chapters[0].progress.read && book->chapters[0].pages == 1);
     app_remove("One", "Chapter 1.cbz");
-    WAIT_FOR(!exists(books, "One/Chapter 1.cbz"))
+    WAIT_FOR(!exists(books, "One/Chapter 1.cbz") && book->chapter_count == 3)
     settle();
     CHECK(book->chapter_count == 3 && library_find("One")->chapters == 3);
     press(KEY_BACK);
