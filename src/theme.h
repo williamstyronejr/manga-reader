@@ -22,6 +22,8 @@ typedef struct {
     float corner_radius, cover_size, cover_gap; // logical units
     int sidebar_size;                           // a SidebarSize
     int sidebar_right;                          // 1: it is at the right edge
+    int glass;                                  // 1: what lies on top of the rest is glass
+    float glass_tint;                           // how much its color hides, in percent
 } Theme;
 
 extern Theme theme;

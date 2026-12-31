@@ -169,6 +169,34 @@ void ui_cover(DrawList *list, Quad card, Image *cover, float fade, const char *t
     }
 }
 
+void ui_make_glass(Quad *quad, float opacity)
+{
+    if (!theme.glass)
+        return;
+    quad->kind = QUAD_GLASS;
+    quad->color = ui_opacity(quad->color, theme.glass_tint / 100);
+    quad->u = 0;
+    quad->v = opacity;
+}
+
+void ui_panel(DrawList *list, float x, float y, float w, float h, float radius, float opacity)
+{
+    float s = list->scale;
+    if (!theme.glass)
+        draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
+                               .radius = radius + s,
+                               .color = ui_opacity(theme.panel_border, opacity)});
+    Quad panel = {.x = x, .y = y, .w = w, .h = h, .radius = radius,
+                  .color = ui_opacity(theme.panel, opacity)};
+    ui_make_glass(&panel, opacity);
+    draw_quad(list, panel);
+}
+
+uint32_t ui_panel_selected(void)
+{
+    return theme.glass ? ui_opacity(theme.text, 0.14f) : theme.panel_selected;
+}
+
 // ---------------------------------------------------------------- Menu
 
 #define MENU_ROW 32.0f
@@ -334,10 +362,7 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
     menu.show_selected = false;
 
     menu.drawing = true;
-    draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = theme_radius(11 * s), .color = theme.panel_border});
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(10 * s),
-                           .color = theme.panel});
+    ui_panel(list, x, y, w, h, theme_radius(10 * s), 1);
     int chosen = menu.enter ? menu.selected : -1;
     menu.enter = false;
     for (int i = menu.first; i < menu.first + menu.rows; i++) {
@@ -352,7 +377,7 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
         float top = y + pad + (float)(i - menu.first) * row, right = x + w - pad - 12 * s;
         if (i == menu.selected)
             draw_quad(list, (Quad){.x = x + pad, .y = top, .w = w - 2 * pad, .h = row,
-                                   .radius = theme_radius(7 * s), .color = theme.panel_selected});
+                                   .radius = theme_radius(7 * s), .color = ui_panel_selected()});
         if (items[i].checked)
             text_draw(list, "\xE2\x9C\x93", x + pad + 9 * s, ui_baseline(top, row, size), size,
                       theme.accent, 0);
@@ -438,10 +463,7 @@ int ui_draw_question(DrawList *list)
     y = fmaxf(y, 0);
     draw_quad(list, (Quad){.w = (float)list->width, .h = (float)list->height,
                            .color = theme.shade});
-    draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = theme_radius(13 * s), .color = theme.panel_border});
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(12 * s),
-                           .color = theme.panel});
+    ui_panel(list, x, y, w, h, theme_radius(12 * s), 1);
     float room = fmaxf(w - 2 * pad, 1);
     text_draw(list, question.question, x + pad, y + 36 * s, 18 * s, theme.text, room);
     text_draw(list, question.about, x + pad, y + 61 * s, 14 * s, theme.text_normal, room);
@@ -453,7 +475,7 @@ int ui_draw_question(DrawList *list)
         bool hover = ui_hover(left, top, width, row);
         if (hover || i == question.selected)
             draw_quad(list, (Quad){.x = left, .y = top + s, .w = width, .h = row - 2 * s,
-                                   .radius = theme_radius(8 * s), .color = theme.panel_selected});
+                                   .radius = theme_radius(8 * s), .color = ui_panel_selected()});
         if (i == question.selected)
             draw_quad(list, (Quad){.x = left, .y = top + 9 * s, .w = 3 * s, .h = row - 18 * s,
                                    .radius = 1.5f * s, .color = theme.accent});
@@ -494,10 +516,7 @@ void ui_draw_message(DrawList *list)
     float w = roundf(fminf(text_width(message.text, size), room) + 36 * s);
     float x = roundf(((float)list->width - w) / 2);
     float y = roundf((float)list->height - h - 24 * s);
-    draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = h / 2 + s, .color = ui_opacity(theme.panel_border, opacity)});
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2,
-                           .color = ui_opacity(theme.panel, opacity)});
+    ui_panel(list, x, y, w, h, h / 2, opacity);
     text_draw(list, message.text, x + 18 * s, ui_baseline(y, h, size), size,
               ui_opacity(theme.text, opacity), room + 1);
 }

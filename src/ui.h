@@ -47,6 +47,13 @@ float ui_baseline(float y, float h, float size);
 // a missing cover shows its first letter.
 void ui_cover(DrawList *list, Quad card, Image *cover, float fade, const char *title);
 
+// Something that lies on top of the rest, such as a menu: with a line around it, or made of
+// glass, as the theme wants it.
+void ui_panel(DrawList *list, float x, float y, float w, float h, float radius, float opacity);
+// The same for something that is only solid if it is not made of glass.
+void ui_make_glass(Quad *quad, float opacity);
+uint32_t ui_panel_selected(void); // the color behind what is selected in one
+
 // The height of the buttons that open a menu, in logical units.
 #define MENU_BUTTON 30.0f
 // A button with a label and what is chosen. Returns whether it was clicked. All

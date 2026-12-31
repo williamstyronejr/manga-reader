@@ -3360,6 +3360,83 @@ static void test_config(const char *root)
     app_stop();
 }
 
+static int glass_count(void)
+{
+    int count = 0;
+    for (int i = 0; i < list.count; i++)
+        count += list.quads[i].kind == QUAD_GLASS;
+    return count;
+}
+
+static void test_glass(const char *root)
+{
+    // The renderer: what is behind it shows, blurred, and only inside of it.
+    enum { SIZE = 200 };
+    static uint32_t drawing[SIZE * SIZE];
+#define DRAWN(x, y) drawing[(y) * SIZE + (x)]
+    DrawList small = {.width = SIZE, .height = SIZE, .scale = 1, .background = 0x202020};
+    draw_quad(&small, (Quad){.x = 100, .w = 100, .h = SIZE, .color = 0xFFE0E0E0});
+    draw_quad(&small, (Quad){.x = 20, .y = 20, .w = 160, .h = 160, .radius = 20,
+                             .color = 0x00000000, .kind = QUAD_GLASS, .v = 1});
+    cpu_render(&small, drawing, SIZE);
+    CHECK(near_color(DRAWN(5, 100), 0x202020) && near_color(DRAWN(195, 100), 0xE0E0E0));
+    CHECK(near_color(DRAWN(21, 21), 0x202020)); // the corner is round
+    CHECK(near_color(DRAWN(35, 100), 0x202020) && near_color(DRAWN(165, 100), 0xE0E0E0));
+    CHECK(near_color(DRAWN(100, 100), 0x808080));
+    small.quads[1].color = 0xFF406080; // hides everything
+    cpu_render(&small, drawing, SIZE);
+    CHECK(near_color(DRAWN(35, 100), 0x406080) && near_color(DRAWN(165, 100), 0x406080));
+    small.quads[1].v = 0; // is not there
+    cpu_render(&small, drawing, SIZE);
+    CHECK(near_color(DRAWN(35, 100), 0x202020) && near_color(DRAWN(99, 100), 0x202020));
+    small.quads[1] = (Quad){.w = 80, .h = SIZE, .kind = QUAD_GLASS, .u = 1, .v = 1};
+    cpu_render(&small, drawing, SIZE); // mirrored: 80 to 160 is next to it
+    CHECK(near_color(DRAWN(20, 100), 0xE0E0E0) && (DRAWN(75, 100) & 255) < 0x70);
+    // Partly, or all, outside of the window.
+    for (int i = -3; i < 6; i++) {
+        small.quads[1] = (Quad){.x = (float)i * 50, .y = (float)i * 60 - 20, .w = 70, .h = 90,
+                                .radius = 12, .kind = QUAD_GLASS, .v = 1};
+        small.quads[1].u = (float)((i + 3) % 3 - 1);
+        cpu_render(&small, drawing, SIZE);
+    }
+#undef DRAWN
+    draw_list_free(&small);
+
+    char books[100];
+    snprintf(books, sizeof books, "%s/glass", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    app_start(books);
+    settle();
+    CHECK(glass_count() == 0);
+    static const char *const looks[] = {"theme = Glass\n",
+                                        "theme = Light Glass\nsidebar-side = right\n"};
+    for (int i = 0; i < 2; i++) {
+        write_config("config", looks[i]);
+        wait_for_config();
+        CHECK(!config_error(0) && config_check(stdout) && glass_count() == 1);
+        CHECK(sidebar_width(&list) == SIDEBAR + 10);
+        press(KEY_L);
+        settle();
+        CHECK(ui_menu_is_open() && glass_count() == 2);
+        press(KEY_BACK);
+        // The items are where they are drawn.
+        float x = i ? WIDTH + SIDEBAR - 45 : 45;
+        pass_time(1000000000);
+        app_event(&(Event){.type = EVENT_CLICK, .x = x, .y = 18 + 62 * SIDE_SETTINGS + 30});
+        settle();
+        CHECK(typing);
+        press(KEY_BACK);
+        settle();
+    }
+    write_config("config", "panel-style = glass\nglass-tint = 20\n");
+    wait_for_config();
+    CHECK(config_check(stdout)); // hard to read, but not wrong
+    write_config("config", NULL);
+    wait_for_config();
+    CHECK(glass_count() == 0);
+    app_stop();
+}
+
 static void send_event(Event event)
 {
     event.x += (float)side();
@@ -4351,6 +4428,7 @@ int main(void)
     test_tags(root);
     test_smooth_scrolling(root);
     test_config(root);
+    test_glass(root);
     test_touch(root);
     test_covers(root);
     test_archives(root);

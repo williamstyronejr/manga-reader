@@ -23,16 +23,26 @@ typedef struct {
     int dirty_top, dirty_bottom; // rows changed since the renderer last looked
 } GlyphAtlas;
 
-typedef enum { QUAD_SOLID, QUAD_IMAGE, QUAD_GLYPH } QuadKind;
+typedef enum { QUAD_SOLID, QUAD_IMAGE, QUAD_GLYPH, QUAD_GLASS } QuadKind;
+
+// Glass shows what has been drawn before it, blurred, and as if through a lens at its edge.
+// The color lies over that; its opacity is how much of what is behind it hides. These are
+// for the renderers, in logical units:
+#define GLASS_BLUR 22.0f  // to the next of the five points that count in each direction
+#define GLASS_EDGE 9.0f   // width of the lens
+#define GLASS_SHINE 1.4f  // width of the line around it
 
 // A rounded rectangle in physical pixels, origin top left. Filled with a color,
-// a picture (color gives only the opacity), or a letter from the atlas.
+// a picture (color gives only the opacity), a letter from the atlas, or glass.
 typedef struct {
     float x, y, w, h;
     float radius;
     uint32_t color; // 0xAARRGGBB
     int32_t kind;
-    float u, v; // letters: position in the atlas; w and h are the same there
+    // Letters: position in the atlas; w and h are the same there.
+    // Glass: 1 to show what is next to its right edge, mirrored, instead of what is behind
+    // it; -1 for the left edge; and the opacity of the whole.
+    float u, v;
     Image *image;
 } Quad;
 
@@ -50,6 +60,9 @@ typedef struct {
 } DrawList;
 
 void draw_quad(DrawList *list, Quad quad);
+// The size of the squares, in pixels, that what is behind glass is averaged over before the
+// blur. A power of two, so that it is a mipmap level.
+int draw_glass_cell(float scale);
 // The picture is not on screen but soon may be: a good time to give the GPU its
 // copy is when there is nothing else to do.
 void draw_prepare(DrawList *list, Image *image);

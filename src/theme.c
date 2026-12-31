@@ -13,7 +13,7 @@
         .panel_border = 0xFF464654, .panel_selected = 0xFF3F3F4D,                         \
         .reader_background = 0xFF0C0C10, .shade = 0x99000000, .scroll_bar = 0xFF8A8A98,   \
         .warning = 0xFFE8B98C, .error = 0xFFE88C8C, .corner_radius = 8,                   \
-        .cover_size = 150, .cover_gap = 20,                                               \
+        .cover_size = 150, .cover_gap = 20, .glass_tint = 72,                             \
     }
 
 const Theme theme_usual = USUAL;
@@ -24,6 +24,10 @@ const BuiltInTheme built_in_themes[] = {
     {"Dark", ""},
     {"Light", "background = #f6f6f9\ntext = #1c1c24\naccent = #3f62d8\ncard = #e6e6ed\n"
               "text-normal = #3e3e4a\ntext-dim = #6c6c7a\nreader-background = #dcdce4\n"},
+    {"Glass", "panel-style = glass\ncorner-radius = 11\n"},
+    {"Light Glass", "background = #f6f6f9\ntext = #1c1c24\naccent = #3f62d8\ncard = #e6e6ed\n"
+                    "text-normal = #3e3e4a\ntext-dim = #6c6c7a\nreader-background = #dcdce4\n"
+                    "panel-style = glass\ncorner-radius = 11\n"},
     {"Black", "background = #000000\ntext = #f2f2f2\naccent = #7c9cff\n"
               "reader-background = #000000\nsidebar = #000000\n"},
     {"Sepia", "background = #f3e9d6\ntext = #3a2c1c\naccent = #9c4f24\n"
