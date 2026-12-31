@@ -10,6 +10,7 @@ typedef struct {
     char text[256]; // UTF-8
     int cursor;     // in bytes
     bool all;       // everything is selected, so that typing replaces it
+    bool idle;      // something else has the keyboard for now
     int first;      // the leftmost letter that is visible, in bytes
 } TextBox;
 

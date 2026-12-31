@@ -704,7 +704,7 @@ static void test_options(void)
     press(KEY_2);
     press(KEY_HOME); // not where we left off
     settle();
-    CHECK(saved("view dual\ndirection left-to-right\nlanguage en\nerotica hide\n"));
+    CHECK(saved("view dual\ndirection left-to-right\nscrolling steps\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
     CHECK(color_at(x - 2, y, RED) && color_at(x + 1, y, GREEN)); // no gap
 
@@ -746,7 +746,7 @@ static void test_options(void)
     press(KEY_HOME);
     press(KEY_D);
     settle();
-    CHECK(saved("view dual\ndirection right-to-left\nlanguage en\nerotica hide\n"));
+    CHECK(saved("view dual\ndirection right-to-left\nscrolling steps\nlanguage en\nerotica hide\n"));
     CHECK(color_at(left, y, GREEN) && color_at(right, y, RED));
     press(KEY_S); // other pairs
     settle();
@@ -841,7 +841,7 @@ static void test_options(void)
     CHECK(color_at(x, y, GREEN) && !color_at(60, y, GREEN));
     press(KEY_D);
     settle();
-    CHECK(saved("view single\ndirection left-to-right\nlanguage en\nerotica hide\n"));
+    CHECK(saved("view single\ndirection left-to-right\nscrolling steps\nlanguage en\nerotica hide\n"));
     press(KEY_BACK);
     settle();
 }
@@ -2729,6 +2729,115 @@ static void test_quiet(const char *root)
     app_stop();
 }
 
+// Where the first page on screen starts.
+static float page_top(void)
+{
+    for (int i = 0; i < list.count; i++)
+        if (list.quads[i].kind == QUAD_IMAGE)
+            return list.quads[i].y;
+    CHECK(!"no page");
+    return 0;
+}
+
+// The switches in the settings, and what the first one does.
+static void test_smooth_scrolling(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/smooth", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, "One/Chapter 1"), "2.bmp", GREEN);
+    write_picture(inside(books, "One/Chapter 2"), "1.bmp", BLUE);
+    app_start(books);
+    settle();
+
+    press(KEY_S);
+    settle();
+    CHECK(!settings_get()->smooth_scrolling);
+    click_at(300, 390);
+    settle();
+    CHECK(settings_get()->smooth_scrolling && color_at(840, 380, 0x7C9CFF));
+    press(KEY_ENTER); // now it has the keyboard
+    settle();
+    CHECK(!settings_get()->smooth_scrolling && typing);
+    type(" ");
+    settle();
+    CHECK(settings_get()->smooth_scrolling);
+    press(KEY_UP); // to the folder, where Enter would choose what is in the box
+    type("x");
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    settle();
+    CHECK(!settings_get()->smooth_scrolling && typing);
+    type("y"); // back to the box
+    press(KEY_ENTER);
+    settle();
+    CHECK(!settings_get()->smooth_scrolling && typing);
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    settle();
+    press(KEY_BACK);
+    settle();
+    CHECK(settings_get()->smooth_scrolling && !typing);
+
+    open_manga("One");
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    press(KEY_3);
+    press(KEY_HOME);
+    settle();
+    CHECK(page_top() == 0);
+    // Pressed for a moment, one step.
+    const Event let_go = {.type = EVENT_KEY_RELEASE, .key = KEY_DOWN};
+    press(KEY_DOWN);
+    app_event(&let_go);
+    settle();
+    CHECK(page_top() == -120);
+    // Held, it goes at the same speed from start to end, however often the key repeats.
+    pass_time(1000000000);
+    press(KEY_DOWN);
+    float before = page_top();
+    for (int i = 0; i < 30; i++) {
+        redraw = false;
+        draw();
+        float moved = before - page_top();
+        CHECK(redraw && moved > 18 && moved < 26);
+        before = page_top();
+        if (i > 10 && i % 3 == 0)
+            press(KEY_DOWN);
+    }
+    // Then it gets slower and stops.
+    app_event(&let_go);
+    float speed = 26, end = before;
+    for (int i = 0; i < 100; i++) {
+        draw();
+        float moved = before - page_top();
+        CHECK(moved >= 0 && moved <= speed + 1);
+        speed = moved;
+        before = page_top();
+    }
+    CHECK(speed == 0 && end - before > 100 && end - before < 140);
+    // It stops at the end of the chapter, and only the next press goes on from there.
+    press(KEY_DOWN);
+    for (int i = 0; i < 200; i++) {
+        draw();
+        press(KEY_DOWN);
+    }
+    settle();
+    CHECK(book_update()->reading == 0 && color_at(450, 690, GREEN));
+    app_event(&(Event){.type = EVENT_KEY_RELEASE}); // the window has lost the keyboard
+    pass_time(1000000000);
+    press(KEY_DOWN);
+    app_event(&let_go);
+    settle();
+    CHECK(book_update()->reading == 1 && color_at(450, 350, BLUE));
+    press(KEY_BACK);
+    settle();
+    Settings settings = *settings_get();
+    settings.smooth_scrolling = false;
+    settings_set(settings);
+    app_stop();
+}
+
 // Reads the folder of a manga again, while its cover has to stay on screen all the time.
 static Manga *reload(const char *title, uint32_t color)
 {
@@ -3522,6 +3631,7 @@ int main(void)
     test_deleting(root);
     test_memory(root);
     test_quiet(root);
+    test_smooth_scrolling(root);
     test_covers(root);
     test_archives(root);
     test_titles(root);

@@ -548,6 +548,7 @@ static void on_keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t
     w.held = 0;
     w.control = w.shift = false;
     wayland_text_modifiers(0, 0, 0, 0); // sent again when we get the keyboard back
+    plat_event((Event){.type = EVENT_KEY_RELEASE});
 }
 
 // Returns whether the key does something that repeats.
@@ -592,6 +593,9 @@ static void on_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, ui
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED) {
         if (code == w.held)
             w.held = 0;
+        Key key = translate_key(code);
+        if (key)
+            plat_event((Event){.type = EVENT_KEY_RELEASE, .key = key});
         return;
     }
     bool text_input = plat.text_input;
@@ -783,6 +787,7 @@ static void on_seat_capabilities(void *data, struct wl_seat *seat, uint32_t capa
         wl_keyboard_release(w.keyboard);
         w.keyboard = NULL;
         w.held = 0;
+        plat_event((Event){.type = EVENT_KEY_RELEASE});
     }
 }
 

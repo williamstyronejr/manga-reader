@@ -161,8 +161,12 @@ static bool types_something(int code)
 static void on_key(GLFWwindow *window, int code, int scancode, int action, int mods)
 {
     (void)window;
-    if (action == GLFW_RELEASE)
+    if (action == GLFW_RELEASE) { // also when the window loses the keyboard
+        Key up = translate_key(code);
+        if (up)
+            plat_event((Event){.type = EVENT_KEY_RELEASE, .key = up});
         return;
+    }
     g.ignore_text = 0;
     g.repeated = action == GLFW_REPEAT;
     // Windows reports the right Alt key, which many layouts need to type, as both.

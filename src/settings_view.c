@@ -2,6 +2,7 @@
 #include "app.h"
 #include "fs.h"
 #include "library.h"
+#include "settings.h"
 #include "text.h"
 #include "textbox.h"
 #include "ui.h"
@@ -14,11 +15,19 @@
 // Logical units.
 #define MARGIN 28.0f
 #define COLUMN 820.0f // the widest that everything gets
+#define LINE 20.0f
+
+// What the arrow keys go through.
+typedef enum { ROW_FOLDER, ROW_SMOOTH, ROW_COUNT } Row;
 
 static struct {
     TextBox box;
     const char *error; // about what is in the box, or NULL
     char usual[1200];  // the folder that an empty box stands for
+    Row selected;
+    bool enter, show_selected; // for the next frame
+    Scroll scroll;
+    float limit; // of that
 } v;
 
 void settings_view_open(void)
@@ -27,6 +36,9 @@ void settings_view_open(void)
     // Half a path would be another folder.
     textbox_set(&v.box, strlen(path) < sizeof v.box.text ? path : "");
     v.error = NULL;
+    v.selected = ROW_FOLDER;
+    v.enter = v.show_selected = false;
+    v.scroll = (Scroll){0};
     char *usual = fs_default_library();
     snprintf(v.usual, sizeof v.usual, "%s", usual ? usual : "");
     free(usual);
@@ -38,16 +50,78 @@ static void use_folder(void)
     plat_request_redraw();
 }
 
+static void select_row(Row row)
+{
+    v.selected = row;
+    v.show_selected = true;
+    v.box.idle = row != ROW_FOLDER;
+}
+
+// One that takes up this place, in physical pixels. Returns whether it was chosen, by
+// click or key.
+static bool draw_row(DrawList *list, Row row, float x, float y, float w, float h)
+{
+    float s = list->scale, more = 14 * s;
+    bool hover = ui_hover(x - more, y, w + 2 * more, h), clicked = hover && ui.clicked;
+    if (clicked)
+        select_row(row);
+    if (v.show_selected && v.selected == row) { // whole, if it was not
+        float room = 12, bottom = (y + h - (float)list->height) / s + room;
+        if (y / s < room)
+            v.scroll.target = v.scroll.position + y / s - room;
+        else if (bottom > 0)
+            v.scroll.target = v.scroll.position + bottom;
+        v.show_selected = false;
+        plat_request_redraw();
+    }
+    bool selected = v.selected == row;
+    if (selected)
+        draw_quad(list, (Quad){.x = x - more, .y = y, .w = w + 2 * more, .h = h,
+                               .radius = 10 * s, .color = ACCENT});
+    if (selected || hover) {
+        float edge = selected ? fmaxf(roundf(s), 1) : 0;
+        draw_quad(list, (Quad){.x = x - more + edge, .y = y + edge, .w = w + 2 * (more - edge),
+                               .h = h - 2 * edge, .radius = 10 * s - edge,
+                               .color = hover ? CARD : BACKGROUND});
+    }
+    bool enter = selected && v.enter;
+    v.enter = v.enter && !enter;
+    return clicked || enter;
+}
+
+// Returns whether it was switched. Moves y down to its end; logical units.
+static bool draw_switch(DrawList *list, Row row, const char *title, const char *const *about,
+                        int lines, bool on, float x, float *y, float w)
+{
+    float s = list->scale, h = 46 + LINE * (float)lines, top = roundf((*y - v.scroll.position) * s);
+    float room = w - 64 * s;
+    bool chosen = draw_row(list, row, x, top, w, roundf(h * s));
+    *y += h;
+    text_draw(list, title, x, top + 26 * s, 16 * s, TEXT_BRIGHT, room);
+    for (int i = 0; i < lines; i++)
+        text_draw(list, about[i], x, top + (48 + LINE * (float)i) * s, 13 * s, TEXT_DIM, room);
+    float knob = roundf(16 * s), edge = roundf(3 * s);
+    float track_w = roundf(40 * s), track_h = knob + 2 * edge;
+    float track_x = x + w - track_w, track_y = roundf(top + 12 * s);
+    draw_quad(list, (Quad){.x = track_x, .y = track_y, .w = track_w, .h = track_h,
+                           .radius = track_h / 2, .color = on ? ACCENT : TEXT_FAINT});
+    draw_quad(list, (Quad){.x = on ? track_x + track_w - edge - knob : track_x + edge,
+                           .y = track_y + edge, .w = knob, .h = knob, .radius = knob / 2,
+                           .color = on ? BACKGROUND : TEXT_NORMAL});
+    return chosen;
+}
+
 void settings_view_draw(DrawList *list, float dt)
 {
-    (void)dt;
     list->background = BACKGROUND;
     float s = list->scale;
     float column = fmaxf(fminf((float)list->width / s - 2 * MARGIN, COLUMN), 60);
     float left = roundf(((float)list->width / s - column) / 2 * s), w = roundf(column * s);
 
     const char *back = "\xE2\x86\x90  Library";
-    float x = left - 10 * s, y = 22 * s, h = 34 * s, back_w = text_width(back, 14 * s) + 20 * s;
+    ui_scroll(&v.scroll, v.limit, dt);
+    float up = roundf(v.scroll.position * s);
+    float x = left - 10 * s, y = 22 * s - up, h = 34 * s, back_w = text_width(back, 14 * s) + 20 * s;
     bool hover = ui_hover(x, y, back_w, h);
     if (hover)
         draw_quad(list, (Quad){.x = x, .y = y, .w = back_w, .h = h, .radius = 8 * s,
@@ -59,19 +133,24 @@ void settings_view_draw(DrawList *list, float dt)
         return;
     }
 
-    text_draw(list, "Settings", left, 104 * s, 28 * s, TEXT_BRIGHT, w);
-    text_draw(list, "Library folder", left, 146 * s, 16 * s, TEXT_BRIGHT, w);
-    text_draw(list, "Your manga are in here, and this is where downloads go.", left, 168 * s,
-              13 * s, TEXT_NORMAL, w);
-    textbox_draw(list, &v.box, v.usual, left, roundf(184 * s), w, roundf(44 * s));
-    if (ui_button(list, "Use this folder", left, roundf(240 * s))) {
+    text_draw(list, "Settings", left, 104 * s - up, 28 * s, TEXT_BRIGHT, w);
+    text_draw(list, "Library folder", left, 146 * s - up, 16 * s, TEXT_BRIGHT, w);
+    text_draw(list, "Your manga are in here, and this is where downloads go.", left,
+              168 * s - up, 13 * s, TEXT_NORMAL, w);
+    if (ui_clicked(left, roundf(184 * s) - up, w, roundf(44 * s)))
+        select_row(ROW_FOLDER);
+    if (v.selected == ROW_FOLDER && v.show_selected)
+        v.scroll.target = 0;
+    textbox_draw(list, &v.box, v.usual, left, roundf(184 * s) - up, w, roundf(44 * s));
+    if (ui_button(list, "Use this folder", left, roundf(240 * s) - up)) {
         use_folder();
         return; // maybe another screen shows now
     }
     if (v.error) {
         float error_x = left + ui_button_width("Use this folder", s) + 14 * s;
-        text_draw(list, v.error, error_x, ui_baseline(roundf(240 * s), MENU_BUTTON * s, 13 * s),
-                  13 * s, 0xFFE8B98C, fmaxf(left + w - error_x, 1));
+        text_draw(list, v.error, error_x,
+                  ui_baseline(roundf(240 * s) - up, MENU_BUTTON * s, 13 * s), 13 * s, 0xFFE8B98C,
+                  fmaxf(left + w - error_x, 1));
     }
 
     char usual[1300];
@@ -83,11 +162,50 @@ void settings_view_draw(DrawList *list, float dt)
         "Downloads that are not finished go on when you come back to the folder they are for.",
     };
     for (int i = 0; i < 3; i++)
-        text_draw(list, notes[i], left, (300 + 20 * (float)i) * s, 13 * s, TEXT_DIM, w);
+        text_draw(list, notes[i], left, (300 + LINE * (float)i) * s - up, 13 * s, TEXT_DIM, w);
+
+    Settings settings = *settings_get();
+    bool changed = false;
+    float row_y = 364; // logical units
+    if (draw_switch(list, ROW_SMOOTH, "Smooth scrolling",
+                    (const char *const[]){"While reading, the arrow keys move the page evenly for "
+                                          "as long as you hold them, and it glides to a stop."},
+                    1, settings.smooth_scrolling, left, &row_y, w)) {
+        settings.smooth_scrolling = !settings.smooth_scrolling;
+        changed = true;
+    }
+    if (changed) {
+        settings_set(settings);
+        plat_request_redraw();
+    }
+    v.enter = false;
+
+    float limit = fmaxf(row_y + 24 - (float)list->height / s, 0);
+    if (limit != v.limit)
+        plat_request_redraw();
+    v.limit = limit;
+    ui_scroll_bar(list, &v.scroll, v.limit);
 }
 
 void settings_view_event(const Event *event)
 {
+    if (event->type == EVENT_SCROLL)
+        ui_scroll_event(&v.scroll, event);
+    if (v.selected != ROW_FOLDER) {
+        if (event->type == EVENT_KEY && event->key == KEY_ENTER) {
+            v.enter = true;
+            return;
+        }
+        if (event->type == EVENT_TEXT && strcmp(event->text, " ") == 0) {
+            v.enter = true;
+            return;
+        }
+        if (event->type == EVENT_TEXT || event->type == EVENT_PASTE)
+            select_row(ROW_FOLDER); // the only place for that
+        else if (event->type == EVENT_KEY && event->key != KEY_UP && event->key != KEY_DOWN &&
+                 event->key != KEY_BACK)
+            return; // would change the text
+    }
     if (event->type == EVENT_PASTE && strlen(event->text) >= sizeof v.box.text) {
         v.error = "That is too long for a folder";
         return;
@@ -100,6 +218,10 @@ void settings_view_event(const Event *event)
         return;
     if (event->key == KEY_ENTER)
         use_folder();
+    else if (event->key == KEY_UP && v.selected > 0)
+        select_row(v.selected - 1);
+    else if (event->key == KEY_DOWN && v.selected + 1 < ROW_COUNT)
+        select_row(v.selected + 1);
     else if (event->key == KEY_BACK)
         app_show_library();
 }
