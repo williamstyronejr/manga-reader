@@ -9,6 +9,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef _WIN32
+#include "touch.h"
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include <windowsx.h>
+#endif
+
 static struct {
     GLFWwindow *window;
     bool gpu;
@@ -215,6 +222,43 @@ static void on_char(GLFWwindow *window, unsigned c)
     plat_event((Event){.type = EVENT_TEXT, .text = text});
 }
 
+#ifdef _WIN32
+// GLFW has no touch screens: Windows would only make up a mouse from the finger. It does
+// not do that for the messages that are dealt with here.
+static WNDPROC glfw_messages;
+
+static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM wide, LPARAM large)
+{
+    POINTER_INPUT_TYPE type;
+    bool pointer = message == WM_POINTERDOWN || message == WM_POINTERUPDATE ||
+                   message == WM_POINTERUP || message == WM_POINTERCAPTURECHANGED;
+    if (!pointer || !GetPointerType(GET_POINTERID_WPARAM(wide), &type) || type != PT_TOUCH)
+        return CallWindowProcW(glfw_messages, window, message, wide, large);
+    if (message == WM_POINTERCAPTURECHANGED) {
+        touch_cancel(plat_event);
+        return 0;
+    }
+    int64_t finger = GET_POINTERID_WPARAM(wide);
+    POINT at = {GET_X_LPARAM(large), GET_Y_LPARAM(large)};
+    ScreenToClient(window, &at);
+    float scale;
+    glfwGetWindowContentScale(g.window, &scale, NULL);
+    if (message == WM_POINTERDOWN)
+        touch_down(plat_event, finger, (float)at.x, (float)at.y, scale);
+    else if (message == WM_POINTERUP)
+        touch_up(plat_event, finger);
+    else
+        touch_move(plat_event, finger, (float)at.x, (float)at.y);
+    return 0;
+}
+
+static void listen_to_touch(void)
+{
+    HWND window = glfwGetWin32Window(g.window);
+    glfw_messages = (WNDPROC)SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)on_message);
+}
+#endif
+
 static GLFWwindow *create_window(bool gpu)
 {
     glfwDefaultWindowHints();
@@ -278,6 +322,9 @@ int glfw_run(void)
     glfwSetScrollCallback(g.window, on_scroll);
     glfwSetKeyCallback(g.window, on_key);
     glfwSetCharCallback(g.window, on_char);
+#ifdef _WIN32
+    listen_to_touch();
+#endif
     plat_set_poke(glfwPostEmptyEvent);
     plat.dirty = true;
     glfwShowWindow(g.window);

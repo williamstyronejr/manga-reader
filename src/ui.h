@@ -21,6 +21,8 @@ typedef struct {
     bool has_pointer;
     float pointer_x, pointer_y; // physical pixels
     bool clicked;               // since the last frame
+    bool tapped;                // by a finger, so the pointer was not there before
+    bool ignore_tap;            // that was to stop what was moving
     bool moving;                // something is animated, so another frame must follow
 } Ui;
 extern Ui ui;
@@ -95,9 +97,13 @@ void ui_draw_message(DrawList *list); // on top of everything
 typedef struct {
     float position, target; // logical units
     float bar;              // visibility of the scroll bar, 0 to 1
+    bool gliding;           // after a flick, to glide_to unless the target changes
+    float glide_to;
 } Scroll;
 
-void ui_scroll_event(Scroll *scroll, const Event *event);
+#define GLIDE 4.0f // how fast that slows down, for ui_approach
+
+void ui_scroll_event(Scroll *scroll, const Event *event); // ignores what is not about it
 void ui_scroll(Scroll *scroll, float limit, float dt); // limit: furthest position
 void ui_scroll_bar(DrawList *list, const Scroll *scroll, float limit);
 

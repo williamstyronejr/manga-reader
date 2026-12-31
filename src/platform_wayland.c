@@ -7,6 +7,7 @@
 #include "platform_internal.h"
 #include "render_cpu.h"
 #include "render_gl.h"
+#include "touch.h"
 #include "wayland_shm.h"
 #include "wayland_text.h"
 
@@ -58,6 +59,7 @@ static struct {
     struct wl_seat *seat;
     struct wl_pointer *pointer;
     struct wl_keyboard *keyboard;
+    struct wl_touch *touch;
     struct xdg_wm_base *wm_base;
     struct zxdg_decoration_manager_v1 *decorations;
     struct wp_fractional_scale_manager_v1 *scales;
@@ -481,6 +483,50 @@ static const struct wl_pointer_listener pointer_listener = {
     .axis_discrete = on_pointer_axis_discrete,
 };
 
+static void on_touch_down(void *data, struct wl_touch *touch, uint32_t serial, uint32_t time,
+                          struct wl_surface *surface, int32_t id, wl_fixed_t x, wl_fixed_t y)
+{
+    (void)data, (void)touch, (void)serial, (void)time, (void)surface;
+    float scale = (float)w.scale / SCALE_ONE;
+    touch_down(plat_event, id, (float)wl_fixed_to_double(x) * scale,
+               (float)wl_fixed_to_double(y) * scale, scale);
+}
+
+static void on_touch_up(void *data, struct wl_touch *touch, uint32_t serial, uint32_t time,
+                        int32_t id)
+{
+    (void)data, (void)touch, (void)serial, (void)time;
+    touch_up(plat_event, id);
+}
+
+static void on_touch_motion(void *data, struct wl_touch *touch, uint32_t time, int32_t id,
+                            wl_fixed_t x, wl_fixed_t y)
+{
+    (void)data, (void)touch, (void)time;
+    float scale = (float)w.scale / SCALE_ONE;
+    touch_move(plat_event, id, (float)wl_fixed_to_double(x) * scale,
+               (float)wl_fixed_to_double(y) * scale);
+}
+
+static void on_touch_frame(void *data, struct wl_touch *touch)
+{
+    (void)data, (void)touch;
+}
+
+static void on_touch_cancel(void *data, struct wl_touch *touch)
+{
+    (void)data, (void)touch;
+    touch_cancel(plat_event);
+}
+
+static const struct wl_touch_listener touch_listener = { // up to SEAT_VERSION
+    .down = on_touch_down,
+    .up = on_touch_up,
+    .motion = on_touch_motion,
+    .frame = on_touch_frame,
+    .cancel = on_touch_cancel,
+};
+
 // Codes from linux/input-event-codes.h. These keys mean the same in every
 // keyboard layout, so the layout does not have to be loaded before something is
 // typed.
@@ -789,6 +835,16 @@ static void on_seat_capabilities(void *data, struct wl_seat *seat, uint32_t capa
         w.held = 0;
         plat_event((Event){.type = EVENT_KEY_RELEASE});
     }
+
+    bool has_touch = capabilities & WL_SEAT_CAPABILITY_TOUCH;
+    if (has_touch && !w.touch) {
+        w.touch = wl_seat_get_touch(seat);
+        wl_touch_add_listener(w.touch, &touch_listener, NULL);
+    } else if (!has_touch && w.touch) {
+        wl_touch_release(w.touch);
+        w.touch = NULL;
+        touch_cancel(plat_event);
+    }
 }
 
 static void on_seat_name(void *data, struct wl_seat *seat, const char *name)
@@ -936,6 +992,7 @@ static void destroy_globals(void)
     DESTROY(w.data_manager, wl_data_device_manager_destroy)
     DESTROY(w.pointer, wl_pointer_release)
     DESTROY(w.keyboard, wl_keyboard_release)
+    DESTROY(w.touch, wl_touch_release)
     DESTROY(w.cursors, wp_cursor_shape_manager_v1_destroy)
     DESTROY(w.viewporter, wp_viewporter_destroy)
     DESTROY(w.scales, wp_fractional_scale_manager_v1_destroy)

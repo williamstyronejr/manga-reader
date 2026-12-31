@@ -140,6 +140,7 @@ set(app_sources
   src/store.c
   src/text.c
   src/textbox.c
+  src/touch.c
   src/trash.c
   src/ui.c
   src/zip.c

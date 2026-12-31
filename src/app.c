@@ -605,6 +605,9 @@ void app_event(const Event *event)
     if (event->type == EVENT_CLICK && plat_now_ns() - switched < DOUBLE_CLICK_NS)
         return;
     ui_event(event);
+    if (event->touch && ui.ignore_tap &&
+        (event->type == EVENT_CLICK || event->type == EVENT_RELEASE))
+        return;
     if (ui_is_asking()) {
         ui_question_event(event);
         return;

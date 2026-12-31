@@ -21,6 +21,8 @@
 #define STRIP_WIDTH 800.0f
 #define DRAG_START 6.0f   // less movement than this is a click
 #define PUSH 150.0f       // how far a finger scrolls past the edge to turn the page
+#define SWIPE 60.0f       // how far it moves to the side for that
+#define SWIPE_SPEED 500.0f // per second; or how fast
 
 #define STRIP_SHAPE 2.5f  // height by width from which a single page is a strip to scroll
 #define USUAL_SHAPE 1.5f  // height by width of a page that has yet to load
@@ -67,6 +69,8 @@ static struct {
     bool turned;        // by this finger gesture
     uint64_t last_push;
     uint64_t last_move; // when the sheet was last scrolled
+    float swiped, drifted; // by the finger on the screen: to the side, up and down
+    bool gliding;       // after a flick
     int held;           // smooth scrolling: down (1) or up (-1) until the key is let go
 
     // From the last frame, for events.
@@ -181,8 +185,10 @@ static void move(float dt)
 {
     v.x = between(v.x, 0, v.limit_x);
     v.target_y = between(v.target_y, v.min_y, v.max_y);
-    float speed = settings_get()->smooth_scrolling ? SMOOTH_SPEED : SPEED;
+    float speed = v.gliding                            ? GLIDE
+                  : settings_get()->smooth_scrolling ? SMOOTH_SPEED : SPEED;
     v.y = ui_approach(v.y, v.target_y, speed, dt, 0.4f / v.scale);
+    v.gliding = v.gliding && v.y != v.target_y;
     v.y = between(v.y, v.min_y, v.max_y);
 }
 
@@ -736,6 +742,7 @@ static void turn(int step) // +1 or -1
 static void scroll(float amount)
 {
     uint64_t now = plat_now_ns();
+    v.gliding = false;
     if (!at_edge(amount)) {
         v.target_y = between(v.target_y + amount / v.scale, v.min_y, v.max_y);
         v.placed = true;
@@ -749,15 +756,9 @@ static void scroll(float amount)
     }
 }
 
-// The same for a finger on a touchpad.
+// The same for a finger, in logical units.
 static void scroll_smoothly(float amount)
 {
-    uint64_t now = plat_now_ns();
-    if (now - v.last_push > FINGER_PAUSE_NS) {
-        v.push = 0;
-        v.turned = false;
-    }
-    v.last_push = now;
     if (v.turned)
         return; // the rest of the gesture that turned the page
     if (!at_edge(amount)) {
@@ -771,6 +772,57 @@ static void scroll_smoothly(float amount)
         v.push = 0;
         v.turned = true;
         turn(amount > 0 ? 1 : -1);
+    }
+}
+
+// There is no telling when a finger is put on a touchpad.
+static void on_touchpad(float amount)
+{
+    uint64_t now = plat_now_ns();
+    if (now - v.last_push > FINGER_PAUSE_NS) {
+        v.push = 0;
+        v.turned = false;
+    }
+    v.last_push = now;
+    scroll_smoothly(amount);
+}
+
+// Turns the page if the finger has gone far enough to the side, or fast enough.
+static void swipe(float side, float up_or_down, float least)
+{
+    if (v.turned || v.limit_x > 0 || settings_get()->view == VIEW_STRIP ||
+        fabsf(side) < least || fabsf(side) < 1.5f * fabsf(up_or_down))
+        return;
+    v.turned = true;
+    turn((side > 0) != settings_get()->right_to_left ? 1 : -1);
+}
+
+static void on_touch(const Event *event)
+{
+    if (event->type == EVENT_TOUCH) {
+        ui.ignore_tap = v.gliding && fabsf(v.target_y - v.y) * v.scale > v.s;
+        if (v.gliding)
+            v.target_y = v.y;
+        v.gliding = v.turned = false;
+        v.push = v.swiped = v.drifted = 0;
+        v.held = 0;
+    } else if (event->type == EVENT_SCROLL) {
+        v.swiped += event->side;
+        v.drifted += event->amount;
+        if (v.scale > 0)
+            v.x = between(v.x + event->side * v.s / v.scale, 0, v.limit_x);
+        swipe(v.swiped, v.drifted, SWIPE);
+        // To the side is not a try to scroll past the edge.
+        if (v.limit_x > 0 || fabsf(v.drifted) > fabsf(v.swiped) || !at_edge(event->amount))
+            scroll_smoothly(event->amount);
+    } else if (event->type == EVENT_FLING) {
+        swipe(event->side, event->amount, SWIPE_SPEED);
+        if (!v.turned && v.placed && v.scale > 0 && event->amount != 0) {
+            v.target_y = between(v.y + event->amount / GLIDE * v.s / v.scale, v.min_y, v.max_y);
+            v.gliding = true;
+            v.jumped = v.jumped && event->amount < 0;
+            v.last_move = plat_now_ns();
+        }
     }
 }
 
@@ -877,6 +929,19 @@ static void drag(float x, float y)
     v.drag_y = y;
 }
 
+// As usual on touch screens: the sides turn the page, and the middle shows and hides the
+// title bar, because there is no pointer to do that.
+static void on_tap(float x, float y)
+{
+    int side = y < BAR * v.s ? 0 : x < v.window_w / 3 ? -1 : x > v.window_w * 2 / 3 ? 1 : 0;
+    if (side == 0)
+        v.bar = ui_seconds_from_now(v.bar_live ? FADE : 4);
+    else if (settings_get()->view == VIEW_STRIP)
+        scroll(v.window_h * 0.85f * (float)side);
+    else
+        turn(settings_get()->right_to_left ? -side : side);
+}
+
 static void on_click(float x)
 {
     if (settings_get()->view == VIEW_STRIP) {
@@ -906,6 +971,10 @@ void reader_view_event(const Event *event)
         else
             keep_bar(1.3f);
         break;
+    case EVENT_TOUCH:
+    case EVENT_FLING:
+        on_touch(event);
+        break;
     case EVENT_CLICK:
         // Clicks on the title bar are dealt with when drawing it.
         v.pressed = event->y >= BAR * v.s || !v.bar_live;
@@ -915,14 +984,16 @@ void reader_view_event(const Event *event)
         break;
     case EVENT_RELEASE:
         if (v.pressed && !v.dragged)
-            on_click(v.press_x);
+            event->touch ? on_tap(v.press_x, v.press_y) : on_click(v.press_x);
         v.pressed = false;
         break;
     case EVENT_SCROLL:
-        if (event->control)
+        if (event->touch)
+            on_touch(event);
+        else if (event->control)
             zoom(powf(1.2f, -event->amount / 120), ui.pointer_x, ui.pointer_y);
         else if (event->smooth)
-            scroll_smoothly(event->amount);
+            on_touchpad(event->amount);
         else
             scroll(event->amount * v.s);
         break;

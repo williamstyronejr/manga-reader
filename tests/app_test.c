@@ -20,10 +20,12 @@
 #include "../src/textbox.h"
 #include "../src/text.h"
 #include "../src/thread.h"
+#include "../src/touch.h"
 #include "../src/ui.h"
 #include "../src/zip.h"
 #include "pictures.h"
 
+#include <math.h>
 #include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2902,6 +2904,196 @@ static void test_smooth_scrolling(const char *root)
     app_stop();
 }
 
+static void send_event(Event event) { app_event(&event); }
+
+// Moves a finger by this much in 10 steps, with a frame after each. It then rests for a
+// while or not before it is lifted.
+static void drag_finger(float x, float y, float right, float down, bool rest)
+{
+    pass_time(1000000000); // not a double click
+    touch_down(send_event, 7, x, y, 1);
+    for (int i = 1; i <= 10; i++) {
+        draw();
+        touch_move(send_event, 7, x + right * (float)i / 10, y + down * (float)i / 10);
+        touch_move(send_event, 8, 0, 0); // another one, which does not count
+    }
+    draw();
+    if (rest)
+        pass_time(200000000);
+    touch_up(send_event, 7);
+}
+
+static void tap(float x, float y)
+{
+    pass_time(1000000000);
+    touch_down(send_event, 7, x, y, 1);
+    draw();
+    touch_move(send_event, 7, x + 3, y - 4); // no finger is that steady
+    draw();
+    touch_up(send_event, 7);
+    settle();
+}
+
+static void test_touch(const char *root)
+{
+    const int x = WIDTH / 2, y = HEIGHT / 2;
+    char books[100], name[16];
+    snprintf(books, sizeof books, "%s/touch", root);
+    for (int i = 1; i <= 40; i++) {
+        snprintf(name, sizeof name, "Chapter %d", i);
+        char folder[150];
+        snprintf(folder, sizeof folder, "%s/One/%s", books, name);
+        write_picture(folder, "1.bmp", RED);
+        write_picture(folder, "2.bmp", GREEN);
+        write_picture(folder, "3.bmp", BLUE);
+    }
+    app_start(books);
+    settle();
+    tap(100, 200);
+    Book *book = book_update();
+    CHECK(book->title && book->chapter_count == 40);
+
+    // The list follows the finger from where it is no longer a tap, and stays there.
+    CHECK(color_at(100, 200, RED)); // the cover, which moves along or not
+    tap(500, FIRST_ROW + 10);
+    CHECK(book->reading == 0);
+    press(KEY_BACK);
+    settle();
+    drag_finger(500, 600, 0, -300, true);
+    settle();
+    CHECK(book->reading < 0);
+    // 270: the first tenth was needed to tell. A row is 40 high.
+    int moved = 270;
+    tap(500, FIRST_ROW + 10);
+    int row = book->reading;
+    CHECK(row > 0 && row >= moved / 60 && row <= moved / 30);
+    press(KEY_BACK);
+    settle();
+    // A flick goes on by itself, and putting the finger down stops that. It opens nothing.
+    drag_finger(500, 600, 0, -300, false);
+    for (int i = 0; i < 5; i++) {
+        redraw = false;
+        draw();
+        CHECK(redraw);
+    }
+    pass_time(400000000);
+    tap(500, 400);
+    CHECK(book->reading < 0);
+    CHECK(frames_needed() <= 3);
+    tap(500, 400);
+    CHECK(book->reading > row);
+    press(KEY_BACK);
+    settle();
+
+    // Fingers do not hit the buttons that only show under the pointer, unless a long
+    // touch has made them visible.
+    drag_finger(500, 100, 0, 550, false);
+    drag_finger(500, 100, 0, 550, false);
+    settle();
+    CHECK(!book->chapters[2].progress.read);
+    const float button_x = 850, button_y = FIRST_ROW + 2 * 40 + 20;
+    pass_time(1000000000);
+    touch_down(send_event, 1, button_x, button_y, 1);
+    pass_time(700000000);
+    touch_up(send_event, 1);
+    settle();
+    CHECK(book->reading < 0 && !book->chapters[2].progress.read);
+    tap(button_x, button_y);
+    CHECK(book->reading < 0 && book->chapters[2].progress.read);
+    tap(button_x, button_y);
+    CHECK(book->reading == 2);
+
+    // Reading: the sides turn the page, by tapping or swiping.
+    press(KEY_1);
+    press(KEY_HOME);
+    settle();
+    CHECK(color_at(x, y, RED));
+    tap(WIDTH - 100, y);
+    CHECK(color_at(x, y, GREEN));
+    tap(100, y);
+    CHECK(color_at(x, y, RED));
+    drag_finger(600, y, -300, 40, true);
+    settle();
+    CHECK(color_at(x, y, GREEN)); // one page, however far
+    drag_finger(300, y, 300, 40, false);
+    settle();
+    CHECK(color_at(x, y, RED));
+    drag_finger(600, y, -40, 0, true); // not far enough
+    settle();
+    CHECK(color_at(x, y, RED));
+    touch_down(send_event, 1, 600, y, 1); // but fast
+    for (int i = 1; i <= 2; i++) {
+        draw();
+        touch_move(send_event, 1, 600 - 25 * (float)i, y);
+    }
+    touch_up(send_event, 1);
+    settle();
+    CHECK(color_at(x, y, GREEN));
+    press(KEY_D);
+    settle();
+    drag_finger(300, y, 300, 0, true);
+    settle();
+    CHECK(color_at(x, y, BLUE));
+    press(KEY_D);
+    // The title bar comes and goes with a tap in the middle.
+    tap(x, y);
+    pass_time(3000000000u);
+    CHECK(color_at(x, y, BLUE));
+    touch_down(send_event, 1, x, y, 1);
+    touch_up(send_event, 1);
+    draw();
+    draw();
+    cpu_render(&list, pixels, WIDTH);
+    CHECK(!color_at(180, 5, list.background));
+    touch_down(send_event, 1, x, y, 1);
+    touch_up(send_event, 1);
+    for (int i = 0; i < 60; i++)
+        draw();
+    cpu_render(&list, pixels, WIDTH);
+    CHECK(color_at(180, 5, list.background));
+
+    // The strip follows the finger, and a zoomed page does to all sides.
+    press(KEY_3);
+    press(KEY_HOME);
+    settle();
+    drag_finger(x, 600, 0, -400, true);
+    settle();
+    CHECK(page_top() == -360);
+    drag_finger(x, 600, 0, -200, false);
+    float before = page_top(), after_flick = before;
+    for (int i = 0; i < 10; i++) {
+        draw();
+        CHECK(page_top() < after_flick);
+        after_flick = page_top();
+    }
+    touch_down(send_event, 7, x, y, 1); // stops it, and does not count as a tap
+    touch_up(send_event, 7);
+    settle();
+    CHECK(fabsf(page_top() - after_flick) < 2);
+    press(KEY_1);
+    press(KEY_HOME);
+    settle();
+    for (int i = 0; i < 6; i++)
+        press(KEY_ZOOM_IN);
+    settle();
+    float top = page_top();
+    drag_finger(600, 500, -100, -100, true);
+    settle();
+    CHECK(page_top() == top - 90 && color_at(x, y, RED));
+    CHECK(book->reading == 2);
+    press(KEY_BACK);
+    settle();
+
+    // Taken away by the system: neither a tap nor a flick.
+    pass_time(1000000000);
+    touch_down(send_event, 1, 500, 400, 1);
+    touch_cancel(send_event);
+    touch_up(send_event, 1);
+    settle();
+    CHECK(book->reading < 0);
+    app_stop();
+}
+
 // Reads the folder of a manga again, while its cover has to stay on screen all the time.
 static Manga *reload(const char *title, uint32_t color)
 {
@@ -3696,6 +3888,7 @@ int main(void)
     test_memory(root);
     test_quiet(root);
     test_smooth_scrolling(root);
+    test_touch(root);
     test_covers(root);
     test_archives(root);
     test_titles(root);
