@@ -10,9 +10,10 @@
 #include "store.h"
 
 typedef struct {
-    char *name;  // of its folder; "" for pages directly in the folder of the manga
+    char *name;  // of its folder or file; "" for pages directly in the folder of the manga
     char *title; // to show
     char *path;  // NULL if it is not on disk, only on websites
+    bool archive; // it is a ZIP file, not a folder
     double number, volume; // below 0: it has none
     int pages;     // on disk; -1 until counted
     Progress progress;

@@ -79,7 +79,7 @@ static int compare_entries(const void *a, const void *b)
     return fs_natural_compare(((const FsEntry *)a)->name, ((const FsEntry *)b)->name);
 }
 
-static bool list_add(FsList *list, int *capacity, const char *name, bool is_dir)
+bool fs_list_add(FsList *list, int *capacity, const char *name, bool is_dir)
 {
     if (list->count == *capacity) {
         int next = *capacity ? *capacity * 2 : 64;
@@ -94,6 +94,12 @@ static bool list_add(FsList *list, int *capacity, const char *name, bool is_dir)
         return false;
     list->entries[list->count++] = (FsEntry){name_copy, is_dir};
     return true;
+}
+
+void fs_list_sort(FsList *list)
+{
+    if (list->count)
+        qsort(list->entries, (size_t)list->count, sizeof *list->entries, compare_entries);
 }
 
 void fs_list_free(FsList *list)
@@ -148,12 +154,11 @@ bool fs_list(const char *path, FsList *list)
             continue;
         char *name = narrow(data.cFileName);
         if (name)
-            list_add(list, &capacity, name, data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+            fs_list_add(list, &capacity, name, data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
         free(name);
     } while (FindNextFileW(find, &data));
     FindClose(find);
-    if (list->count)
-        qsort(list->entries, (size_t)list->count, sizeof *list->entries, compare_entries);
+    fs_list_sort(list);
     return true;
 }
 
@@ -257,12 +262,11 @@ bool fs_list(const char *path, FsList *list)
             struct stat info;
             is_dir = fstatat(dirfd(dir), e->d_name, &info, 0) == 0 && S_ISDIR(info.st_mode);
         }
-        if (!list_add(list, &capacity, e->d_name, is_dir))
+        if (!fs_list_add(list, &capacity, e->d_name, is_dir))
             break;
     }
     closedir(dir);
-    if (list->count)
-        qsort(list->entries, (size_t)list->count, sizeof *list->entries, compare_entries);
+    fs_list_sort(list);
     return true;
 }
 
@@ -315,6 +319,22 @@ static char *env_path(const char *variable)
 #define ENV_PATH(name) env_path(name)
 
 #endif
+
+FILE *fs_open(const char *path, uint64_t *size)
+{
+    uint64_t modified;
+    return fs_stat(path, size, &modified) && *size ? OPEN(path, "rb") : NULL;
+}
+
+bool fs_read_at(FILE *file, uint64_t offset, void *data, size_t size)
+{
+#ifdef _WIN32
+    bool found = offset <= INT64_MAX && _fseeki64(file, (int64_t)offset, SEEK_SET) == 0;
+#else
+    bool found = offset <= INT64_MAX && fseeko(file, (off_t)offset, SEEK_SET) == 0;
+#endif
+    return found && fread(data, 1, size, file) == size;
+}
 
 unsigned char *fs_read(const char *path, size_t limit, size_t *size)
 {

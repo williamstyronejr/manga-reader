@@ -11,8 +11,9 @@ enum { COVER_W = 384, COVER_H = 576 };
 uint64_t cover_id(const char *path);
 
 // COVER_W x COVER_H pixels (0x00RRGGBB, malloc'ed), or NULL. Remembers the result
-// in cache_dir (may be NULL) under the id of the file. Slow; safe to call from any thread.
-uint32_t *cover_load(const char *path, uint64_t id, const char *cache_dir);
+// in cache_dir (may be NULL) under the id of the file. If that is a ZIP file, `inside` is
+// the name of the picture in it, otherwise NULL. Slow; safe to call from any thread.
+uint32_t *cover_load(const char *path, const char *inside, uint64_t id, const char *cache_dir);
 
 // The same from a file in memory, in any size.
 uint32_t *cover_decode(const unsigned char *file, size_t size, int width, int height);

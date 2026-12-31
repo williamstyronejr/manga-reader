@@ -49,6 +49,7 @@ target_compile_options(webpdecoder PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/W0,-w>)
 set(app_sources
   src/app.c
   src/book.c
+  src/chapter.c
   src/cover.c
   src/detail_view.c
   src/download.c
@@ -75,6 +76,7 @@ set(app_sources
   src/textbox.c
   src/trash.c
   src/ui.c
+  src/zip.c
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
   src/main.c src/platform.c src/platform_glfw.c src/render_gl.c src/system_font.c

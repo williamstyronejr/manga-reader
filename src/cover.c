@@ -107,7 +107,7 @@ static uint32_t *pack(unsigned char *rgb, int count)
     return pixels;
 }
 
-uint32_t *cover_load(const char *path, uint64_t id, const char *cache_dir)
+uint32_t *cover_load(const char *path, const char *inside, uint64_t id, const char *cache_dir)
 {
     char *cached = cache_path(id, cache_dir);
     int w = 0, h = 0;
@@ -117,7 +117,9 @@ uint32_t *cover_load(const char *path, uint64_t id, const char *cache_dir)
         rgb = NULL;
     }
 
-    unsigned char *full = rgb ? NULL : picture_load(path, &w, &h);
+    unsigned char *full = rgb      ? NULL
+                          : inside ? picture_load_zipped(path, inside, &w, &h)
+                                   : picture_load(path, &w, &h);
     if (full) {
         rgb = malloc(COVER_W * COVER_H * 3);
         if (rgb) {

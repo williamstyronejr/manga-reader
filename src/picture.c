@@ -1,5 +1,6 @@
 #include "picture.h"
 #include "fs.h"
+#include "zip.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -124,11 +125,24 @@ unsigned char *picture_decode(const unsigned char *file, size_t size, int *width
     return size <= MAX_FILE ? load_other(file, size, width, height) : NULL;
 }
 
+// Frees the file, which may be NULL.
+static unsigned char *decode_file(unsigned char *file, size_t size, int *width, int *height)
+{
+    unsigned char *pixels = file ? picture_decode(file, size, width, height) : NULL;
+    free(file);
+    return pixels;
+}
+
 unsigned char *picture_load(const char *path, int *width, int *height)
 {
     size_t size = 0;
     unsigned char *file = fs_read(path, MAX_FILE, &size);
-    unsigned char *pixels = file ? picture_decode(file, size, width, height) : NULL;
-    free(file);
-    return pixels;
+    return decode_file(file, size, width, height);
+}
+
+unsigned char *picture_load_zipped(const char *path, const char *name, int *width, int *height)
+{
+    size_t size = 0;
+    unsigned char *file = zip_read(path, name, MAX_FILE, &size);
+    return decode_file(file, size, width, height);
 }
