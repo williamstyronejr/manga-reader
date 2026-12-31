@@ -1,4 +1,5 @@
 #include "store.h"
+#include "chapter.h"
 #include "fs.h"
 #include "platform.h"
 #include "thread.h"
@@ -103,6 +104,15 @@ static const char *const steps[] = {
     "CREATE INDEX chapter_choice ON chapter(choice) WHERE choice IS NOT NULL;"
     "CREATE INDEX chapter_origin ON chapter(origin) WHERE origin IS NOT NULL;"
     "CREATE INDEX download_offer ON download(offer);",
+
+    // What the site gave to tell whether it has more chapters now. And chapters that have come
+    // out since the user last looked at the manga: whether the user has been told, and has
+    // asked to download them.
+    "ALTER TABLE source ADD COLUMN mark TEXT;"
+    "CREATE TABLE news("
+    "  offer INTEGER PRIMARY KEY REFERENCES offer ON DELETE CASCADE,"
+    "  told INTEGER NOT NULL DEFAULT 0,"
+    "  asked INTEGER NOT NULL DEFAULT 0);",
 };
 enum { VERSION = sizeof steps / sizeof *steps };
 
@@ -122,17 +132,21 @@ typedef enum {
     REMOVED,
     LOAD_DOWNLOADS,
     LOAD_NAMES,
+    LOAD_NEWS,
+    TOLD_NEWS,
+    FORGET_NEWS,
 } JobKind;
 
 typedef struct Job {
     struct Job *next;
     JobKind kind;
-    int question; // see below; for LOAD and LOAD_NAMES
+    int question; // see below; for LOAD, LOAD_NAMES and LOAD_NEWS
     Progress progress;
     int64_t session;
     int64_t id;       // of a source or an offer
     NameKind names;   // for LOAD_NAMES
     bool only_known;  // for SYNC
+    bool news;        // for SYNC: take note of them; `chapter` is the usual language
     SiteManga *found; // for SYNC
     Pool *texts; // its strings
     char *chapter;    // or the language, or the title
@@ -158,6 +172,11 @@ static struct {
         bool answered;
         StoredNames names;
     } names[NAME_KINDS];
+    struct { // and for store_load_news
+        int question;
+        bool answered;
+        StoredNews news;
+    } news;
 } st = {.lock = MUTEX_INIT, .work = CONDITION_INIT};
 
 // ---------------------------------------------------------------- Memory
@@ -321,6 +340,9 @@ static sqlite3_stmt *execute(sqlite3 *db, const char *sql, const char *library, 
 // The one with the number ?9, or NULL if it has been removed since, or is 0.
 #define SOURCE "(SELECT id FROM source WHERE id = ?9)"
 #define OFFER "(SELECT id FROM offer WHERE id = ?9)"
+// Those of the manga.
+#define OFFERS "(SELECT offer.id FROM offer JOIN source ON source.id = offer.source" \
+               " WHERE source.manga = " MANGA ")"
 
 // For statements that run many times: ?1 and on are the texts, then comes the number.
 static bool repeat(sqlite3_stmt *s, int texts, const char *const *text, int64_t number)
@@ -390,23 +412,107 @@ static bool write_offers(sqlite3 *db, const SiteManga *found, int64_t source)
     return ok;
 }
 
+// The names of what the user has of a manga: chapters on disk, and those that were read.
+static FsList names_of_chapters(sqlite3 *db, const char *library, const Job *job)
+{
+    FsList names = {0}, folder;
+    int capacity = 0;
+    char *path = fs_join(st.library, job->manga);
+    if (path && fs_list(path, &folder)) {
+        for (int i = 0; i < folder.count; i++) {
+            const FsEntry *e = &folder.entries[i];
+            char *name = chapter_is_here(e) ? chapter_plain_name(e->name, !e->is_dir) : NULL;
+            if (name)
+                fs_list_add(&names, &capacity, name, true);
+            free(name);
+        }
+        fs_list_free(&folder);
+    }
+    free(path);
+    sqlite3_stmt *s = execute(db, "SELECT name FROM chapter WHERE read AND manga = " MANGA,
+                              library, job);
+    for (bool more = s != NULL; more; more = sqlite3_step(s) == SQLITE_ROW)
+        fs_list_add(&names, &capacity, (const char *)sqlite3_column_text(s, 0), true);
+    sqlite3_finalize(s);
+    return names;
+}
+
+// Takes note of the chapters that are new to this source and to all others. `before` is the
+// last offer that was there before.
+static bool write_news(sqlite3 *db, const char *library, const Job *job, int64_t source,
+                       int64_t before)
+{
+    sqlite3_stmt *find, *add = NULL;
+    // Of several offers for the same chapter, only the first.
+    bool ok = sqlite3_prepare_v2(
+                  db, "SELECT new.id, coalesce(new.number, -1), coalesce(new.volume, -1), new.title"
+                      " FROM offer AS new JOIN source ON source.id = new.source"
+                      " JOIN manga ON manga.id = source.manga"
+                      " WHERE new.source = ?1 AND new.id > ?2"
+                      " AND new.language = coalesce(manga.language, ?3)"
+                      " AND NOT EXISTS (SELECT 1 FROM offer AS old"
+                      " WHERE old.source IN (SELECT id FROM source WHERE manga = manga.id)"
+                      " AND old.id < new.id AND old.language = new.language"
+                      " AND old.number IS new.number"
+                      " AND CASE WHEN new.number IS NULL THEN old.title = new.title"
+                      " ELSE old.volume IS new.volume END)",
+                  -1, &find, NULL) == SQLITE_OK &&
+              sqlite3_prepare_v2(db, "INSERT INTO news(offer) VALUES(?1) ON CONFLICT DO NOTHING",
+                                 -1, &add, NULL) == SQLITE_OK;
+    if (ok) {
+        sqlite3_bind_int64(find, 1, source);
+        sqlite3_bind_int64(find, 2, before);
+        sqlite3_bind_text(find, 3, job->chapter, -1, SQLITE_STATIC);
+    }
+    FsList names = {0};
+    bool listed = false; // not before it is needed
+    while (ok && sqlite3_step(find) == SQLITE_ROW) {
+        Offer offer = {.number = sqlite3_column_double(find, 1),
+                       .volume = sqlite3_column_double(find, 2),
+                       .title = (const char *)sqlite3_column_text(find, 3)};
+        if (!listed)
+            names = names_of_chapters(db, library, job);
+        listed = true;
+        bool has = !offer.title;
+        for (int i = 0; i < names.count && !has; i++)
+            has = offer_is_called(&offer, names.entries[i].name);
+        ok = has || repeat(add, 0, NULL, sqlite3_column_int64(find, 0));
+    }
+    fs_list_free(&names);
+    sqlite3_finalize(find);
+    sqlite3_finalize(add);
+    return ok;
+}
+
+static int64_t last_offer(sqlite3 *db)
+{
+    sqlite3_stmt *s;
+    int64_t last = 0;
+    if (sqlite3_prepare_v2(db, "SELECT max(id) FROM offer", -1, &s, NULL) == SQLITE_OK &&
+        sqlite3_step(s) == SQLITE_ROW)
+        last = sqlite3_column_int64(s, 0);
+    sqlite3_finalize(s);
+    return last;
+}
+
 static bool write_source(sqlite3 *db, const char *library, const Job *job)
 {
     const SiteManga *found = job->found;
     const char *const texts[] = {library, job->manga, found->site, found->url};
     const char *sql = job->only_known
-                          ? "UPDATE source SET site = ?3, synced = ?5"
+                          ? "UPDATE source SET site = ?3, synced = ?5, mark = ?6"
                             " WHERE manga = " MANGA " AND url = ?4 RETURNING id"
-                          : "INSERT INTO source(manga, site, url, synced)"
-                            " VALUES(" MANGA ", ?3, ?4, ?5) ON CONFLICT(manga, url)"
-                            " DO UPDATE SET site = excluded.site, synced = excluded.synced"
-                            " RETURNING id";
+                          : "INSERT INTO source(manga, site, url, synced, mark)"
+                            " VALUES(" MANGA ", ?3, ?4, ?5, ?6) ON CONFLICT(manga, url)"
+                            " DO UPDATE SET site = excluded.site, synced = excluded.synced,"
+                            " mark = excluded.mark RETURNING id";
     sqlite3_stmt *add;
     if (sqlite3_prepare_v2(db, sql, -1, &add, NULL) != SQLITE_OK)
         return false;
     for (int i = 0; i < 4; i++)
         sqlite3_bind_text(add, i + 1, texts[i], -1, SQLITE_STATIC);
     sqlite3_bind_int64(add, 5, store_now());
+    sqlite3_bind_text(add, 6, found->mark, -1, SQLITE_STATIC); // or NULL
     int result = sqlite3_step(add);
     int64_t source = result == SQLITE_ROW ? sqlite3_column_int64(add, 0) : 0;
     sqlite3_finalize(add);
@@ -419,8 +525,10 @@ static bool write_source(sqlite3 *db, const char *library, const Job *job)
                                     "DELETE FROM source_tag WHERE source = %lld;"
                                     "DELETE FROM title WHERE source = %lld",
              (long long)source, (long long)source, (long long)source);
+    int64_t before = job->news ? last_offer(db) : 0;
     return source && run(db, forget) && write_tags(db, found, source) &&
-           write_titles(db, found, source) && write_offers(db, found, source);
+           write_titles(db, found, source) && write_offers(db, found, source) &&
+           (!job->news || write_news(db, library, job, source, before));
 }
 
 static void write_job(sqlite3 *db, const char *library, const Job *job)
@@ -439,6 +547,7 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
     case LOAD:
     case LOAD_DOWNLOADS:
     case LOAD_NAMES:
+    case LOAD_NEWS:
         break;
     case MARK:
         // Keeps the time: marking is not reading.
@@ -489,6 +598,7 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
         execute(db, "INSERT OR REPLACE INTO download(manga, chapter, offer)"
                     " SELECT " MANGA ", ?3, id FROM offer WHERE id = ?9",
                 library, job);
+        execute(db, "UPDATE news SET asked = 1 WHERE offer = ?9", library, job);
         break;
     case REMOVE_DOWNLOAD:
         execute(db, "DELETE FROM download WHERE manga = " MANGA " AND (?3 = '' OR chapter = ?3)",
@@ -496,6 +606,14 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
         break;
     case REMOVED:
         execute(db, "UPDATE manga SET deleted = 1 WHERE id = " MANGA, library, job);
+        execute(db, "DELETE FROM news WHERE offer IN " OFFERS, library, job);
+        break;
+    case TOLD_NEWS:
+        execute(db, "UPDATE news SET told = 1 WHERE offer <= ?9 AND offer IN " OFFERS, library,
+                job);
+        break;
+    case FORGET_NEWS:
+        execute(db, "DELETE FROM news WHERE offer <= ?9 AND offer IN " OFFERS, library, job);
         break;
     case SYNC:
         ok = write_source(db, library, job); // all of it or nothing
@@ -752,7 +870,7 @@ static StoredNames read_names(sqlite3 *db, const char *library, const Job *job)
 {
     StoredNames names = {0};
     run(db, "BEGIN"); // so that all of it is from the same moment
-    sqlite3_stmt *s = execute(db, job->names == ALL_TAGS ?
+    sqlite3_stmt *s = job->names == ALL_LINKS ? NULL : execute(db, job->names == ALL_TAGS ?
         "SELECT DISTINCT manga.name, tag.name FROM source_tag"
         " JOIN tag ON tag.id = source_tag.tag JOIN source ON source.id = source_tag.source"
         " JOIN manga ON manga.id = source.manga JOIN library ON library.id = manga.library"
@@ -773,8 +891,8 @@ static StoredNames read_names(sqlite3 *db, const char *library, const Job *job)
         names.titles[names.title_count++] = title;
     }
     sqlite3_finalize(s);
-    s = job->names != ALL_NAMES ? NULL : execute(db,
-        "SELECT manga.name, source.site, source.url FROM source"
+    s = job->names != ALL_NAMES && job->names != ALL_LINKS ? NULL : execute(db,
+        "SELECT manga.name, source.site, source.url, source.mark FROM source"
         " JOIN manga ON manga.id = source.manga JOIN library ON library.id = manga.library"
         " WHERE library.path = ?1 ORDER BY manga.deleted, source.id", library, job);
     for (bool more = s != NULL;
@@ -782,14 +900,57 @@ static StoredNames read_names(sqlite3 *db, const char *library, const Job *job)
          more = sqlite3_step(s) == SQLITE_ROW) {
         StoredLink link = {pool_text(&names.texts, (const char *)sqlite3_column_text(s, 0)),
                            pool_text(&names.texts, (const char *)sqlite3_column_text(s, 1)),
-                           pool_text(&names.texts, (const char *)sqlite3_column_text(s, 2))};
-        if (!link.manga || !link.site || !link.url)
+                           pool_text(&names.texts, (const char *)sqlite3_column_text(s, 2)), NULL};
+        const char *mark = (const char *)sqlite3_column_text(s, 3);
+        if (!link.manga || !link.site || !link.url ||
+            (mark && !(link.mark = pool_text(&names.texts, mark))))
             break;
         names.links[names.link_count++] = link;
     }
     sqlite3_finalize(s);
     run(db, "COMMIT");
     return names;
+}
+
+static StoredNews read_news(sqlite3 *db, const char *library, const Job *job)
+{
+    StoredNews news = {0};
+    // Without a number they come last, as in the list of chapters.
+    sqlite3_stmt *s = execute(db,
+        "SELECT manga.name, source.site, offer.url, offer.title, coalesce(offer.number, -1),"
+        " coalesce(offer.volume, -1), offer.id, news.told, news.asked FROM news"
+        " JOIN offer ON offer.id = news.offer JOIN source ON source.id = offer.source"
+        " JOIN manga ON manga.id = source.manga JOIN library ON library.id = manga.library"
+        " WHERE library.path = ?1 AND NOT manga.deleted AND offer.listed"
+        " ORDER BY manga.name, offer.number IS NULL, offer.volume, offer.number, offer.id",
+        library, job);
+    for (bool more = s != NULL; more && array_grow(&news.items, news.count, sizeof *news.items);
+         more = sqlite3_step(s) == SQLITE_ROW) {
+        const char *texts[4];
+        bool ok = true;
+        for (int i = 0; i < 4; i++) {
+            const char *text = (const char *)sqlite3_column_text(s, i);
+            ok = (texts[i] = pool_text(&news.texts, text ? text : "")) != NULL && ok;
+        }
+        if (!ok)
+            break;
+        Offer offer = {.title = texts[3], .number = sqlite3_column_double(s, 4),
+                       .volume = sqlite3_column_double(s, 5)};
+        char *folder = offer_folder(&offer), *title = offer_title(&offer);
+        StoredChapterNews item = {
+            .manga = texts[0], .site = texts[1], .url = texts[2],
+            .chapter = folder ? pool_text(&news.texts, folder) : NULL,
+            .title = title ? pool_text(&news.texts, title) : NULL,
+            .offer = sqlite3_column_int64(s, 6), .told = sqlite3_column_int(s, 7) != 0,
+            .asked = sqlite3_column_int(s, 8) != 0};
+        free(folder);
+        free(title);
+        if (!item.chapter || !item.title)
+            break;
+        news.items[news.count++] = item;
+    }
+    sqlite3_finalize(s);
+    return news;
 }
 
 // Returns false if another window looks after the downloads of this library.
@@ -854,10 +1015,13 @@ THREAD_FUNCTION(database)
 
         StoredManga manga = {0};
         StoredNames names = {0};
+        StoredNews news = {0};
         if (db && job->kind == LOAD)
             manga = read_manga(db, library, job);
         else if (db && job->kind == LOAD_NAMES)
             names = read_names(db, library, job);
+        else if (db && job->kind == LOAD_NEWS)
+            news = read_news(db, library, job);
         else if (db && job->kind == LOAD_DOWNLOADS)
             tries = TRIES; // once there is nothing else to do
         else if (db)
@@ -877,9 +1041,16 @@ THREAD_FUNCTION(database)
             mutex_unlock(&st.lock);
             plat_wake();
             mutex_lock(&st.lock);
+        } else if (job->kind == LOAD_NEWS && job->question == st.news.question) {
+            st.news.news = news;
+            st.news.answered = true;
+            mutex_unlock(&st.lock);
+            plat_wake();
+            mutex_lock(&st.lock);
         } else {
             store_free(&manga);
             store_free_names(&names);
+            store_free_news(&news);
         }
         free_job(job);
     }
@@ -917,6 +1088,12 @@ static void discard_names(NameKind kind) // with the lock held
     st.names[kind].answered = false;
 }
 
+static void discard_news(void) // with the lock held
+{
+    store_free_news(&st.news.news);
+    st.news.answered = false;
+}
+
 void store_stop(void)
 {
     if (st.running) {
@@ -936,6 +1113,7 @@ void store_stop(void)
     discard_answer();
     for (int i = 0; i < NAME_KINDS; i++)
         discard_names((NameKind)i);
+    discard_news();
     store_free_downloads(&st.downloads);
     free(st.library);
     st.library = NULL;
@@ -1168,6 +1346,53 @@ void store_free_names(StoredNames *names)
     *names = (StoredNames){0};
 }
 
+void store_load_news(void)
+{
+    Job *job = new_job(LOAD_NEWS, "", "");
+    mutex_lock(&st.lock);
+    discard_news();
+    st.news.question++;
+    if (job)
+        job->question = st.news.question;
+    mutex_unlock(&st.lock);
+    add_job(job);
+    if (!job || !st.running) { // nobody else will answer
+        mutex_lock(&st.lock);
+        st.news.answered = true;
+        mutex_unlock(&st.lock);
+    }
+}
+
+bool store_take_news(StoredNews *news)
+{
+    mutex_lock(&st.lock);
+    bool answered = st.news.answered;
+    if (answered) {
+        *news = st.news.news;
+        st.news.news = (StoredNews){0};
+        st.news.answered = false;
+    }
+    mutex_unlock(&st.lock);
+    return answered;
+}
+
+void store_free_news(StoredNews *news)
+{
+    free(news->items);
+    pool_free(news->texts);
+    *news = (StoredNews){0};
+}
+
+void store_told_news(const char *manga, int64_t offer)
+{
+    add_choice(TOLD_NEWS, manga, "", offer);
+}
+
+void store_forget_news(const char *manga, int64_t offer)
+{
+    add_choice(FORGET_NEWS, manga, "", offer);
+}
+
 // Copies all of it, because the thread gets to it later.
 static bool copy_site(Job *job, const SiteManga *from)
 {
@@ -1178,8 +1403,9 @@ static bool copy_site(Job *job, const SiteManga *from)
     SiteChapter *chapters = calloc((size_t)from->chapter_count + 1, sizeof *chapters);
     SiteTitle *titles = calloc((size_t)from->title_count + 1, sizeof *titles);
     *to = (SiteManga){pool_text(&job->texts, from->site), pool_text(&job->texts, from->url), tags,
-                      from->tag_count, chapters, from->chapter_count, titles, from->title_count};
-    bool ok = to->site && to->url && tags && chapters && titles;
+                      from->tag_count, chapters, from->chapter_count, titles, from->title_count,
+                      from->mark ? pool_text(&job->texts, from->mark) : NULL};
+    bool ok = to->site && to->url && tags && chapters && titles && (to->mark || !from->mark);
     for (int i = 0; ok && i < from->title_count; i++) {
         titles[i] = (SiteTitle){pool_text(&job->texts, from->titles[i].name),
                                 pool_text(&job->texts, from->titles[i].language)};
@@ -1197,16 +1423,29 @@ static bool copy_site(Job *job, const SiteManga *from)
     return ok;
 }
 
-void store_sync(const char *manga, const SiteManga *found, bool only_known)
+static void add_sync(const char *manga, const SiteManga *found, bool only_known, bool news,
+                     const char *language)
 {
-    Job *job = new_job(SYNC, manga, "");
-    if (job)
+    Job *job = new_job(SYNC, manga, language);
+    if (job) {
         job->only_known = only_known;
+        job->news = news;
+    }
     if (job && !copy_site(job, found)) {
         free_job(job);
         job = NULL;
     }
     add_job(job);
+}
+
+void store_sync(const char *manga, const SiteManga *found, bool only_known)
+{
+    add_sync(manga, found, only_known, false, "");
+}
+
+void store_sync_news(const char *manga, const SiteManga *found, const char *language)
+{
+    add_sync(manga, found, true, true, language);
 }
 
 int64_t store_now(void)

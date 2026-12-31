@@ -255,7 +255,8 @@ static const char *read_manga(const Json *data, const char *id, const char *lang
         ((const char **)manga->tags)[manga->tag_count++] = name;
     }
     found->cover = cover_url(texts, data, id, 512);
-    return found->title && found->manga.url ? NULL : out_of_memory;
+    found->manga.mark = pool_text(texts, json_text(json_get(a, "latestUploadedChapter")));
+    return found->title && found->manga.url && found->manga.mark ? NULL : out_of_memory;
 }
 
 static const char *find_manga(Session *session, const char *link, const char *language,
@@ -276,6 +277,52 @@ static const char *find_manga(Session *session, const char *link, const char *la
         json_get(json_get(data, "attributes"), "chapterNumbersResetOnNewVolume"));
     json_answer_free(&answer);
     return error ? error : find_chapters(session, id, restarts, found);
+}
+
+// One request for all of them. The last chapter is in any language, so many that differ turn
+// out to have nothing new for the user.
+static const char *find_marks(Session *session, const char *const *links, int count,
+                              const char **marks, Pool **texts)
+{
+    enum { ROOM = 200 + MAX_MARKS * (ID + 16) };
+    char ids[MAX_MARKS][ID + 1], url[ROOM];
+    // Without the ratings, the site leaves some out.
+    int used = snprintf(url, sizeof url,
+                        API "/manga?limit=%d&contentRating%%5B%%5D=safe"
+                            "&contentRating%%5B%%5D=suggestive&contentRating%%5B%%5D=erotica"
+                            "&contentRating%%5B%%5D=pornographic", MAX_MARKS);
+    bool any = false;
+    for (int i = 0; i < count && i < MAX_MARKS; i++) {
+        if (!read_link(links[i], manga_links, ids[i])) {
+            ids[i][0] = 0;
+            continue;
+        }
+        used += snprintf(url + used, sizeof url - (size_t)used, "&ids%%5B%%5D=%s", ids[i]);
+        any = true;
+    }
+    if (!any)
+        return NULL; // without ids it would be about all manga there are
+    JsonAnswer answer;
+    const char *error = session_json(session, &api_pace, url, &answer);
+    if (error)
+        return error;
+    const Json *data = json_get(answer.doc.root, "data");
+    if (!data)
+        error = "The site gave an answer that makes no sense";
+    for (const Json *item = data ? data->first : NULL; !error && item; item = item->next) {
+        char id[ID + 1];
+        if (!read_id(json_text(json_get(item, "id")), id))
+            continue;
+        const char *mark = pool_text(texts, json_text(json_get(json_get(item, "attributes"),
+                                                               "latestUploadedChapter")));
+        if (!mark)
+            error = out_of_memory;
+        for (int i = 0; i < count && i < MAX_MARKS; i++)
+            if (strcmp(ids[i], id) == 0)
+                marks[i] = mark;
+    }
+    json_answer_free(&answer);
+    return error;
 }
 
 // A title to show next to the main one, where that is not what the user has typed or
@@ -448,5 +495,6 @@ const Extractor mangadex = {
     .find_manga = find_manga,
     .find_pages = find_pages,
     .search = search,
+    .find_marks = find_marks,
     .report = report,
 };

@@ -36,6 +36,9 @@ double chapter_volume(const char *name); // the same for the volume
 char *offer_folder(const Offer *offer); // what to call the folder of that chapter
 char *offer_title(const Offer *offer);  // what to show
 
+// Whether a folder or file with this name, without ".cbz", is that chapter.
+bool offer_is_called(const Offer *offer, const char *name);
+
 bool offer_same_chapter(const Offer *a, const Offer *b);
 
 // Collects the offers in one language, the same chapters next to each other. Of

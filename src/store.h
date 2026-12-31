@@ -97,12 +97,17 @@ typedef struct {
     int chapter_count;
     const SiteTitle *titles; // all that it is known by, the main one first
     int title_count;
+    const char *mark; // another text whenever there are more chapters; NULL: not known
 } SiteManga;
 
 // Replaces what was known from this source. Do not call it after a failed or
 // incomplete download: chapters that are missing count as gone. With `only_known` it never
 // adds a source: the user may have removed it since the site was asked.
 void store_sync(const char *manga, const SiteManga *found, bool only_known);
+// The same with `only_known`, for when nobody is looking: chapters that no source had before,
+// and that the user neither has on disk nor has read, become news. Only those in the language
+// of the manga; `language` is for manga that have none of their own.
+void store_sync_news(const char *manga, const SiteManga *found, const char *language);
 // Forgets a source with all that came from it, also the title to show if no other source
 // has that. Progress and what is on disk stay.
 void store_remove_source(const char *manga, int64_t source);
@@ -134,12 +139,38 @@ void store_load_downloads(void);
 bool store_take_downloads(StoredDownloads *downloads); // free it with store_free_downloads
 void store_free_downloads(StoredDownloads *downloads);
 
+// A chapter that has come out, until the user looks at the manga.
+typedef struct {
+    const char *manga;
+    const char *chapter; // the name of the folder it will get
+    const char *title;   // to show
+    const char *site, *url;
+    int64_t offer;
+    bool told;  // the user has been told
+    bool asked; // to download it
+} StoredChapterNews;
+
+typedef struct {
+    StoredChapterNews *items; // sorted by manga with strcmp, then in the order to read them in
+    int count;
+    Pool *texts;
+} StoredNews;
+
+// As with store_load, there always is an answer, and only the latest question counts.
+void store_load_news(void);
+bool store_take_news(StoredNews *news); // free it with store_free_news
+void store_free_news(StoredNews *news);
+// About all news of this manga up to this offer: the user has been told, or has looked.
+void store_told_news(const char *manga, int64_t offer);
+void store_forget_news(const char *manga, int64_t offer);
+
 typedef struct {
     const char *manga, *title;
 } StoredTitle;
 
 typedef struct {
     const char *manga, *site, *url;
+    const char *mark; // see SiteManga; NULL if there was none the last time
 } StoredLink;
 
 typedef enum {
@@ -151,6 +182,8 @@ typedef enum {
     // Not names but tags, in the place of the titles: every manga with each of its tags,
     // sorted by manga with strcmp. Also of manga that are gone.
     ALL_TAGS,
+    // Only the links.
+    ALL_LINKS,
     NAME_KINDS
 } NameKind;
 

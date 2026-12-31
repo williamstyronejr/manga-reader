@@ -75,6 +75,9 @@ typedef struct {
     bool cpu_only;                 // never use the GPU
     void (*draw)(DrawList *list);  // called only when the window needs a new frame
     void (*event)(const Event *event); // causes a new frame
+    // Optional, called on plat_wake and when the time of plat_redraw_at has come. Also while
+    // the window is hidden, when some systems let nobody draw.
+    void (*work)(void);
     // Optional, called after each frame goes to the OS. The first frames may be
     // drawn by the CPU while the GPU loads; settled means that is over.
     void (*presented)(bool gpu, bool settled);
@@ -99,5 +102,11 @@ void plat_text_input(bool on);
 void plat_wake(void);
 
 uint64_t plat_now_ns(void); // monotonic; usable before plat_run()
+// The same, but it also goes on while the computer sleeps. Not for plat_redraw_at.
+uint64_t plat_elapsed_ns(void);
+
+// A message of the system, which shows up on top of other programs. For news while the user
+// may be elsewhere; there is none on Windows yet.
+void plat_notify(const char *title, const char *text);
 
 #endif

@@ -128,6 +128,7 @@ set(app_sources
   src/library.c
   src/library_view.c
   src/names.c
+  src/news.c
   src/offer.c
   src/picture.c
   src/pool.c
@@ -149,6 +150,7 @@ set(app_sources
   src/touch.c
   src/trash.c
   src/ui.c
+  src/updates.c
   src/zip.c
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
@@ -260,8 +262,10 @@ endif()
 
 option(MANGA_EXPERIMENTS "Build the prototypes in experiments/" OFF)
 if(MANGA_EXPERIMENTS)
-  add_executable(demo_sources experiments/demo_sources.c src/fs.c src/offer.c src/pool.c src/store.c)
-  target_link_libraries(demo_sources PRIVATE Threads::Threads sqlite3)
+  add_executable(demo_sources experiments/demo_sources.c src/chapter.c src/fs.c src/offer.c
+    src/picture.c src/pool.c src/store.c src/zip.c)
+  target_include_directories(demo_sources SYSTEM PRIVATE third_party/stb)
+  target_link_libraries(demo_sources PRIVATE Threads::Threads sqlite3 webpdecoder jpegdecoder)
   if(UNIX)
     target_link_libraries(demo_sources PRIVATE m)
   endif()

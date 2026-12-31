@@ -5,7 +5,11 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#include <spawn.h>
+#include <string.h>
+#include <sys/wait.h>
 #include <time.h>
+extern char **environ;
 #endif
 
 Platform plat;
@@ -30,6 +34,58 @@ uint64_t plat_now_ns(void)
     return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
 #endif
 }
+
+uint64_t plat_elapsed_ns(void)
+{
+#ifdef __linux__ // elsewhere the usual clock does that
+    struct timespec ts;
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) == 0)
+        return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+#endif
+    return plat_now_ns();
+}
+
+#ifdef _WIN32
+void plat_notify(const char *title, const char *text)
+{
+    (void)title, (void)text;
+}
+#else
+// By a program that comes with the system, or with most desktops. Without it nothing happens.
+// There is no shell in between that could take a title for a command.
+void plat_notify(const char *title, const char *text)
+{
+    static pid_t last;
+    if (last > 0 && waitpid(last, NULL, WNOHANG) == 0)
+        return; // the one before is stuck
+    last = 0;
+#ifdef __APPLE__
+    const char *const command[] = {
+        "osascript", "-e", "on run argv", "-e",
+        "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
+        title, text, NULL};
+#else
+    char safe[1200]; // the text may have markup
+    size_t used = 0;
+    for (; *text && used < sizeof safe - 6; text++) {
+        if (used > sizeof safe - 10 && (*text & 0xC0) != 0x80)
+            break; // the next letter may not fit as a whole
+        const char *as = *text == '&'   ? "&amp;"
+                         : *text == '<' ? "&lt;"
+                         : *text == '>' ? "&gt;" : NULL;
+        if (as)
+            used += strlen(strcpy(safe + used, as));
+        else
+            safe[used++] = *text;
+    }
+    safe[used] = 0;
+    const char *const command[] = {"notify-send", "--app-name=Manga Reader", "--", title, safe,
+                                   NULL};
+#endif
+    if (posix_spawnp(&last, command[0], NULL, NULL, (char *const *)command, environ) != 0)
+        last = 0;
+}
+#endif
 
 void plat_request_redraw(void)
 {
@@ -70,13 +126,18 @@ void plat_set_poke(void (*poke)(void))
 void plat_check_wake(void)
 {
     mutex_lock(&wake.lock);
-    plat.dirty = plat.dirty || wake.pending;
+    bool news = wake.pending;
     wake.pending = false;
     mutex_unlock(&wake.lock);
     if (plat.redraw_at && plat_now_ns() >= plat.redraw_at) {
-        plat.dirty = true;
+        news = true;
         plat.redraw_at = 0;
     }
+    if (!news)
+        return;
+    plat.dirty = true;
+    if (plat.app->work)
+        plat.app->work();
 }
 
 void plat_event(Event event)

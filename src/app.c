@@ -7,6 +7,7 @@
 #include "library.h"
 #include "library_view.h"
 #include "names.h"
+#include "news.h"
 #include "reader_view.h"
 #include "remove.h"
 #include "search.h"
@@ -20,6 +21,7 @@
 #include "text.h"
 #include "trash.h"
 #include "ui.h"
+#include "updates.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +52,8 @@ static bool open_added;   // open the next manga that gets added
 static int frames;        // drawn so far, up to 3
 static char *folder;      // of the library
 static bool pretend;      // see app_pretend
+static UpdatesInfo checked; // the last check, if...
+static bool telling;      // ...the user has yet to be told what has come of it
 
 // Manga that sites have been asked about, in the order the answers came. Before one gets a
 // folder, it has to be clear that it is not in the library already.
@@ -77,9 +81,18 @@ static void show(const Screen *next)
     plat_request_redraw();
 }
 
+// The user has looked at the manga, and at what is new in it.
+static void close_book(void)
+{
+    const char *title = book_update()->title;
+    if (title)
+        news_seen(title);
+    book_close();
+}
+
 void app_show_library(void)
 {
-    book_close();
+    close_book();
     show(&library_screen);
 }
 
@@ -91,7 +104,11 @@ void app_show_manga(const char *title)
     }
     if (title) {
         manga_from = screen == &search_screen || screen == &tag_screen ? screen : &library_screen;
-        book_open(library_path(), title);
+        const char *before = book_update()->title;
+        if (before)
+            news_seen(before);
+        news_seen(title);
+        book_open(library_path(), title); // the title may belong to the book before
         detail_view_reset();
     } else {
         book_read(-1);
@@ -120,7 +137,7 @@ void app_show_settings(void)
 
 void app_show_tags(void)
 {
-    book_close();
+    close_book();
     tags_want();
     show(&tags_screen);
 }
@@ -128,7 +145,7 @@ void app_show_tags(void)
 void app_show_tag(const char *tag)
 {
     library_view_set_tag(tag);
-    book_close(); // the text may have been from there
+    close_book(); // the text may have been from there
     tags_want();
     show(&tag_screen);
 }
@@ -139,7 +156,7 @@ void app_leave_manga(void)
         app_show_library();
         return;
     }
-    book_close();
+    close_book();
     if (manga_from == &tag_screen)
         show(&tag_screen);
     else
@@ -219,6 +236,59 @@ void app_refresh(void)
         ui_say("Looking for new chapters...", true);
 }
 
+void app_check(void)
+{
+    if (updates_check())
+        ui_say("Looking for new chapters...", true);
+}
+
+// Checks all manga for new chapters when it is time to, and tells about those. Not while
+// drawing.
+static void follow_updates(void)
+{
+    if (frames < 2)
+        return; // the database has yet to be opened
+    Update update;
+    while (updates_take(&update)) {
+        if (library_find(update.manga) && !remove_is_going(update.manga, NULL)) {
+            store_sync_news(update.manga, &update.found.manga, settings_get()->language);
+            const char *open = book_update()->title;
+            if (open && strcmp(open, update.manga) == 0)
+                book_reload();
+        }
+        updates_free(&update);
+    }
+    UpdatesInfo info;
+    UpdatesEvent event = updates_run(!settings_get()->no_updates && !pretend, &info);
+    if (event == UPDATES_BEGUN && info.by_user)
+        ui_say("Looking for new chapters...", true);
+    if (event == UPDATES_OVER) {
+        checked = info;
+        telling = true;
+        names_changed();
+        tags_changed();
+        news_load();
+    }
+    if (!news_update())
+        return;
+    if (settings_get()->fetch_new && !pretend)
+        news_download();
+    // When the app has just been opened, the user is there to see it.
+    news_announce(telling && !checked.first && !checked.by_user);
+    if (telling && checked.by_user) {
+        char text[160];
+        snprintf(text, sizeof text, "%s: %s", checked.error ? checked.site : "",
+                 checked.error ? checked.error : "");
+        ui_say(checked.error ? text : news_waiting() ? "" : "No new chapters", false);
+    }
+    telling = false;
+}
+
+void app_work(void)
+{
+    follow_updates();
+}
+
 void app_set_title(const char *title)
 {
     store_set_title(book_update()->title, title);
@@ -247,6 +317,7 @@ void app_remove_source(int source)
     store_load_names(CHOSEN_NAMES); // the title may have been from there
     names_changed();
     tags_changed();
+    news_load(); // some may have been from there
     book_reload();
 }
 
@@ -483,6 +554,7 @@ static void after_removal(const Removal *removal)
         download_forget(manga); // what has failed in the meantime
         library_remove(manga);
         names_changed();
+        news_load();
         return;
     }
     const Book *book = book_update();
@@ -516,11 +588,13 @@ static void open_library(char *path) // which is ours from now on
     store_start(folder);
     download_start(folder);
     remove_start(folder);
+    updates_start();
 }
 
 static void load_stored(void)
 {
     store_load_names(CHOSEN_NAMES);
+    news_load();
     if (!pretend)
         store_load_downloads();
 }
@@ -528,6 +602,8 @@ static void load_stored(void)
 // Saves everything.
 static void close_library(void)
 {
+    updates_stop();
+    telling = false;
     download_stop();
     DownloadResult result;
     while (download_take(&result)) {
@@ -547,6 +623,7 @@ static void close_library(void)
     take_removals(false);
     book_stop();
     names_stop();
+    news_stop();
     tags_stop();
     store_stop();
     library_stop();
@@ -605,7 +682,7 @@ static void go_to(SidebarItem item)
     if (item == current_item() && screen != &detail_screen && screen != &tag_screen &&
         !(screen == &search_screen && search_view_is_for_open_manga()))
         return; // already there
-    book_close();
+    close_book();
     if (item == SIDE_LIBRARY)
         app_show_library();
     else if (item == SIDE_SEARCH)
@@ -649,6 +726,24 @@ static void draw_screen(DrawList *list, float dt)
         go_to((SidebarItem)item);
 }
 
+static void draw_news(DrawList *list)
+{
+    const char *manga = NULL;
+    NewsAction action = news_draw(list, &manga);
+    if (action == NEWS_OPEN) {
+        app_show_manga(manga);
+    } else if (action == NEWS_DOWNLOAD) {
+        int count = news_download();
+        char text[80];
+        snprintf(text, sizeof text, count == 1 ? "Downloading %d chapter"
+                                               : "Downloading %d chapters", count);
+        ui_say(text, false);
+        news_told();
+    } else if (action == NEWS_CLOSE) {
+        news_told();
+    }
+}
+
 void app_draw(DrawList *list)
 {
     config_update();
@@ -657,6 +752,7 @@ void app_draw(DrawList *list)
     take_downloads();
     take_removals(true);
     sort_arrivals();
+    follow_updates();
     const Screen *drawn;
     do { // again if a click has led to another screen
         drawn = screen;
@@ -664,8 +760,20 @@ void app_draw(DrawList *list)
         text_begin_frame();
         float dt = ui_begin();
         bool asking = ui_is_asking(), clicked = ui.clicked;
-        ui.clicked = clicked && !asking;
+        // The panel lies on top of the screen, which must not feel the pointer through it. It
+        // does not get in the way of reading.
+        Quad panel = {0};
+        if (screen != &reader_screen && !asking && !ui_menu_is_open())
+            panel = news_panel(list);
+        bool pointer = ui.has_pointer, on_panel = ui_hover(panel.x, panel.y, panel.w, panel.h);
+        ui.clicked = clicked && !asking && !on_panel;
+        ui.has_pointer = pointer && !on_panel;
         draw_screen(list, dt);
+        ui.has_pointer = pointer;
+        if (panel.w > 0 && screen == drawn && !ui_menu_is_open()) {
+            ui.clicked = clicked && on_panel;
+            draw_news(list);
+        }
         if (asking && screen == drawn) {
             ui.clicked = clicked;
             arrivals.answer = ui_draw_question(list);
@@ -707,6 +815,11 @@ void app_event(const Event *event)
     if (event->type == EVENT_KEY && event->key == KEY_BACKSPACE && !screen->types) {
         changed.key = KEY_BACK;
         event = &changed;
+    }
+    if (event->type == EVENT_KEY && event->key == KEY_BACK && screen == &library_screen &&
+        !ui_menu_is_open() && news_waiting()) {
+        news_told(); // there is nowhere else to go back to
+        return;
     }
     if (event->type == EVENT_PASTE)
         on_paste(event);

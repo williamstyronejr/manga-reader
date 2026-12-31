@@ -2,6 +2,7 @@
 #include "app.h"
 #include "language.h"
 #include "library.h"
+#include "news.h"
 #include "remove.h"
 #include "settings.h"
 #include "settings_view.h"
@@ -204,6 +205,12 @@ static void draw_card(DrawList *list, Manga *manga, int index, float x, float y,
         snprintf(chapters, sizeof chapters, manga->chapters == 1 ? "%d chapter" : "%d chapters",
                  manga->chapters);
         text_draw(list, chapters, x, y + h + 39 * s, 12 * s, theme.text_dim, w);
+        int news = news_count(manga->title);
+        float before = text_width(chapters, 12 * s) + 8 * s;
+        if (news && before < w) {
+            snprintf(chapters, sizeof chapters, "%d new", news);
+            text_draw(list, chapters, x + before, y + h + 39 * s, 12 * s, theme.accent, w - before);
+        }
     }
 }
 
@@ -390,6 +397,7 @@ static void on_key(Key key)
     case KEY_F5:
         v->selected = -1;
         library_rescan();
+        app_check();
         break;
     default:
         break;
