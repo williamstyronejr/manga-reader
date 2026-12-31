@@ -21,6 +21,8 @@
 static struct {
     Scroll scroll;
     int selected;       // -1: none
+    char selected_title[1024]; // of its folder, to find it again when the list has changed
+    int serial;         // of the list that `selected` is a position in
     bool show_selected; // scroll until the selected card is visible
     bool drawn;         // at least one frame
     bool ask_delete;    // for the selected manga, once it is in view
@@ -38,6 +40,25 @@ void library_view_reset(void)
     v.scroll = (Scroll){0};
     v.selected = -1;
     v.drawn = false;
+}
+
+static void select_manga(const Library *library, int index) // -1: none
+{
+    v.selected = index < library->count ? index : -1;
+    v.serial = library->serial;
+    snprintf(v.selected_title, sizeof v.selected_title, "%s",
+             v.selected >= 0 ? library->manga[v.selected].title : "");
+}
+
+// It may have moved, if there are others now or the user has given it another title.
+static void find_selected(const Library *library)
+{
+    if (v.selected < 0 || v.serial == library->serial)
+        return;
+    const Manga *manga = library_find(v.selected_title);
+    int index = manga ? (int)(manga - library->manga) : v.selected;
+    v.show_selected = v.show_selected || (manga && index != v.selected);
+    select_manga(library, index);
 }
 
 static void open_language_menu(void)
@@ -137,9 +158,9 @@ static void draw_card(DrawList *list, Manga *manga, int index, float x, float y,
                                .color = ACCENT});
     }
     ui_cover(list, card, &manga->cover, manga->fade,
-             manga->known ? manga->title : NULL);
+             manga->known ? manga_name(manga) : NULL);
 
-    text_draw(list, manga->title, x, y + h + 22 * s, 14 * s,
+    text_draw(list, manga_name(manga), x, y + h + 22 * s, 14 * s,
               hover || selected ? TEXT_BRIGHT : TEXT_NORMAL, w);
     if (going) {
         text_draw(list, "Deleting", x, y + h + 39 * s, 12 * s, TEXT_DIM, w);
@@ -168,8 +189,7 @@ void library_view_draw(DrawList *list, float dt)
     float s = list->scale, width = (float)list->width / s;
     v.height = (float)list->height / s;
     v.count = library->count;
-    if (v.selected >= v.count)
-        v.selected = -1;
+    find_selected(library);
 
     int columns = (int)((width - 2 * MARGIN + GAP) / (MIN_CARD + GAP));
     v.columns = columns < 1 ? 1 : columns;
@@ -222,7 +242,7 @@ void library_view_draw(DrawList *list, float dt)
                 ui_menu_open(x, roundf(y + h / 2), w, 0); // there may be no room below
         }
         if (!going && ui_clicked(x, y, w, h)) {
-            v.selected = i;
+            select_manga(library, i);
             app_show_manga(library->manga[i].title);
             return;
         }
@@ -245,7 +265,7 @@ static void select_card(int index)
 {
     if (v.count == 0)
         return;
-    v.selected = index < 0 ? 0 : index >= v.count ? v.count - 1 : index;
+    select_manga(library_update(), index < 0 ? 0 : index >= v.count ? v.count - 1 : index);
     v.show_selected = true;
 }
 

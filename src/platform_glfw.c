@@ -145,6 +145,7 @@ static Key translate_key(int code)
     case GLFW_KEY_L: return KEY_L;
     case GLFW_KEY_R: return KEY_R;
     case GLFW_KEY_S: return KEY_S;
+    case GLFW_KEY_T: return KEY_T;
     default: return KEY_NONE;
     }
 }

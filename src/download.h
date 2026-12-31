@@ -23,6 +23,7 @@ typedef struct {
     int pages;
     bool added;        // the manga is new in the library
     bool asked_for_new; // whether `manga` was NULL. It still is before download_add
+    bool refresh;      // as given to download_look_up
     FoundManga found;
 } DownloadResult;
 
@@ -32,8 +33,8 @@ void download_stop(void);
 
 // Asks a site what it has of a manga: with `manga`, the name of its folder, for one
 // in the library; with NULL for another one, which then waits for download_add.
-// Returns false if there is no extractor for the link.
-bool download_look_up(const char *link, const char *manga, const char *language);
+// `refresh`: it is known to have this link already. Returns false if there is no extractor.
+bool download_look_up(const char *link, const char *manga, const char *language, bool refresh);
 
 // Goes on with another manga: makes this folder in the library, unless it is there, and gets
 // a cover, unless it has one. What was found is ours from then on, and comes once more.
@@ -46,6 +47,8 @@ bool download_is_asking(const char *link); // whether it is still at either of t
 bool download_chapter(const char *manga, const char *chapter, const char *site, const char *url,
                       int64_t offer);
 void download_cancel(const char *manga, const char *chapter); // NULL: all of this manga
+// Those of this manga that come from one of these offers, which are sorted.
+void download_cancel_offers(const char *manga, const int64_t *offers, int count);
 void download_forget(const char *manga); // the same, and also stops asking sites about it
 // Whether files may still appear in the folder of this manga, or with a name, of this
 // chapter. After cancelling, that is over soon. Callable from any thread.

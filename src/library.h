@@ -9,11 +9,13 @@
 #include <stdint.h>
 
 #include "draw.h"
+#include "store.h"
 
 typedef enum { MANGA_UNLOADED, MANGA_LOADING, MANGA_LOADED } MangaState;
 
 typedef struct {
-    char *title;
+    char *title;        // the name of its folder, which tells it from the others
+    const char *chosen; // what the user wants to see instead, or NULL
     MangaState state;
     bool outdated; // has changed while loading, so it has to be loaded again
     // What follows can be shown. Stays so while it is loaded once more after a change.
@@ -29,10 +31,10 @@ typedef enum { LIBRARY_SCANNING, LIBRARY_READY, LIBRARY_MISSING } LibraryState;
 
 typedef struct {
     LibraryState state;
-    Manga *manga; // sorted by title
+    Manga *manga; // sorted by what is shown
     int count;
     const char *path;
-    int serial; // another number whenever other manga are in the list
+    int serial; // another number whenever other manga are in the list, or have other names
 } Library;
 
 void library_start(const char *path); // begins scanning
@@ -47,6 +49,11 @@ const char *library_path(void);
 void library_reload(const char *title);
 void library_remove(const char *title); // it is not on disk any more
 Manga *library_find(const char *title); // NULL if there is none
+// The CHOSEN_NAMES, which belong to the library from now on. The list may get another order,
+// so not while drawing.
+void library_set_names(StoredNames chosen);
+const char *manga_name(const Manga *manga); // to show
+const char *library_name(const char *title); // the same; the title itself if there is none
 
 // Says which part of the list matters now: [first, last) is loaded, nearest to
 // the start first, and covers outside [keep_first, keep_last) are dropped.

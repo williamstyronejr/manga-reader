@@ -15,7 +15,7 @@ typedef struct {
     const char *title;
     const char *key; // see make_key; "" if nothing is left of it
     int manga;       // position in the library
-    bool folder;     // it is the name of that
+    bool shown;      // it is what the library calls it
 } Name;
 
 static struct {
@@ -89,13 +89,13 @@ static void forget_names(void)
     n.count = 0;
 }
 
-static void add_name(const char *title, int manga, bool folder)
+static void add_name(const char *title, int manga, bool shown)
 {
     char key[KEY];
     make_key(key, title);
     const char *kept = pool_text(&n.keys, key);
     if (kept)
-        n.names[n.count++] = (Name){title, kept, manga, folder};
+        n.names[n.count++] = (Name){title, kept, manga, shown};
 }
 
 static int compare_titles(const void *left, const void *right)
@@ -110,7 +110,7 @@ static void collect(const Library *library)
 {
     forget_names();
     const StoredNames *stored = &n.stored;
-    size_t room = (size_t)library->count + (size_t)stored->title_count + 1;
+    size_t room = 2 * (size_t)library->count + (size_t)stored->title_count + 1;
     n.names = malloc(room * sizeof *n.names);
     n.sorted = malloc(room * sizeof *n.sorted);
     const StoredTitle **titles = malloc(room * sizeof *titles);
@@ -120,7 +120,9 @@ static void collect(const Library *library)
         qsort(titles, (size_t)stored->title_count, sizeof *titles, compare_titles);
     for (int i = 0; n.names && n.sorted && titles && i < library->count; i++) {
         const char *folder = library->manga[i].title;
-        add_name(folder, i, true);
+        add_name(manga_name(&library->manga[i]), i, true);
+        if (library->manga[i].chosen)
+            add_name(folder, i, false);
         int low = 0, high = stored->title_count;
         while (low < high) {
             int middle = (low + high) / 2;
@@ -142,7 +144,7 @@ static void collect(const Library *library)
 static void ask(void)
 {
     n.waiting = true;
-    store_load_names();
+    store_load_names(ALL_NAMES);
 }
 
 void names_want(void)
@@ -170,7 +172,7 @@ void names_update(void)
 {
     const Library *library = library_update();
     StoredNames stored;
-    if (n.waiting && store_take_names(&stored)) {
+    if (n.waiting && store_take_names(ALL_NAMES, &stored)) {
         forget_names(); // these point into what is about to go
         store_free_names(&n.stored);
         n.stored = stored;
@@ -204,7 +206,7 @@ static void search(const char *words)
             continue;
         if (!array_grow(&n.matches, n.match_count, sizeof *n.matches))
             return;
-        n.matches[n.match_count++] = (NameMatch){name->manga, name->folder ? NULL : name->title};
+        n.matches[n.match_count++] = (NameMatch){name->manga, name->shown ? NULL : name->title};
     }
 }
 

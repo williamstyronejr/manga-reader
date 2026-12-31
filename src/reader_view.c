@@ -2,6 +2,7 @@
 #include "app.h"
 #include "book.h"
 #include "detail_view.h"
+#include "library.h"
 #include "settings.h"
 #include "text.h"
 #include "ui.h"
@@ -530,8 +531,9 @@ static void draw_title_bar(DrawList *list, const Book *book, float opacity)
         // The manga, then who made it available.
         char about[400] = "";
         const Offer *offer = book->chapters[book->reading].offer;
-        if (strcmp(chapter, book->title) != 0)
-            snprintf(about, sizeof about, "%.200s", book->title);
+        const char *manga = library_name(book->title);
+        if (strcmp(chapter, manga) != 0)
+            snprintf(about, sizeof about, "%.200s", manga);
         if (offer) {
             size_t used = strlen(about);
             snprintf(about + used, sizeof about - used, "%s%s%s%.120s", used ? "  \xC2\xB7  " : "",

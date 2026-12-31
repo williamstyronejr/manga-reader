@@ -79,14 +79,14 @@ int main(int argc, char **argv)
     for (int i = 1; i <= 12; i++)
         add("harbor", i, "", "Lanterne", "fr");
     store_sync(TITLE, &(SiteManga){"Example Harbor", "https://harbor.example/clockmaker", tags, 7,
-                                   chapters, count, titles, 3});
+                                   chapters, count, titles, 3}, false);
     // ...and one with a single language that is ahead.
     count = 0;
     for (int i = 1; i <= 28; i++)
         add("quick", i, "", i % 2 ? "" : "Quick Team", "en"); // no titles at all
     static const char *const more_tags[] = {"fantasy", "Adventure", "Mystery"};
     store_sync(TITLE, &(SiteManga){"Quick Sample", "https://quick.example/m/88", more_tags, 3,
-                                   chapters, count, titles, 1});
+                                   chapters, count, titles, 1}, false);
     store_stop();
     puts("Added \"" TITLE "\"");
     return EXIT_SUCCESS;

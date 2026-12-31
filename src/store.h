@@ -32,6 +32,10 @@ typedef struct {
 } StoredLanguage;
 
 typedef struct {
+    const char *name, *language;
+} SiteTitle;
+
+typedef struct {
     // Sorted with strcmp. Only chapters that were opened, downloaded or changed.
     StoredChapter *chapters;
     int chapter_count;
@@ -46,6 +50,8 @@ typedef struct {
     int language_count;
     const char **tags; // of all sources together, sorted
     int tag_count;
+    SiteTitle *titles; // of all sources together, each once
+    int title_count;
 
     Pool *texts; // holds the strings
 } StoredManga;
@@ -72,6 +78,7 @@ void store_mark(const char *manga, const char *chapter, bool read); // starts ov
 void store_set_language(const char *manga, const char *language);
 void store_set_source(const char *manga, int64_t source);
 void store_choose(const char *manga, const char *chapter, int64_t offer);
+void store_set_title(const char *manga, const char *title); // to show for it
 
 // For extractors: everything that one site has of a manga, in all languages.
 typedef struct {
@@ -80,10 +87,6 @@ typedef struct {
     double number; // -1: none
     double volume; // -1, unless every volume starts with chapter 1 again
 } SiteChapter;
-
-typedef struct {
-    const char *name, *language;
-} SiteTitle;
 
 typedef struct {
     const char *site, *url; // of the manga; adds a source if it is new
@@ -96,8 +99,12 @@ typedef struct {
 } SiteManga;
 
 // Replaces what was known from this source. Do not call it after a failed or
-// incomplete download: chapters that are missing count as gone.
-void store_sync(const char *manga, const SiteManga *found);
+// incomplete download: chapters that are missing count as gone. With `only_known` it never
+// adds a source: the user may have removed it since the site was asked.
+void store_sync(const char *manga, const SiteManga *found, bool only_known);
+// Forgets a source with all that came from it, also the title to show if no other source
+// has that. Progress and what is on disk stay.
+void store_remove_source(const char *manga, int64_t source);
 // The pages of the chapter now come from this offer.
 void store_downloaded(const char *manga, const char *chapter, int64_t offer);
 
@@ -134,7 +141,15 @@ typedef struct {
     const char *manga, *site, *url;
 } StoredLink;
 
-// What the websites call the manga of this library, and where they have them.
+typedef enum {
+    // What the websites call the manga of this library, and where they have them.
+    ALL_NAMES,
+    // Just the titles that the user wants to see instead of the names of the folders, sorted
+    // by those with strcmp. Also of manga that are gone.
+    CHOSEN_NAMES,
+    NAME_KINDS
+} NameKind;
+
 typedef struct {
     StoredTitle *titles;
     int title_count;
@@ -143,9 +158,10 @@ typedef struct {
     Pool *texts;
 } StoredNames;
 
-// As with store_load, there always is an answer, and only the latest question counts.
-void store_load_names(void);
-bool store_take_names(StoredNames *names); // free it with store_free_names
+// As with store_load, there always is an answer, and only the latest question of each kind
+// counts.
+void store_load_names(NameKind kind);
+bool store_take_names(NameKind kind, StoredNames *names); // free it with store_free_names
 void store_free_names(StoredNames *names);
 
 int64_t store_now(void); // ms since 1970

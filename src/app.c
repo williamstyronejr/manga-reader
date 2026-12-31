@@ -137,7 +137,7 @@ void app_paste(bool to_open_manga)
 void app_add(const char *link, bool to_open_manga)
 {
     const char *title = to_open_manga ? book_update()->title : NULL;
-    if (!download_look_up(link, title, settings_get()->language)) {
+    if (!download_look_up(link, title, settings_get()->language, false)) {
         ui_say("Copy the address of a manga on mangadex.org first", false);
         return;
     }
@@ -188,9 +188,48 @@ void app_refresh(void)
     bool any = false;
     for (int i = 0; i < book->stored.source_count; i++)
         any = download_look_up(book->stored.sources[i].url, book->title,
-                               settings_get()->language) || any;
+                               settings_get()->language, true) || any;
     if (any)
         ui_say("Looking for new chapters...", true);
+}
+
+void app_set_title(const char *title)
+{
+    store_set_title(book_update()->title, title);
+    store_load_names(CHOSEN_NAMES);
+}
+
+void app_remove_source(int source)
+{
+    const Book *book = book_update();
+    const StoredManga *stored = &book->stored;
+    if (source < 0 || source >= stored->source_count)
+        return;
+    int64_t *offers = malloc(((size_t)stored->offer_count + 1) * sizeof *offers);
+    int count = 0;
+    for (int i = 0; offers && i < stored->offer_count; i++)
+        if (stored->offers[i].source == source)
+            offers[count++] = stored->offers[i].id;
+    if (offers)
+        download_cancel_offers(book->title, offers, count);
+    free(offers);
+    char text[160];
+    snprintf(text, sizeof text, "Removed %.100s. What you have downloaded is still there",
+             stored->sources[source].site);
+    ui_say(text, false);
+    store_remove_source(book->title, stored->sources[source].id);
+    store_load_names(CHOSEN_NAMES); // the title may have been from there
+    names_changed();
+    book_reload();
+}
+
+static void take_chosen_names(void)
+{
+    StoredNames chosen;
+    if (!store_take_names(CHOSEN_NAMES, &chosen))
+        return;
+    library_set_names(chosen);
+    book_renamed();
 }
 
 static void drop_arrival(void)
@@ -231,7 +270,8 @@ static void ask_about_arrival(const Similar *similar)
     arrivals.count = similar->count;
     for (int i = 0; i < similar->count; i++) {
         snprintf(arrivals.folders[i], sizeof arrivals.folders[i], "%s", similar->folders[i]);
-        snprintf(texts[i], sizeof texts[i], "Yes, it is \"%.250s\"", similar->folders[i]);
+        snprintf(texts[i], sizeof texts[i], "Yes, it is \"%.250s\"",
+                 library_name(similar->folders[i]));
         answers[i] = texts[i];
     }
     answers[similar->count] = "No, add it as another manga";
@@ -321,7 +361,7 @@ static void take_look_up(DownloadResult *result)
         *link = arrival;
         return;
     }
-    store_sync(result->manga, &result->found.manga);
+    store_sync(result->manga, &result->found.manga, result->refresh);
     names_changed();
     const Book *book = book_update();
     if (book->title && strcmp(book->title, result->manga) == 0)
@@ -333,7 +373,7 @@ static void take_look_up(DownloadResult *result)
     else
         snprintf(text, sizeof text, result->added ? "Added %.180s"
                                                   : "%.180s was in your library already",
-                 result->manga);
+                 library_name(result->manga));
     ui_say(text, false);
     // Somebody who has gone on to something else stays there.
     if (result->asked_for_new && open_added)
@@ -399,12 +439,12 @@ void app_remove(const char *manga, const char *chapter)
 static void after_removal(const Removal *removal)
 {
     const char *manga = removal->manga, *chapter = removal->chapter;
+    const char *name = chapter ? chapter : library_name(manga);
     char text[256];
     if (removal->error)
-        snprintf(text, sizeof text, "%.120s was not deleted: %s", chapter ? chapter : manga,
-                 removal->error);
+        snprintf(text, sizeof text, "%.120s was not deleted: %s", name, removal->error);
     else
-        snprintf(text, sizeof text, "Moved %.180s to %s", chapter ? chapter : manga, trash_name);
+        snprintf(text, sizeof text, "Moved %.180s to %s", name, trash_name);
     ui_say(text, false);
     if (removal->error) {
         if (!chapter)
@@ -450,6 +490,12 @@ static void open_library(char *path) // which is ours from now on
     remove_start(folder);
 }
 
+static void load_stored(void)
+{
+    store_load_names(CHOSEN_NAMES);
+    store_load_downloads();
+}
+
 // Saves everything.
 static void close_library(void)
 {
@@ -461,7 +507,7 @@ static void close_library(void)
         else if (result.chapter)
             store_downloaded(result.manga, result.chapter, result.offer);
         else if (!result.error && result.manga)
-            store_sync(result.manga, &result.found.manga);
+            store_sync(result.manga, &result.found.manga, result.refresh);
         download_free(&result);
     }
     while (arrivals.first)
@@ -501,7 +547,7 @@ const char *app_use_library(const char *typed)
     if (strcmp(path, library_path()) != 0) {
         close_library();
         open_library(path);
-        store_load_downloads();
+        load_stored();
         library_view_reset();
         char text[256];
         snprintf(text, sizeof text, "Your library is now %.200s", path);
@@ -517,6 +563,7 @@ const char *app_use_library(const char *typed)
 
 void app_draw(DrawList *list)
 {
+    take_chosen_names();
     resume_downloads();
     take_downloads();
     take_removals(true);
@@ -546,7 +593,7 @@ void app_draw(DrawList *list)
     if (++frames == 1)
         plat_request_redraw();
     else if (frames == 2)
-        store_load_downloads();
+        load_stored();
     else
         frames = 3;
 }

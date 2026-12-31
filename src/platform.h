@@ -35,6 +35,7 @@ typedef enum {
     KEY_L,
     KEY_R,
     KEY_S,
+    KEY_T,
 } Key;
 
 typedef enum {

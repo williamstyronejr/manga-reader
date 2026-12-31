@@ -286,7 +286,7 @@ static void draw_header(DrawList *list, float left, float w)
                            .color = 0xFF000000 | BACKGROUND});
     const Book *book = v.for_open_manga ? book_update() : NULL;
     char text[200];
-    snprintf(text, sizeof text, "\xE2\x86\x90  %.150s", book && book->title ? book->title : "Library");
+    snprintf(text, sizeof text, "\xE2\x86\x90  %.150s", book && book->title ? library_name(book->title) : "Library");
     float x = left - 10 * s, y = 22 * s, h = 34 * s;
     float room = fmaxf(w - draw_switch(list, left + w) - 30 * s, 1);
     float text_w = fminf(text_width(text, 14 * s), room), back_w = text_w + 20 * s;
@@ -371,15 +371,16 @@ void search_view_draw(DrawList *list, float dt)
         }
         if (hover || selected)
             draw_highlight(list, x, y, row_w, h, selected);
+        const char *name = manga_name(manga);
         char chapters[32] = "";
         if (manga->known)
             snprintf(chapters, sizeof chapters,
                      manga->chapters == 1 ? "%d chapter" : "%d chapters", manga->chapters);
         float chapters_w = text_width(chapters, 13 * s);
-        float room = fmaxf(w - chapters_w - 16 * s, 1), title_w = text_width(manga->title, 15 * s);
-        text_draw(list, manga->title, left, ui_baseline(y, h, 15 * s), 15 * s,
+        float room = fmaxf(w - chapters_w - 16 * s, 1), title_w = text_width(name, 15 * s);
+        text_draw(list, name, left, ui_baseline(y, h, 15 * s), 15 * s,
                   hover || selected ? TEXT_BRIGHT : TEXT_NORMAL, room);
-        // Why it is here, if its own name does not say so.
+        // Why it is here, if the name does not say so.
         float other_x = title_w + 14 * s;
         if (matches[i].other && room - other_x > 40 * s)
             text_draw(list, matches[i].other, left + other_x, ui_baseline(y, h, 13 * s), 13 * s,
@@ -406,7 +407,8 @@ void search_view_draw(DrawList *list, float dt)
     else if (search->state == SEARCH_DONE && !search->count)
         snprintf(text, sizeof text, "Nothing found on %s", site);
     else if (book && book->title)
-        snprintf(text, sizeof text, "Which of these on %s is \"%.150s\"?", site, book->title);
+        snprintf(text, sizeof text, "Which of these on %s is \"%.150s\"?", site,
+                 library_name(book->title));
     else
         snprintf(text, sizeof text, "On %s", search->state == SEARCH_NONE ? "" : site);
     if (search->state != SEARCH_NONE || busy || !v.typed[0])

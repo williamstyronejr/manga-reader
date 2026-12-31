@@ -512,6 +512,7 @@ static Key translate_key(uint32_t code)
     case 38: return KEY_L;
     case 19: return KEY_R;
     case 31: return KEY_S;
+    case 20: return KEY_T;
     case 13:
     case 78: return KEY_ZOOM_IN;
     case 12:

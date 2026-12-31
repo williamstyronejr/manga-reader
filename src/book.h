@@ -77,6 +77,7 @@ void book_set_source(int source);         // position in the list
 // Asks the database again, because the sources have something new. Shown once the
 // chapter being read is closed.
 void book_reload(void);
+void book_renamed(void); // library_name may give something else for it now
 // A chapter has come to be on disk. Nothing happens if it is not of this book.
 void book_add_pages(const char *manga, const char *chapter, int pages, int64_t offer);
 // It is not on disk any more, but may still be on websites.

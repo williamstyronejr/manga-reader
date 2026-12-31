@@ -11,6 +11,7 @@ typedef struct {
     int64_t id;       // in the database
     const char *site; // its name, for people
     const char *url;
+    const char *title; // what the site calls the manga; may be ""
 } Source;
 
 // A chapter on a website, in one language, by one team. Sites have many offers for
