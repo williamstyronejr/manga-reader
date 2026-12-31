@@ -298,18 +298,23 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
         return find_answer(atoi(path + sizeof find - 1), strstr(path, "&title=") + 7);
     int id = atoi(path + 7);
     if (!strstr(path, "/feed?")) {
-        // 1: a usual one; 2: every volume starts with chapter 1; 3: with a bad title.
-        static const char *const titles[] = {"New \\u0041dventure", "Volumes", "../../bad/title"};
+        // 1: a usual one; 2: every volume starts with chapter 1; 3: with a bad title; 4 and
+        // 5: called the same, and one of them has other titles too.
+        static const char *const titles[] = {"New \\u0041dventure", "Volumes", "../../bad/title",
+                                             "Shingeki no Kyojin", "Shingeki no Kyojin"};
+        static const char *const others[] = {
+            "", "", "",
+            "{\"en\":\"Attack on Titan\"},{\"ja\":\"\xE9\x80\xB2\xE6\x92\x83\"},{\"en\":\"\"}", ""};
         char text[1000];
-        if (id < 1 || id > 3)
+        if (id < 1 || id > 5)
             return answer(404, "{}", 2);
         snprintf(text, sizeof text,
                  "{\"data\":{\"id\":\"x\",\"attributes\":{\"title\":{\"ja-ro\":\"no\",\"en\":\"%s\"},"
-                 "\"chapterNumbersResetOnNewVolume\":%s,\"tags\":[{\"attributes\":{\"name\":"
+                 "\"altTitles\":[%s],\"chapterNumbersResetOnNewVolume\":%s,\"tags\":[{\"attributes\":{\"name\":"
                  "{\"en\":\"Isekai\"}}},{\"attributes\":{\"name\":{\"en\":\"Action\"}}}]},"
                  "\"relationships\":[{\"type\":\"author\"},{\"type\":\"cover_art\",\"attributes\":"
                  "{\"fileName\":\"c.png\"}}]}}",
-                 titles[id - 1], id == 2 ? "true" : "false");
+                 titles[id - 1], others[id - 1], id == 2 ? "true" : "false");
         return answer_text(text);
     }
     char *list = calloc(1, 20000);
@@ -891,8 +896,8 @@ static void test_sources(void)
     };
     static const char *const tags_a[] = {"Romance", "Action", "Comedy"};
     static const char *const tags_b[] = {"action", "Drama"};
-    SiteManga a = {"Site A", "https://a.example/b2", tags_a, 3, first, 8};
-    SiteManga other = {"Site B", "https://b.example/b2", tags_b, 2, second, 4};
+    SiteManga a = {"Site A", "https://a.example/b2", tags_a, 3, first, 8, NULL, 0};
+    SiteManga other = {"Site B", "https://b.example/b2", tags_b, 2, second, 4, NULL, 0};
     store_sync("B 2", &a);
     store_sync("B 2", &other);
     press(KEY_F5);
@@ -994,7 +999,7 @@ static void test_sources(void)
         {"a/3.5", "Half way", "", "en", 3.5, -1},
     };
     store_downloaded("B 2", "Chapter 2", book->stored.offers[1].id);
-    store_sync("B 2", &(SiteManga){"Site A", "https://a.example/b2", tags_a, 1, later, 2});
+    store_sync("B 2", &(SiteManga){"Site A", "https://a.example/b2", tags_a, 1, later, 2, NULL, 0});
     press(KEY_F5);
     settle();
     CHECK(book->stored.tag_count == 3 && book->stored.source_count == 2);
@@ -1035,7 +1040,7 @@ static void test_sources(void)
 
     CHECK(ask("SELECT count(*) FROM pragma_foreign_key_check") == 0);
     CHECK(ask("SELECT count(*) FROM offer") == 12);
-    CHECK(ask("PRAGMA user_version") == 5);
+    CHECK(ask("PRAGMA user_version") == 6);
 }
 
 static void test_json(void)
@@ -1341,7 +1346,7 @@ static void test_search(const char *books)
     CHECK(download_is_asking(LINK(1)));
     WAIT_FOR(book->title)
     settle();
-    CHECK(strcmp(book->title, "New Adventure") == 0 && book->chapter_count == 7);
+    CHECK(strcmp(book->title, "New Adventure") == 0 && book->chapter_count == 5);
     // With the source that was linked to this name before.
     CHECK(!download_is_asking(LINK(1)));
     press(KEY_BACKSPACE); // the same as Escape where there is no text box
@@ -1601,10 +1606,10 @@ static void test_downloads(const char *books)
     int before = pastes;
     pick(KEY_S, KEY_END, 1);
     CHECK(pastes == before + 1);
-    paste(LINK(2));
+    paste(LINK(4));
     WAIT_FOR(book->stored.source_count == 2)
     settle();
-    CHECK(strcmp(book->title, "New Adventure") == 0 && !exists(books, "Volumes"));
+    CHECK(strcmp(book->title, "New Adventure") == 0 && !exists(books, "Shingeki no Kyojin"));
     press(KEY_BACK);
     settle();
 
@@ -1876,14 +1881,14 @@ static void test_remembering(const char *books)
     snprintf(folder, sizeof folder, "%s/New Adventure", books);
     snprintf(other, sizeof other, "%s/../away", books);
     CHECK(ask("SELECT count(*) FROM download") == 0); // all of those before are over
-    CHECK(ask("PRAGMA user_version") == 5);
+    CHECK(ask("PRAGMA user_version") == 6);
     char *full = fs_absolute(books);
     CHECK(full && exists(full, "New Adventure/cover.bmp")); // also in what is a full path
     free(full);
 
     app_show_manga(manga);
     settle();
-    CHECK(book->chapter_count == 8 && !book->chapters[6].path && !book->chapters[7].path);
+    CHECK(book->chapter_count == 5 && !book->chapters[3].path && !book->chapters[4].path);
     WEB(web.slow = true);
     press(KEY_HOME);
     press(KEY_END);
@@ -1901,7 +1906,7 @@ static void test_remembering(const char *books)
     app_show_manga(manga);
     settle();
     WEB(web.slow = false);
-    WAIT_FOR(book->chapters[6].path && book->chapters[7].path)
+    WAIT_FOR(book->chapters[3].path && book->chapters[4].path)
     CHECK(exists(folder, "Chapter 10a_ Odd/003.bmp") && exists(folder, "Chapter 6/003.bmp"));
     press(KEY_BACK);
     settle();
@@ -1914,7 +1919,7 @@ static void test_remembering(const char *books)
     app_start(books);
     app_show_manga(manga);
     settle();
-    CHECK(!book->chapters[7].path);
+    CHECK(!book->chapters[4].path);
     WEB(web.down = true);
     press(KEY_END);
     press(KEY_ENTER);
@@ -1943,7 +1948,7 @@ static void test_remembering(const char *books)
         WAIT_FOR(download_info(manga, odd).total == 3)
         settle();
         if (i == 0)
-            click_at(825, 568); // in the row
+            click_at(825, 436); // in the row
         else
             click_at(670, 195); // above the chapters
         settle();
@@ -1954,7 +1959,7 @@ static void test_remembering(const char *books)
     press(KEY_ENTER);
     WAIT_FOR(download_info(manga, odd).state == DOWNLOAD_FAILED)
     settle();
-    click_at(825, 568);
+    click_at(825, 436);
     settle();
     CHECK(download_info(manga, odd).state == DOWNLOAD_NONE);
     WEB(web.down = false);
@@ -2833,6 +2838,186 @@ static void test_archives(const char *root)
     app_stop();
 }
 
+// Looks for this in the library and opens the first that is found.
+static void open_found(const char *words, const char *expected)
+{
+    press(KEY_F);
+    press(KEY_BACKSPACE);
+    type(words);
+    settle();
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    settle();
+    const Book *book = book_update();
+    CHECK(book->title && strcmp(book->title, expected) == 0);
+    press(KEY_BACK);
+    press(KEY_BACK);
+    settle();
+    CHECK(!book->title && !typing);
+}
+
+// The same manga has another name on a website, and other manga have the same.
+static void test_titles(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/titles", root);
+    write_picture(inside(books, "Attack on Titan/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, "volumes/Chapter 1"), "1.bmp", GREEN);
+    write_picture(inside(books, "NEW - Adventure/Chapter 1"), "1.bmp", BLUE);
+    WEB(web.down = web.slow = web.more = false);
+    app_start(books);
+    settle();
+    const Library *library = library_update();
+    Book *book = book_update();
+
+    // The question does not disturb anybody who is reading, and may stay without an answer.
+    app_add(LINK(4), false);
+    app_show_manga("Attack on Titan");
+    settle();
+    app_show_chapter(0);
+    WAIT_FOR(!download_is_asking(LINK(4)))
+    settle();
+    CHECK(book->reading == 0 && !ui_is_asking() && app_is_adding(LINK(4)));
+    press(KEY_BACK);
+    WAIT_FOR(ui_is_asking())
+    press(KEY_ENTER); // nothing is selected
+    settle();
+    CHECK(ui_is_asking() && book->title);
+    press(KEY_BACK);
+    settle();
+    CHECK(!ui_is_asking() && !app_is_adding(LINK(4)) && book->stored.source_count == 0);
+    press(KEY_BACK);
+    settle();
+    CHECK(!book->title && library->count == 3 && !exists(books, "Shingeki no Kyojin"));
+
+    // It is the same.
+    paste(LINK(4));
+    WAIT_FOR(ui_is_asking())
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    WAIT_FOR(book->title && book->stored.source_count == 1)
+    settle();
+    CHECK(strcmp(book->title, "Attack on Titan") == 0 && !exists(books, "Shingeki no Kyojin"));
+    CHECK(book->chapters[0].path && book->chapters[0].offer_count == 1 && library->count == 3);
+    CHECK(ask("SELECT count(*) FROM title WHERE language IN ('en', 'ja') AND source ="
+              " (SELECT max(id) FROM source)") == 3);
+    press(KEY_BACK);
+    settle();
+    open_found("shin kyo", "Attack on Titan");
+    open_found("\xE6\x92\x83", "Attack on Titan");
+    open_found("titan", "Attack on Titan");
+    paste(LINK(4)); // now that is known
+    WAIT_FOR(book->title)
+    CHECK(strcmp(book->title, "Attack on Titan") == 0);
+    press(KEY_BACK);
+    settle();
+
+    // The site has another one with the same title, so that must be something else.
+    paste(LINK(5));
+    WAIT_FOR(book->title)
+    settle();
+    CHECK(strcmp(book->title, "Shingeki no Kyojin") == 0 && library->count == 4);
+    CHECK(book->stored.source_count == 1);
+    press(KEY_BACK);
+    settle();
+
+    // Only the title is the same. With the pointer; what is behind the question gets nothing.
+    paste(LINK(2));
+    WAIT_FOR(ui_is_asking())
+    pass_time(400000000);
+    click_at(100, 200); // a cover
+    settle();
+    CHECK(ui_is_asking() && !book->title);
+    click_at(WIDTH / 2, 240 + 84 + 38 + 19);
+    WAIT_FOR(book->title)
+    settle();
+    CHECK(strcmp(book->title, "Volumes (2)") == 0 && book->chapter_count == 3);
+    press(KEY_BACK);
+    settle();
+    CHECK(library->count == 5 && library_find("volumes")->chapters == 1);
+
+    // Two at once, asked about one after the other.
+    write_picture(inside(books, "bad title/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, ".. bad.title/Chapter 1"), "1.bmp", RED);
+    press(KEY_F5);
+    settle();
+    app_add(LINK(1), false);
+    app_add(LINK(3), false);
+    for (int i = 0; i < 2; i++) {
+        WAIT_FOR(ui_is_asking())
+        press(KEY_DOWN);
+        press(KEY_ENTER);
+        draw();
+    }
+    WAIT_FOR(!app_is_adding(LINK(1)) && !app_is_adding(LINK(3)))
+    settle();
+    CHECK(!exists(books, "New Adventure") && !exists(books, "_._.._bad_title"));
+    CHECK(library->count == 6);
+    if (book->title)
+        press(KEY_BACK);
+    settle();
+    open_found("adventure", "NEW - Adventure");
+
+    // Deleted, it comes back to where its progress is.
+    open_manga("Attack on Titan");
+    book_mark(0, true);
+    press(KEY_BACK);
+    app_remove("Attack on Titan", NULL);
+    app_add(LINK(4), false);
+    WAIT_FOR(book->title && book->listed && book->chapter_count)
+    settle();
+    CHECK(strcmp(book->title, "Attack on Titan") == 0 && book->chapters[0].progress.read);
+    CHECK(!book->chapters[0].path && book->chapters[0].offer);
+    press(KEY_BACK);
+    settle();
+
+    // Two of the site with the same title at the same moment, and neither is known.
+    app_remove("Attack on Titan", NULL);
+    WAIT_FOR(!library_find("Attack on Titan"))
+    app_remove("Shingeki no Kyojin", NULL);
+    WAIT_FOR(!library_find("Shingeki no Kyojin"))
+    app_remove("Volumes (2)", NULL);
+    WAIT_FOR(!library_find("Volumes (2)"))
+    ask("DELETE FROM source WHERE url LIKE '%0000002-%' OR url LIKE '%0000004-%'"
+        " OR url LIKE '%0000005-%'");
+    app_stop();
+    app_start(books);
+    settle();
+    app_add(LINK(2), false); // the others wait for the answer about this one
+    WAIT_FOR(ui_is_asking())
+    app_add(LINK(4), false);
+    WAIT_FOR(!download_is_asking(LINK(4)))
+    app_add(LINK(5), false);
+    WAIT_FOR(!download_is_asking(LINK(5)))
+    settle();
+    press(KEY_BACK);
+    WAIT_FOR(!app_is_adding(LINK(4)) && !app_is_adding(LINK(5)))
+    settle();
+    CHECK(library_find("Shingeki no Kyojin") && library_find("Shingeki no Kyojin (2)"));
+    if (book->title)
+        press(KEY_BACK);
+    settle();
+
+    // Nor does one get the folder, and with it the progress, that another one had.
+    ask("DELETE FROM source WHERE url LIKE '%0000005-%'");
+    app_remove("Shingeki no Kyojin", NULL);
+    WAIT_FOR(!library_find("Shingeki no Kyojin"))
+    app_remove("Shingeki no Kyojin (2)", NULL);
+    WAIT_FOR(!library_find("Shingeki no Kyojin (2)"))
+    app_add(LINK(5), false);
+    WAIT_FOR(book->title)
+    settle();
+    CHECK(strcmp(book->title, "Shingeki no Kyojin (2)") == 0);
+    press(KEY_BACK);
+    settle();
+
+    // The program ends before there is an answer.
+    paste(LINK(2));
+    WAIT_FOR(ui_is_asking())
+    app_stop();
+    CHECK(!ui_is_asking() && !exists(books, "Volumes (2)"));
+}
+
 static void remove_downloads(const char *root, const char *books)
 {
     static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
@@ -2986,6 +3171,7 @@ int main(void)
     test_quiet(root);
     test_covers(root);
     test_archives(root);
+    test_titles(root);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;

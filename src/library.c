@@ -275,6 +275,7 @@ static void take_scan(Result *result)
 {
     free_manga();
     lib.scanning = false;
+    lib.view.serial++;
     lib.view.state = result->found ? LIBRARY_READY : LIBRARY_MISSING;
     int capacity = result->list.count;
     lib.view.manga = capacity ? calloc((size_t)capacity, sizeof *lib.view.manga) : NULL;
@@ -374,6 +375,7 @@ void library_remove(const char *title)
             lib.view.manga[i].state = MANGA_UNLOADED;
             lib.view.manga[i].outdated = false;
         }
+    lib.view.serial++;
     free(manga->title);
     image_free(&manga->cover);
     memmove(manga, manga + 1, (size_t)(--lib.view.count - index) * sizeof *manga);

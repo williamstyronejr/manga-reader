@@ -32,6 +32,7 @@ typedef struct {
     Manga *manga; // sorted by title
     int count;
     const char *path;
+    int serial; // another number whenever other manga are in the list
 } Library;
 
 void library_start(const char *path); // begins scanning

@@ -5,6 +5,7 @@
 #include "fs.h"
 #include "language.h"
 #include "library.h"
+#include "names.h"
 #include "search.h"
 #include "settings.h"
 #include "text.h"
@@ -103,22 +104,6 @@ static void go_back(void)
         app_show_library();
 }
 
-// Titles in the library with these words. Returns how many there are, which can be more
-// than have room.
-static int find_matches(const Library *library, int matches[MAX_MATCHES])
-{
-    int count = 0;
-    if (v.for_open_manga || !v.typed[strspn(v.typed, " ")])
-        return 0;
-    for (int i = 0; i < library->count; i++)
-        if (contains_words(library->manga[i].title, v.typed)) {
-            if (count < MAX_MATCHES)
-                matches[count] = i;
-            count++;
-        }
-    return count;
-}
-
 // Draws the text in lines and returns how many. Without a list it only counts them.
 static int draw_lines(DrawList *list, float s, const char *text, float x, float y, float width,
                       int most)
@@ -161,18 +146,30 @@ static float open_height(const SearchResult *result, float column, float s)
     return fmaxf(ROW, about_top(result) + (float)(lines - 1) * LINE + 16);
 }
 
-// The name of the folder that a result has, or would get.
-static const char *folder_of(const SearchResult *result)
+// The manga in the library that is linked to a result, or NULL.
+static const Manga *linked_to(const SearchResult *result)
 {
-    static char name[512];
-    snprintf(name, sizeof name, "%s", result->about.title);
-    return fs_make_safe(name) ? name : "";
+    const char *folder = v.for_open_manga ? NULL : names_with_link(result->about.url);
+    return folder ? library_find(folder) : NULL;
+}
+
+// Whether another one in the library has one of its titles.
+static bool may_be_here(const SearchResult *result)
+{
+    Similar similar = {0};
+    for (const char *title = result->about.titles; title && !v.for_open_manga;) {
+        names_add_similar(&similar, title, extractors[0]->name);
+        title = strchr(title, '\n');
+        title = title ? title + 1 : NULL;
+    }
+    return similar.count > 0;
 }
 
 static bool use_result(const SearchResult *result) // true: another screen shows now
 {
-    if (!v.for_open_manga && library_find(folder_of(result))) {
-        app_show_manga(folder_of(result));
+    const Manga *here = linked_to(result);
+    if (here) {
+        app_show_manga(here->title);
         return true;
     }
     app_add(result->about.url, v.for_open_manga);
@@ -215,12 +212,13 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
                           .color = hover || selected ? 0xFF33333E : CARD},
              &result->cover, result->fade, about->cover ? NULL : about->title);
 
-    bool here = !v.for_open_manga && library_find(folder_of(result));
+    bool here = linked_to(result) != NULL;
+    const char *state = here ? "In your library" : may_be_here(result) ? "Maybe in your library" : "";
     const char *action = v.for_open_manga ? "Use this one" : here ? "Open" : "Add to library";
     float left = roundf(x + (2 * PAD + COVER + 4) * s), room = text_room(column) * s;
     float button_w;
     *use = false;
-    if (download_is_asking(about->url)) {
+    if (app_is_adding(about->url)) {
         button_w = text_width("Adding...", 13 * s);
         text_draw(list, "Adding...", x + w - PAD * s - button_w, y + 27 * s, 13 * s, ACCENT, 0);
     } else {
@@ -229,10 +227,9 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
         if (hover || selected)
             *use = draw_action(list, action, button_x, button_y, button_w);
         else
-            text_draw(list, here ? "In your library" : "",
-                      x + w - PAD * s - text_width("In your library", 13 * s), y + 27 * s, 13 * s,
+            text_draw(list, state, x + w - PAD * s - text_width(state, 13 * s), y + 27 * s, 13 * s,
                       TEXT_DIM, 0);
-        button_w = fmaxf(button_w, text_width("In your library", 13 * s));
+        button_w = fmaxf(button_w, text_width(state, 13 * s));
     }
 
     text_draw(list, about->title, left, y + 27 * s, 16 * s, TEXT_BRIGHT,
@@ -316,7 +313,8 @@ static void draw_label(DrawList *list, const char *text, float x, float y, float
 void search_view_draw(DrawList *list, float dt)
 {
     list->background = BACKGROUND;
-    Library *library = library_update();
+    const Library *library = library_update();
+    names_update();
     const Search *search = search_update();
     update_search(search);
     if (search->serial != v.serial) { // other results
@@ -330,7 +328,8 @@ void search_view_draw(DrawList *list, float dt)
     float left = roundf((width - column) / 2 * s), w = roundf(column * s);
     v.height = (float)list->height / s;
 
-    int matches[MAX_MATCHES], found = find_matches(library, matches);
+    NameMatch matches[MAX_MATCHES];
+    int found = v.for_open_manga ? 0 : names_search(v.typed, matches, MAX_MATCHES);
     int here = found < MAX_MATCHES ? found : MAX_MATCHES;
     v.count = here + search->count;
     if (v.selected >= v.count)
@@ -359,11 +358,10 @@ void search_view_draw(DrawList *list, float dt)
     ui.has_pointer = pointer && ui.pointer_y >= HEADER * s;
     bool enter = v.enter;
     v.enter = false;
-    const Library *l = library;
     if (here)
         draw_label(list, "In your library", left, HEADER * s - offset, w);
     for (int i = 0; i < here; i++) {
-        const Manga *manga = &l->manga[matches[i]];
+        const Manga *manga = &library->manga[matches[i].manga];
         float x = left - PAD * s, y = roundf((HEADER + LABEL + (float)i * MATCH) * s) - offset;
         float row_w = w + 2 * PAD * s, h = roundf(MATCH * s);
         bool hover = ui_hover(x, y, row_w, h), selected = i == v.selected;
@@ -378,9 +376,14 @@ void search_view_draw(DrawList *list, float dt)
             snprintf(chapters, sizeof chapters,
                      manga->chapters == 1 ? "%d chapter" : "%d chapters", manga->chapters);
         float chapters_w = text_width(chapters, 13 * s);
+        float room = fmaxf(w - chapters_w - 16 * s, 1), title_w = text_width(manga->title, 15 * s);
         text_draw(list, manga->title, left, ui_baseline(y, h, 15 * s), 15 * s,
-                  hover || selected ? TEXT_BRIGHT : TEXT_NORMAL,
-                  fmaxf(w - chapters_w - 16 * s, 1));
+                  hover || selected ? TEXT_BRIGHT : TEXT_NORMAL, room);
+        // Why it is here, if its own name does not say so.
+        float other_x = title_w + 14 * s;
+        if (matches[i].other && room - other_x > 40 * s)
+            text_draw(list, matches[i].other, left + other_x, ui_baseline(y, h, 13 * s), 13 * s,
+                      TEXT_DIM, room - other_x);
         text_draw(list, chapters, left + w - chapters_w, ui_baseline(y, h, 13 * s), 13 * s,
                   TEXT_DIM, 0);
     }

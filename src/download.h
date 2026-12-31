@@ -11,16 +11,36 @@
 
 #include "extractor.h"
 
+// What has come to an end. Chapters that failed also stay in the list below, until they
+// are cancelled or started again. If the site could not be reached they are not here: then
+// they are worth another attempt the next time the program runs.
+typedef struct {
+    const Extractor *site;
+    const char *error; // what went wrong, or NULL
+    char *manga;
+    char *chapter;     // NULL: this was a look-up
+    int64_t offer;
+    int pages;
+    bool added;        // the manga is new in the library
+    bool asked_for_new; // whether `manga` was NULL. It still is before download_add
+    FoundManga found;
+} DownloadResult;
+
 void download_start(const char *library_path);
 // Soon, even if downloads are running. What is complete can still be taken.
 void download_stop(void);
 
 // Asks a site what it has of a manga: with `manga`, the name of its folder, for one
-// in the library; with NULL for another one, which gets a folder and a cover.
+// in the library; with NULL for another one, which then waits for download_add.
 // Returns false if there is no extractor for the link.
 bool download_look_up(const char *link, const char *manga, const char *language);
 
-bool download_is_asking(const char *link); // whether it is still at that
+// Goes on with another manga: makes this folder in the library, unless it is there, and gets
+// a cover, unless it has one. What was found is ours from then on, and comes once more.
+void download_add(DownloadResult *found, const char *folder);
+bool download_is_adding(void); // whether any is still at that, or waits for download_take
+
+bool download_is_asking(const char *link); // whether it is still at either of these
 
 // One after the other. `chapter` is the name of the folder it will get.
 bool download_chapter(const char *manga, const char *chapter, const char *site, const char *url,
@@ -41,21 +61,6 @@ typedef struct {
 
 DownloadInfo download_info(const char *manga, const char *chapter);
 bool download_busy(const char *manga); // is any chapter of it waiting or running?
-
-// What has come to an end. Chapters that failed also stay in the list above, until they
-// are cancelled or started again. If the site could not be reached they are not here: then
-// they are worth another attempt the next time the program runs.
-typedef struct {
-    const Extractor *site;
-    const char *error; // what went wrong, or NULL
-    char *manga;
-    char *chapter;     // NULL: this was a look-up
-    int64_t offer;
-    int pages;
-    bool added;        // the manga is new in the library
-    bool asked_for_new; // whether `manga` was NULL
-    FoundManga found;
-} DownloadResult;
 
 bool download_take(DownloadResult *result); // free it with download_free
 void download_free(DownloadResult *result);

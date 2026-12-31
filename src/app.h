@@ -28,6 +28,7 @@ const char *app_manga_is_from(void); // the name of that
 // one that is open as another source.
 void app_paste(bool to_open_manga);
 void app_add(const char *link, bool to_open_manga); // the same with a link
+bool app_is_adding(const char *link);
 void app_stay(void);    // do not open the manga once it has been added
 // Moves a chapter, or with NULL the whole manga, to the trash. If that manga is open, its
 // screen closes. For a chapter without a folder of its own it is the manga that goes.

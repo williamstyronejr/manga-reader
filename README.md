@@ -32,6 +32,14 @@ shows at once, and what [MangaDex](https://mangadex.org) has when you stop typin
 a manga to read all about it, and "Add to library" to do that. An address copied from
 your browser works too: press Ctrl+V.
 
+Many manga have several titles: the Japanese one, and more than one translation. The app
+keeps all that the site has, so the search finds what is in your library by any of them. For
+manga that were there before, open them and press F5 once to get their titles. If you add
+one with a title that something in your library has too, the app asks whether it is the
+same. It never decides that by the title alone, because different manga can share one. If
+it is the same, the site becomes a source of the manga that you have, and its folder keeps
+its name.
+
 Then click a chapter to download it, and again to read it. "Download all" gets all of
 them, one after the other. A download that was stopped goes on where it was when you
 start it again.
@@ -162,7 +170,8 @@ CPU. `--cpu` forces that.
 | `src/textbox.c` | One line of text to type in |
 | `src/ui.c` | What the screens share: colors, animation, scrolling, menus |
 | `src/library.c` | Finds manga and loads covers on background threads |
-| `src/store.c` | The database: progress, sources, tags, choices, downloads to come. Extractors hand over what they find with `store_sync` |
+| `src/names.c` | By which titles the manga in the library are known, to search them and to recognize them on websites |
+| `src/store.c` | The database: progress, sources, titles, tags, choices, downloads to come. Extractors hand over what they find with `store_sync` |
 | `src/download.c` | Looks up manga and downloads chapters on background threads |
 | `src/remove.c` | Deletes manga and chapters on a background thread, once no download is busy there |
 | `src/trash.c` | The trash of each system |
@@ -200,7 +209,7 @@ To move a system to Vulkan, Metal or Direct3D, add a renderer next to
 
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Reading progress, sources, tags, downloads to come (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
+| Reading progress, sources, titles, tags, downloads to come (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
 | Settings (`settings.txt`) | `~/.config/manga-reader` | the same | `%APPDATA%\manga-reader` |
 | Covers, safe to delete | `~/.cache/manga-reader` | `~/Library/Caches/manga-reader` | `%LOCALAPPDATA%\manga-reader\cache` |
 

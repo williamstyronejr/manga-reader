@@ -10,7 +10,7 @@
 #define NAME "MangaDex"
 #define API "https://api.mangadex.org"
 
-enum { ID = 36, PAGE = 500, FOUND = 20, MAX_OFFSET = 10000 };
+enum { ID = 36, PAGE = 500, FOUND = 20, MAX_OFFSET = 10000, MAX_TITLES = 100 };
 
 static Pace api_pace = PACE(250);
 static Pace server_pace = PACE(1600); // /at-home/server allows 40 per minute
@@ -180,6 +180,55 @@ static const char *cover_url(Pool **texts, const Json *manga, const char *id, in
     return pool_print(texts, "https://uploads.mangadex.org/covers/%s/%s.%d.jpg", id, name, size);
 }
 
+// Adds one title, unless it is there already.
+static bool add_title(Pool **texts, SiteTitle **titles, int *count, const Json *title)
+{
+    const char *name = json_text(title);
+    if (!title || !title->name || !name[0] || *count == MAX_TITLES)
+        return true;
+    for (int i = 0; i < *count; i++)
+        if (strcmp((*titles)[i].name, name) == 0)
+            return true;
+    SiteTitle added = {pool_text(texts, name), pool_text(texts, translate_language(title->name))};
+    if (!added.name || !added.language || !array_grow(titles, *count, sizeof **titles))
+        return false;
+    (*titles)[(*count)++] = added;
+    return true;
+}
+
+// Everything that this manga is called, starting with `main`.
+static bool read_titles(Pool **texts, SiteTitle **titles, int *count, const Json *attributes,
+                        const char *main)
+{
+    const Json *own = json_get(attributes, "title"), *all = json_get(attributes, "altTitles");
+    bool ok = true;
+    for (int others = 0; others < 2; others++)
+        for (const Json *t = own ? own->first : NULL; ok && t; t = t->next)
+            ok = (strcmp(json_text(t), main) != 0) != others ||
+                 add_title(texts, titles, count, t);
+    for (const Json *item = all ? all->first : NULL; ok && item; item = item->next)
+        for (const Json *t = item->first; ok && t; t = t->next)
+            ok = add_title(texts, titles, count, t);
+    return ok;
+}
+
+// With line breaks in between, or NULL.
+static const char *join_titles(Pool **texts, const SiteTitle *titles, int count)
+{
+    size_t size = 1, used = 0;
+    for (int i = 0; i < count; i++)
+        size += strlen(titles[i].name) + 1;
+    char *all = malloc(size);
+    if (!all)
+        return NULL;
+    all[0] = 0;
+    for (int i = 0; i < count; i++)
+        used += (size_t)snprintf(all + used, size - used, i ? "\n%s" : "%s", titles[i].name);
+    const char *joined = pool_text(texts, all);
+    free(all);
+    return joined;
+}
+
 static const char *read_manga(const Json *data, const char *id, const char *language,
                               FoundManga *found)
 {
@@ -191,6 +240,9 @@ static const char *read_manga(const Json *data, const char *id, const char *lang
     found->title = pool_text(texts, title);
     found->manga.site = NAME;
     found->manga.url = pool_print(texts, "https://mangadex.org/title/%s", id);
+    if (!read_titles(texts, (SiteTitle **)&found->manga.titles, &found->manga.title_count, a,
+                     title))
+        return out_of_memory;
     const Json *tags = json_get(a, "tags");
     for (const Json *t = tags ? tags->first : NULL; t; t = t->next) {
         const char *name = pick(json_get(json_get(t, "attributes"), "name"), "en");
@@ -281,8 +333,12 @@ static bool add_entry(FoundList *found, const Json *item, const char *words, con
     for (int i = 0; i < 4; i++)
         if (strcmp(json_text(json_get(a, "status")), statuses[i][0]) == 0)
             status = statuses[i][1];
+    SiteTitle *titles = NULL;
+    int title_count = 0;
+    bool complete = read_titles(texts, &titles, &title_count, a, title);
     FoundEntry entry = {
         .title = pool_text(texts, title),
+        .titles = complete ? join_titles(texts, titles, title_count) : NULL,
         .other_title = pool_text(texts, other_title(a, title, words, language)),
         .url = pool_print(texts, "https://mangadex.org/title/%s", id),
         .cover = cover_url(texts, item, id, 256),
@@ -292,11 +348,13 @@ static bool add_entry(FoundList *found, const Json *item, const char *words, con
         .year = (int)json_number(json_get(a, "year")),
     };
     free(about);
+    free(titles);
     const Json *languages = json_get(a, "availableTranslatedLanguages");
     for (const Json *l = languages ? languages->first : NULL; l; l = l->next)
         entry.in_language = entry.in_language ||
                             strcmp(translate_language(json_text(l)), language) == 0;
-    if (!entry.title || !entry.other_title || !entry.url || !authors || !entry.about ||
+    if (!entry.title || !entry.titles || !entry.other_title || !entry.url || !authors ||
+        !entry.about ||
         !array_grow(&found->entries, found->count, sizeof *found->entries))
         return false;
     found->entries[found->count++] = entry;
