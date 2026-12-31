@@ -4,6 +4,7 @@
 #include "library.h"
 #include "remove.h"
 #include "settings.h"
+#include "settings_view.h"
 #include "text.h"
 #include "ui.h"
 
@@ -107,19 +108,7 @@ static void draw_menu(DrawList *list)
             app_remove(v.deleting, NULL);
         return;
     }
-    MenuItem items[80];
-    int count = 0;
-    for (; ui_menu_is_open() && count < language_count && count < 80; count++)
-        items[count] = (MenuItem){
-            .text = languages[count].name,
-            .checked = strcmp(languages[count].code, settings_get()->language) == 0};
-    int chosen = ui_menu(list, items, count);
-    if (chosen < 0)
-        return;
-    Settings settings = *settings_get();
-    snprintf(settings.language, sizeof settings.language, "%s", languages[chosen].code);
-    settings_set(settings);
-    plat_request_redraw(); // the button has already been drawn
+    settings_language_menu(list);
 }
 
 static void draw_message(DrawList *list, const Library *library)

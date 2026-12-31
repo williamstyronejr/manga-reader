@@ -1,6 +1,7 @@
 #include "settings_view.h"
 #include "app.h"
 #include "fs.h"
+#include "language.h"
 #include "library.h"
 #include "settings.h"
 #include "text.h"
@@ -17,7 +18,7 @@
 #define COLUMN 820.0f // the widest that everything gets
 
 // What the arrow keys go through.
-typedef enum { ROW_FOLDER, ROW_SMOOTH, ROW_LIMIT, ROW_COUNT } Row;
+typedef enum { ROW_FOLDER, ROW_LANGUAGE, ROW_SMOOTH, ROW_LIMIT, ROW_COUNT } Row;
 
 static struct {
     TextBox box;
@@ -113,6 +114,42 @@ static bool draw_switch(DrawList *list, Row row, const char *title, const char *
     return chosen;
 }
 
+static void draw_language(DrawList *list, float x, float *y, float w)
+{
+    float s = list->scale, top = roundf((*y - v.scroll.position) * s);
+    const char *name = language_name(settings_get()->language);
+    float button_w = ui_menu_button_width("", name, s), button_x = roundf(x + w - button_w);
+    float room = fmaxf(w - button_w - 24 * s, 1);
+    const char *about = "Chapters show and download in this language. A manga can have its own, which "
+                        "is chosen above its chapters.";
+    int lines = ui_lines(NULL, about, s, 0, 0, room, 0, 9);
+    float h = 46 + LINE * (float)lines;
+    bool chosen = draw_row(list, ROW_LANGUAGE, x, top, w, roundf(h * s));
+    *y += h;
+    text_draw(list, "Preferred language", x, top + 26 * s, 16 * s, TEXT_BRIGHT, room);
+    ui_lines(list, about, s, x, top + 48 * s, room, TEXT_DIM, 9);
+    ui_menu_button(list, "", name, button_x, top + 9 * s);
+    if (chosen)
+        ui_menu_open(button_x, top + roundf(9 * s), button_w, roundf(MENU_BUTTON * s));
+}
+
+void settings_language_menu(DrawList *list)
+{
+    MenuItem items[80];
+    int count = 0;
+    for (; ui_menu_is_open() && count < language_count && count < 80; count++)
+        items[count] = (MenuItem){
+            .text = languages[count].name,
+            .checked = strcmp(languages[count].code, settings_get()->language) == 0};
+    int chosen = ui_menu(list, items, count);
+    if (chosen < 0)
+        return;
+    Settings settings = *settings_get();
+    snprintf(settings.language, sizeof settings.language, "%s", languages[chosen].code);
+    settings_set(settings);
+    plat_request_redraw(); // the button has already been drawn
+}
+
 void settings_view_draw(DrawList *list, float dt)
 {
     list->background = BACKGROUND;
@@ -166,9 +203,10 @@ void settings_view_draw(DrawList *list, float dt)
     for (int i = 0; i < 3; i++)
         text_draw(list, notes[i], left, (300 + LINE * (float)i) * s - up, 13 * s, TEXT_DIM, w);
 
+    float row_y = 364; // logical units
+    draw_language(list, left, &row_y, w);
     Settings settings = *settings_get();
     bool changed = false;
-    float row_y = 364; // logical units
     if (draw_switch(list, ROW_SMOOTH, "Smooth scrolling",
                     "While reading, the arrow keys move the page evenly for as long as you hold "
                     "them, and it glides to a stop.",
@@ -199,12 +237,15 @@ void settings_view_draw(DrawList *list, float dt)
         plat_request_redraw();
     v.limit = limit;
     ui_scroll_bar(list, &v.scroll, v.limit);
+    settings_language_menu(list);
 }
 
 void settings_view_event(const Event *event)
 {
     if (event->type == EVENT_SCROLL)
         ui_scroll_event(&v.scroll, event);
+    if (event->type == EVENT_TEXT && ui_menu_is_open())
+        return;
     if (v.selected != ROW_FOLDER) {
         if (event->type == EVENT_KEY && event->key == KEY_ENTER) {
             v.enter = true;
