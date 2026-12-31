@@ -47,6 +47,7 @@ static struct {
     int menu_chapter;
     char menu_name[1024]; // of that chapter
     bool ask_delete; // for the selected chapter, once it is in view
+    bool all_tags; // also those that take more than two rows
 
     // From the last frame, for events.
     float height, list_top;
@@ -152,7 +153,7 @@ static Image *find_cover(const Book *book, float dt)
         return NULL;
     // Only this cover matters now. The others stay, for when we go back.
     int index = (int)(manga - library->manga);
-    library_want(index, index + 1, 0, library->count);
+    library_want(NULL, index, index + 1, 0, library->count);
     if (!manga->cover.width) {
         v.fade = 0;
         return NULL;
@@ -320,18 +321,21 @@ static bool draw_offer(DrawList *list, const Book *book, int index, float right,
 
 // Rows of tags, as many as there is room for in two. Returns their height; all of
 // this is in physical pixels.
-static float draw_tags(DrawList *list, const Book *book, float left, float y, float room)
+static float draw_tags(DrawList *list, const Book *book, float left, float y, float room,
+                       const char **clicked)
 {
     float s = list->scale, h = roundf(24 * s), gap = roundf(6 * s), size = 12 * s;
     float x = left, bottom = 0, more = text_width("+99", size) + 18 * s;
     int row = 0;
     for (int i = 0; i < book->stored.tag_count; i++) {
         const char *tag = book->stored.tags[i];
+        bool is_rest = false;
         char rest[16];
         float w = roundf(fminf(text_width(tag, size) + 18 * s, room));
         bool last = i == book->stored.tag_count - 1;
-        if (x > left && x + w + (row && !last ? gap + more : 0) > left + room) {
-            if (row) {
+        if (x > left && x + w + (row && !last && !v.all_tags ? gap + more : 0) > left + room) {
+            if (row && !v.all_tags) {
+                is_rest = true;
                 snprintf(rest, sizeof rest, "+%d", book->stored.tag_count - i);
                 tag = rest;
                 w = roundf(text_width(tag, size) + 18 * s);
@@ -342,8 +346,17 @@ static float draw_tags(DrawList *list, const Book *book, float left, float y, fl
                 y += h + gap;
             }
         }
-        draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2, .color = CARD});
-        text_draw(list, tag, x + 9 * s, ui_baseline(y, h, size), size, TEXT_NORMAL, w - 17 * s);
+        bool hover = ui_hover(x, y, w, h);
+        draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2,
+                               .color = hover ? 0xFF3A3A46 : CARD});
+        text_draw(list, tag, x + 9 * s, ui_baseline(y, h, size), size,
+                  hover ? TEXT_BRIGHT : TEXT_NORMAL, w - 17 * s);
+        if (ui_clicked(x, y, w, h) && is_rest) {
+            v.all_tags = true;
+            plat_request_redraw();
+        } else if (ui_clicked(x, y, w, h)) {
+            *clicked = tag;
+        }
         x += w + gap;
         bottom = (float)(row + 1) * (h + gap) + gap;
     }
@@ -696,15 +709,15 @@ void detail_view_draw(DrawList *list, float dt)
     // In a wide window only the right column moves.
     float still = wide ? 0 : offset;
     float back_x = (MARGIN - 10) * s, back_y = 22 * s - still, back_h = 34 * s;
-    char back_text[40];
+    char back_text[300];
     snprintf(back_text, sizeof back_text, "\xE2\x86\x90  %s", app_manga_is_from());
-    float back_w = text_width(back_text, 14 * s) + 20 * s;
+    float back_w = fminf(text_width(back_text, 14 * s), 240 * s) + 20 * s; // tags can be long
     bool back = ui_hover(back_x, back_y, back_w, back_h);
     if (back)
         draw_quad(list, (Quad){.x = back_x, .y = back_y, .w = back_w, .h = back_h,
                                .radius = 8 * s, .color = CARD});
     text_draw(list, back_text, back_x + 10 * s, ui_baseline(back_y, back_h, 14 * s),
-              14 * s, back ? TEXT_BRIGHT : TEXT_NORMAL, 0);
+              14 * s, back ? TEXT_BRIGHT : TEXT_NORMAL, back_w - 19 * s);
     if (ui_clicked(back_x, back_y, back_w, back_h)) {
         app_leave_manga();
         return;
@@ -738,7 +751,12 @@ void detail_view_draw(DrawList *list, float dt)
 
     float head_x = roundf(list_left * s), head_w = list_width * s;
     float head = roundf((wide ? TOP + 72 + names : TOP + cover_h + 18) * s);
-    head += draw_tags(list, book, head_x, head - offset, head_w);
+    const char *tag = NULL;
+    head += draw_tags(list, book, head_x, head - offset, head_w, &tag);
+    if (tag) {
+        app_show_tag(tag);
+        return;
+    }
     head += draw_buttons(list, book, head_x, head - offset, head_w);
     list_top = head / s + (wide ? 12 : 2);
     if (list_top != v.list_top)

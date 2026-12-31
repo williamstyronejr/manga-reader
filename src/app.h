@@ -17,6 +17,8 @@ void app_show_chapter(int chapter);
 // added to the library, or to the open manga as another source.
 void app_show_search(const char *words, bool for_open_manga);
 void app_show_settings(void);
+void app_show_tags(void);                // all of them
+void app_show_tag(const char *tag);      // the manga in the library that have it
 // Goes on with the library in the folder with this name, as the user has typed it, and
 // remembers it; "" is the usual one. Makes the folder if there is none. Returns NULL, or
 // why it cannot be done, and then nothing has changed.

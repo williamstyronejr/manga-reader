@@ -66,8 +66,12 @@ there and press F5; the space on the disk is only free once you empty it. On a n
 drive Windows has no Recycle Bin and asks before it deletes for good. What you have read,
 sources and choices are kept, in case you add the manga again.
 
-The bar on the left leads to the library, the search and the settings. In narrow windows it
-only shows small icons, and while you read it is not there.
+The bar on the left leads to the library, the search, the tags and the settings. In narrow
+windows it only shows small icons, and while you read it is not there.
+
+Click a tag above the chapters of a manga to see everything in your library that has it.
+"Tags" in the bar, or `T` in the library, lists all of them with the number of manga each. The
+tags come from the websites that a manga is linked to, so one that is only on disk has none.
 
 Click a manga to see its chapters, and a chapter to read it. Escape, Backspace or
 the back button of the mouse go back.
@@ -86,7 +90,7 @@ the back button of the mouse go back.
 | `S` | library: settings; chapters: choose the source, or find one | dual pages: move on by one, if the wrong two are together |
 | `L` | choose the language | |
 | `O` | chapters: list them from the first to the last, or the other way around | |
-| `T` | chapters: choose the title to show | |
+| `T` | library: all tags; chapters: choose the title to show | |
 | `?`, F1 | | show or hide the list of these keys |
 | Delete | move to the trash, after asking | |
 | F5 | look for changes; for a manga, also on its websites | |
@@ -199,7 +203,8 @@ CPU. `--cpu` forces that.
 | File | Role |
 | --- | --- |
 | `src/app.c` | Switches between the screens |
-| `src/library_view.c` | The library screen |
+| `src/library_view.c` | The library screen, also with only the manga that have a tag |
+| `src/tags_view.c` | The screen with all tags |
 | `src/detail_view.c` | The screen with the chapters of a manga |
 | `src/reader_view.c` | The screen that shows pages |
 | `src/shortcuts.c` | The list of keys in the reader |
@@ -211,6 +216,7 @@ CPU. `--cpu` forces that.
 | `src/ui.c` | What the screens share: colors, animation, scrolling, menus |
 | `src/library.c` | Finds manga and loads covers on background threads |
 | `src/names.c` | By which titles the manga in the library are known, to search them and to recognize them on websites |
+| `src/tags.c` | Which manga in the library have which tags |
 | `src/store.c` | The database: progress, sources, titles, tags, choices, downloads to come. Extractors hand over what they find with `store_sync` |
 | `src/download.c` | Looks up manga and downloads chapters on background threads |
 | `src/remove.c` | Deletes manga and chapters on a background thread, once no download is busy there |

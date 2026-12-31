@@ -139,6 +139,8 @@ set(app_sources
   src/shortcuts.c
   src/sidebar.c
   src/store.c
+  src/tags.c
+  src/tags_view.c
   src/text.c
   src/textbox.c
   src/touch.c

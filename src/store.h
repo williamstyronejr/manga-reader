@@ -147,6 +147,9 @@ typedef enum {
     // Just the titles that the user wants to see instead of the names of the folders, sorted
     // by those with strcmp. Also of manga that are gone.
     CHOSEN_NAMES,
+    // Not names but tags, in the place of the titles: every manga with each of its tags,
+    // sorted by manga with strcmp. Also of manga that are gone.
+    ALL_TAGS,
     NAME_KINDS
 } NameKind;
 

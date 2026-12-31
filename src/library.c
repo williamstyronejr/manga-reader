@@ -456,14 +456,17 @@ void library_remove(const char *title)
     lib.kept_first -= index < lib.kept_first;
 }
 
-void library_want(int first, int last, int keep_first, int keep_last)
+void library_want(const int *only, int first, int last, int keep_first, int keep_last)
 {
     if (lib.scanning)
         return;
+    int next = keep_first;
     for (int i = lib.kept_first; i < lib.kept_last && i < lib.view.count; i++) {
         Manga *manga = &lib.view.manga[i];
-        if ((i < keep_first || i >= keep_last) && manga->state != MANGA_LOADING &&
-            manga->cover.width) {
+        while (next < keep_last && (only ? only[next] : next) < i)
+            next++;
+        bool keep = next < keep_last && (only ? only[next] : next) == i;
+        if (!keep && manga->state != MANGA_LOADING && manga->cover.width) {
             image_free(&manga->cover);
             manga->cover = (Image){0};
             manga->state = MANGA_UNLOADED;
@@ -472,7 +475,11 @@ void library_want(int first, int last, int keep_first, int keep_last)
     }
     // Covers that were still loading when they went out of range stay on the
     // books, so that they are dropped by a later call.
-    int low = keep_first, high = keep_last;
+    int low = lib.view.count, high = 0;
+    if (keep_first < keep_last) {
+        low = only ? only[keep_first] : keep_first;
+        high = (only ? only[keep_last - 1] : keep_last - 1) + 1;
+    }
     for (int i = lib.kept_first; i < lib.kept_last && i < lib.view.count; i++)
         if (lib.view.manga[i].state != MANGA_UNLOADED) {
             low = i < low ? i : low;
@@ -485,7 +492,7 @@ void library_want(int first, int last, int keep_first, int keep_last)
     int place = 0;
     bool news = false;
     for (int i = first; i < last; i++)
-        news = enqueue(i, &place) || news;
+        news = enqueue(only ? only[i] : i, &place) || news;
     cut_queue(place); // the rest is not wanted any more
     mutex_unlock(&lib.lock);
     if (news)

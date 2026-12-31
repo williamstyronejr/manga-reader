@@ -732,7 +732,11 @@ static StoredNames read_names(sqlite3 *db, const char *library, const Job *job)
 {
     StoredNames names = {0};
     run(db, "BEGIN"); // so that all of it is from the same moment
-    sqlite3_stmt *s = execute(db, job->names == CHOSEN_NAMES ?
+    sqlite3_stmt *s = execute(db, job->names == ALL_TAGS ?
+        "SELECT DISTINCT manga.name, tag.name FROM source_tag"
+        " JOIN tag ON tag.id = source_tag.tag JOIN source ON source.id = source_tag.source"
+        " JOIN manga ON manga.id = source.manga JOIN library ON library.id = manga.library"
+        " WHERE library.path = ?1 ORDER BY manga.name" : job->names == CHOSEN_NAMES ?
         "SELECT manga.name, manga.title FROM manga JOIN library ON library.id = manga.library"
         " WHERE library.path = ?1 AND manga.title IS NOT NULL ORDER BY manga.name" :
         "SELECT manga.name, title.name FROM title JOIN source ON source.id = title.source"
@@ -749,7 +753,7 @@ static StoredNames read_names(sqlite3 *db, const char *library, const Job *job)
         names.titles[names.title_count++] = title;
     }
     sqlite3_finalize(s);
-    s = job->names == CHOSEN_NAMES ? NULL : execute(db,
+    s = job->names != ALL_NAMES ? NULL : execute(db,
         "SELECT manga.name, source.site, source.url FROM source"
         " JOIN manga ON manga.id = source.manga JOIN library ON library.id = manga.library"
         " WHERE library.path = ?1 ORDER BY manga.deleted, source.id", library, job);
