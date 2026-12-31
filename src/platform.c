@@ -36,6 +36,21 @@ void plat_request_redraw(void)
     plat.dirty = true;
 }
 
+void plat_redraw_at(uint64_t ns)
+{
+    if (!plat.redraw_at || ns < plat.redraw_at)
+        plat.redraw_at = ns;
+}
+
+int plat_wait_limit(void)
+{
+    if (!plat.redraw_at)
+        return -1;
+    uint64_t now = plat_now_ns();
+    uint64_t ms = plat.redraw_at > now ? (plat.redraw_at - now + 999999) / 1000000 : 0;
+    return ms < 60000 ? (int)ms : 60000;
+}
+
 void plat_wake(void)
 {
     mutex_lock(&wake.lock);
@@ -58,6 +73,10 @@ void plat_check_wake(void)
     plat.dirty = plat.dirty || wake.pending;
     wake.pending = false;
     mutex_unlock(&wake.lock);
+    if (plat.redraw_at && plat_now_ns() >= plat.redraw_at) {
+        plat.dirty = true;
+        plat.redraw_at = 0;
+    }
 }
 
 void plat_event(Event event)
@@ -86,6 +105,7 @@ void plat_quit(void)
 void plat_build_frame(int width, int height, float scale)
 {
     plat.dirty = false;
+    plat.redraw_at = 0;
     plat.list.width = width;
     plat.list.height = height;
     plat.list.scale = scale;

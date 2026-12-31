@@ -33,6 +33,10 @@ bool ui_clicked(float x, float y, float w, float h);
 // Moves value towards target, quickly at first.
 float ui_approach(float value, float target, float speed, float dt, float close_enough);
 uint32_t ui_opacity(uint32_t color, float opacity);
+// For things that go away by themselves: a time to be gone by, and how visible they
+// are until then if fading takes this many seconds. No frames are drawn before that.
+uint64_t ui_seconds_from_now(float seconds);
+float ui_fade_out(uint64_t gone, float seconds);
 
 void ui_centered(DrawList *list, const char *text, float y, float size, uint32_t color);
 // The baseline that puts text in the middle of a box.
@@ -72,7 +76,7 @@ bool ui_delete_menu(DrawList *list, const char *what);
 // A line at the bottom of the window. It goes away after a while, or if `stays` is
 // set, with the next one.
 void ui_say(const char *text, bool stays);
-void ui_draw_message(DrawList *list, float dt); // on top of everything
+void ui_draw_message(DrawList *list); // on top of everything
 
 typedef struct {
     float position, target; // logical units

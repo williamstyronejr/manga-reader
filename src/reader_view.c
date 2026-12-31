@@ -23,6 +23,7 @@
 #define MAX_ZOOM 8.0f
 #define MIN_STRIP_ZOOM 0.3f
 #define FINGER_PAUSE_NS 150000000u // without scrolling: the next one is a new gesture
+#define FADE 0.67f // seconds that the title bar and the page number take to go away
 #define SAVE_NS 1000000000u // between two saves while scrolling
 #define EDGE_PAUSE_NS 250000000u // rest needed at the edge before scrolling on turns the page
 
@@ -50,8 +51,9 @@ static struct {
     bool unsaved;    // which has yet to be saved
     uint64_t saved;  // when that was last done
 
-    // How visible the title bar and the page number are. They fade below 1.
-    float bar, note;
+    uint64_t bar, note;  // when the title bar and the page number are gone
+    bool bar_live;       // the title bar was visible in the last frame, for clicks
+    bool on_bar;         // the pointer was on it, which keeps it there
     const char *message; // shown instead of the page number
 
     bool pressed, dragged;
@@ -78,7 +80,7 @@ static void show_page(int page, bool ending)
     v.top_shape = 0;
     v.limit_x = v.min_y = v.max_y = 0;
     v.scale = 0;
-    v.note = 2;
+    v.note = ui_seconds_from_now(1.3f);
     v.message = NULL;
 }
 
@@ -106,7 +108,7 @@ void reader_view_open(int chapter)
     open_chapter(chapter);
     show_page(0, false);
     v.resume = true;
-    v.bar = 3;
+    v.bar = ui_seconds_from_now(2);
 }
 
 void reader_view_close(void)
@@ -428,7 +430,7 @@ static void change(Settings settings)
     if (v.zoom < 1)
         v.zoom = 1;
     show_page(page, false);
-    v.bar = 2;
+    v.bar = ui_seconds_from_now(1.3f);
 }
 
 static void set_view(ReaderView view)
@@ -472,17 +474,29 @@ static bool button(DrawList *list, const char *text, float *x, bool on, float op
     return live && ui_clicked(*x, 0, w, BAR * s);
 }
 
-static void draw_title_bar(DrawList *list, const Book *book, float dt)
+static void keep_bar(float seconds) // at least
+{
+    uint64_t gone = ui_seconds_from_now(seconds);
+    v.bar = gone > v.bar ? gone : v.bar;
+}
+
+// How visible the title bar is.
+static float update_bar(void)
+{
+    // While the pointer rests on it there may be no frames, so what counts is that it
+    // was there until now.
+    bool before = v.on_bar;
+    v.on_bar = ui_hover(0, 0, v.window_w, BAR * v.s);
+    if (before || v.on_bar)
+        keep_bar(0.8f);
+    return v.on_bar ? 1 : ui_fade_out(v.bar, FADE);
+}
+
+static void draw_title_bar(DrawList *list, const Book *book, float opacity)
 {
     float s = v.s, h = BAR * s;
-    bool live = v.bar > 0; // nobody clicks a button that cannot be seen
-    if (ui_hover(0, 0, v.window_w, h)) {
-        v.bar = fmaxf(v.bar, 1.2f);
-    } else if (v.bar > 0) {
-        v.bar = fmaxf(v.bar - dt * 1.5f, 0);
-        ui.moving = true;
-    }
-    float opacity = fminf(v.bar, 1);
+    bool live = v.bar_live; // nobody clicks a button that cannot be seen
+    v.bar_live = opacity > 0;
     if (opacity <= 0)
         return;
     draw_quad(list, (Quad){.w = v.window_w, .h = h,
@@ -540,15 +554,11 @@ static void draw_title_bar(DrawList *list, const Book *book, float dt)
         plat_request_redraw();
 }
 
-static void draw_note(DrawList *list, const Book *book, float dt)
+static void draw_note(DrawList *list, const Book *book, float bar)
 {
-    float s = v.s, opacity = fminf(fmaxf(v.note, v.bar), 1);
-    if (v.note > 0) {
-        v.note = fmaxf(v.note - dt * 1.5f, 0);
-        ui.moving = true;
-        if (v.note <= 0)
-            v.message = NULL;
-    }
+    float s = v.s, note = ui_fade_out(v.note, FADE), opacity = fmaxf(note, bar);
+    if (note <= 0)
+        v.message = NULL;
     if (opacity <= 0 || book->page_count == 0)
         return;
     char number[48];
@@ -595,8 +605,9 @@ void reader_view_draw(DrawList *list, float dt)
             draw_sheet(list, book, dt);
         track(book);
     }
-    draw_note(list, book, dt);
-    draw_title_bar(list, book, dt); // may lead to another screen
+    float bar = update_bar();
+    draw_note(list, book, bar);
+    draw_title_bar(list, book, bar); // may lead to another screen
 }
 
 // ---------------------------------------------------------------- Moving around
@@ -619,13 +630,13 @@ static void turn_chapter(int step)
                                           : "The chapter before is not downloaded"
                     : step > 0 ? "This was the last page"
                                : "This is the first page";
-        v.note = 2.5f;
+        v.note = ui_seconds_from_now(1.7f);
         return;
     }
     open_chapter(chapter);
     show_page(step > 0 ? 0 : INT_MAX, step < 0);
     v.jumped = step < 0;
-    v.bar = 2.5f; // shows the name of the chapter
+    v.bar = ui_seconds_from_now(1.7f); // shows the name of the chapter
 }
 
 // In a strip, to the top of the next page, or of this one or the one before.
@@ -649,7 +660,7 @@ static void turn_in_strip(const Book *book, int step)
     v.jumped = v.jumped && step < 0;
     v.placed = true;
     v.ending = false;
-    v.note = 2;
+    v.note = ui_seconds_from_now(1.3f);
     v.message = NULL;
 }
 
@@ -827,11 +838,11 @@ void reader_view_event(const Event *event)
         if (v.pressed)
             drag(event->x, event->y);
         else
-            v.bar = fmaxf(v.bar, 2);
+            keep_bar(1.3f);
         break;
     case EVENT_CLICK:
         // Clicks on the title bar are dealt with when drawing it.
-        v.pressed = event->y >= BAR * v.s || v.bar <= 0;
+        v.pressed = event->y >= BAR * v.s || !v.bar_live;
         v.dragged = false;
         v.press_x = v.drag_x = event->x;
         v.press_y = v.drag_y = event->y;

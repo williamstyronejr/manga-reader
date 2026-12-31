@@ -20,7 +20,7 @@
 #define WIDE 640.0f // from here on, the cover gets a column of its own
 #define MAX_LIST 900.0f
 #define STATE 134.0f // room for draw_state...
-#define DELETE 30.0f // ...and the button next to it
+#define DELETE_WIDTH 30.0f // ...and the button next to it
 #define ROOMY 400.0f // rows narrower than this do not have that button
 
 enum { MAX_ITEMS = 100 }; // in a menu
@@ -233,7 +233,7 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
                   size, hover ? TEXT_BRIGHT : TEXT_DIM, 0);
         if (!roomy || !chapter->path)
             return w;
-        float can = roundf(DELETE * s);
+        float can = roundf(DELETE_WIDTH * s);
         x = roundf(x - can);
         hover = ui_hover(x, y, can, h);
         if (hover)
@@ -584,7 +584,7 @@ void detail_view_draw(DrawList *list, float dt)
             draw_quad(list, (Quad){.x = left, .y = y + 11 * s, .w = 3 * s, .h = row - 22 * s,
                                    .radius = 1.5f * s, .color = ACCENT});
         float state_w = draw_state(list, book, i, left + row_w, y, row, hover, roomy);
-        float offer_w, state_room = fmaxf(state_w, (STATE + (roomy ? DELETE : 0)) * s);
+        float offer_w, state_room = fmaxf(state_w, (STATE + (roomy ? DELETE_WIDTH : 0)) * s);
         draw_offer(list, book, i, left + row_w - state_room, y, row,
                    fminf(row_w * 0.3f, 240 * s), hover, &offer_w);
         if (offer_w > 0)

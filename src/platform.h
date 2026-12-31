@@ -75,6 +75,10 @@ int plat_run(const AppDesc *app);
 // Call these only from inside the callbacks above. A redraw requested while
 // drawing gives another frame after this one, for animation.
 void plat_request_redraw(void);
+// The same at a later time (see plat_now_ns), for things that have to change by
+// themselves. The app sleeps until then. Any frame before that makes the platform
+// forget it, so whoever still needs it asks again while drawing.
+void plat_redraw_at(uint64_t ns);
 void plat_quit(void);
 void plat_paste(void); // asks for EVENT_PASTE; nothing comes if there is no text
 // While on, a key that types something gives EVENT_TEXT instead of EVENT_KEY.

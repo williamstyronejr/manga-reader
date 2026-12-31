@@ -869,6 +869,9 @@ static bool wait_events(void)
         int left = now < w.next_frame ? (int)((w.next_frame - now) / 1000000) + 1 : 0;
         timeout = timeout < 0 || left < timeout ? left : timeout;
     }
+    int limit = plat_wait_limit();
+    if (limit >= 0 && (timeout < 0 || limit < timeout))
+        timeout = limit;
     if (should_draw()) {
         wl_display_cancel_read(w.display);
         return true; // the repeated key needs a new frame

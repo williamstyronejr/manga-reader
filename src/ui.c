@@ -75,6 +75,24 @@ uint32_t ui_opacity(uint32_t color, float opacity)
     return (color & 0xFFFFFF) | (uint32_t)(opacity * 255 + 0.5f) << 24;
 }
 
+uint64_t ui_seconds_from_now(float seconds)
+{
+    return plat_now_ns() + (uint64_t)(seconds * 1e9f);
+}
+
+float ui_fade_out(uint64_t gone, float seconds)
+{
+    uint64_t now = plat_now_ns(), length = (uint64_t)(seconds * 1e9f);
+    if (now >= gone)
+        return 0;
+    if (gone - now > length) {
+        plat_redraw_at(gone - length);
+        return 1;
+    }
+    ui.moving = true;
+    return (float)(gone - now) / (float)length;
+}
+
 void ui_centered(DrawList *list, const char *text, float y, float size, uint32_t color)
 {
     float width = text_width(text, size), room = (float)list->width - 56 * list->scale;
@@ -323,26 +341,23 @@ bool ui_delete_menu(DrawList *list, const char *what)
 static struct {
     char text[256];
     bool stays;
-    float left; // seconds; it fades in the last one
+    uint64_t gone; // when it is, unless it stays
 } message;
 
 void ui_say(const char *text, bool stays)
 {
     snprintf(message.text, sizeof message.text, "%s", text);
     message.stays = stays;
-    message.left = 5;
+    message.gone = ui_seconds_from_now(5);
     plat_request_redraw();
 }
 
-void ui_draw_message(DrawList *list, float dt)
+void ui_draw_message(DrawList *list)
 {
-    if (message.left <= 0)
+    float s = list->scale, opacity = message.stays ? 1 : ui_fade_out(message.gone, 1);
+    if (opacity <= 0)
         return;
-    if (!message.stays) {
-        message.left -= dt;
-        ui.moving = true;
-    }
-    float s = list->scale, opacity = fmaxf(0, fminf(message.left, 1)), size = 14 * s;
+    float size = 14 * s;
     float room = (float)list->width - 80 * s, h = roundf(40 * s);
     float w = roundf(fminf(text_width(message.text, size), room) + 36 * s);
     float x = roundf(((float)list->width - w) / 2);
