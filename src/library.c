@@ -20,12 +20,14 @@ typedef struct Result {
     // one manga
     int index;
     int chapters;
-    uint32_t *pixels;
+    uint64_t picture;
+    uint32_t *pixels; // NULL also if the cover on show is still the right one
 } Result;
 
 typedef struct {
     int index;
     char *path;
+    uint64_t shown; // the picture that the cover on show is from, or 0
 } Job;
 
 static struct {
@@ -41,7 +43,7 @@ static struct {
     bool quit;
     int generation; // goes up with every scan; older results are thrown away
     bool scan;
-    Job queue[QUEUE_SIZE]; // rebuilt every time the view moves
+    Job queue[QUEUE_SIZE]; // most wanted first
     int queued;
     Result *results;
 
@@ -68,7 +70,7 @@ static char *first_picture(const char *folder, const FsList *list)
     return best ? fs_join(folder, best) : NULL;
 }
 
-static void load_manga(const char *folder, Result *result)
+static void load_manga(const char *folder, uint64_t shown, Result *result)
 {
     FsList list;
     if (!fs_list(folder, &list))
@@ -96,8 +98,11 @@ static void load_manga(const char *folder, Result *result)
     if (result->chapters == 0 && pages)
         result->chapters = 1; // pages directly in the folder
     fs_list_free(&list);
-    if (picture)
-        result->pixels = cover_load(picture, lib.cache_dir);
+    if (picture) {
+        result->picture = cover_id(picture);
+        if (!result->picture || result->picture != shown)
+            result->pixels = cover_load(picture, result->picture, lib.cache_dir);
+    }
     free(picture);
 }
 
@@ -114,7 +119,7 @@ THREAD_FUNCTION(worker)
     thread_lower_priority();
     mutex_lock(&lib.lock);
     while (!lib.quit) {
-        Job job = {-1, NULL};
+        Job job = {.index = -1};
         bool scan = lib.scan;
         if (scan) {
             lib.scan = false;
@@ -136,7 +141,7 @@ THREAD_FUNCTION(worker)
             if (scan)
                 result->found = fs_list(lib.view.path, &result->list);
             else if (job.path)
-                load_manga(job.path, result);
+                load_manga(job.path, job.shown, result);
         }
         free(job.path);
 
@@ -155,13 +160,42 @@ THREAD_FUNCTION(worker)
 
 // ---------------------------------------------------------------- Main thread
 
-static void clear_queue(void) // with the lock held
+static void cut_queue(int length) // with the lock held
 {
-    for (int i = 0; i < lib.queued; i++) {
-        lib.view.manga[lib.queue[i].index].state = MANGA_UNLOADED;
-        free(lib.queue[i].path);
+    while (lib.queued > length) {
+        Job *job = &lib.queue[--lib.queued];
+        lib.view.manga[job->index].state = MANGA_UNLOADED;
+        free(job->path);
     }
-    lib.queued = 0;
+}
+
+// Puts a manga at this place in the queue, and moves the place on by one, unless it is
+// loaded or a thread has it already. Returns whether it is new there. With the lock held.
+static bool enqueue(int index, int *place)
+{
+    Manga *manga = &lib.view.manga[index];
+    Job job = {.index = index};
+    int from = *place;
+    bool is_new = manga->state == MANGA_UNLOADED;
+    if (is_new) {
+        if (*place == QUEUE_SIZE)
+            return false;
+        cut_queue(QUEUE_SIZE - 1);
+        job.path = fs_join(lib.view.path, manga->title);
+        job.shown = manga->cover.width ? manga->picture : 0;
+        manga->state = MANGA_LOADING;
+        from = lib.queued++;
+    } else {
+        while (from < lib.queued && lib.queue[from].index != index)
+            from++;
+        if (from == lib.queued)
+            return false;
+        job = lib.queue[from];
+    }
+    memmove(&lib.queue[*place + 1], &lib.queue[*place],
+            (size_t)(from - *place) * sizeof *lib.queue);
+    lib.queue[(*place)++] = job;
+    return is_new;
 }
 
 static void free_manga(void)
@@ -196,7 +230,7 @@ void library_stop(void)
 {
     mutex_lock(&lib.lock);
     lib.quit = true;
-    clear_queue();
+    cut_queue(0);
     mutex_unlock(&lib.lock);
     condition_wake_all(&lib.work);
     for (int i = 0; i < lib.thread_count; i++)
@@ -217,7 +251,7 @@ void library_rescan(void)
 {
     lib.view.state = LIBRARY_SCANNING;
     mutex_lock(&lib.lock);
-    clear_queue();
+    cut_queue(0);
     lib.generation++;
     lib.scan = lib.scanning = true;
     mutex_unlock(&lib.lock);
@@ -249,9 +283,14 @@ static void take_manga(Result *result)
         return;
     }
     manga->state = MANGA_LOADED;
+    manga->known = true;
     manga->chapters = result->chapters;
+    if (manga->cover.width && result->picture && result->picture == manga->picture)
+        return;
+    image_free(&manga->cover);
+    manga->cover = (Image){0};
+    manga->picture = result->picture;
     if (result->pixels) {
-        image_free(&manga->cover);
         manga->cover = (Image){.width = COVER_W, .height = COVER_H, .pixels = result->pixels};
         manga->fade = 0;
         result->pixels = NULL;
@@ -298,11 +337,8 @@ void library_reload(const char *title)
     Manga *manga = library_find(title);
     if (manga && manga->state == MANGA_LOADING)
         manga->outdated = true;
-    if (!manga || manga->state != MANGA_LOADED)
-        return;
-    image_free(&manga->cover);
-    manga->cover = (Image){0};
-    manga->state = MANGA_UNLOADED;
+    else if (manga)
+        manga->state = MANGA_UNLOADED;
 }
 
 void library_remove(const char *title)
@@ -317,7 +353,7 @@ void library_remove(const char *title)
     int index = (int)(manga - lib.view.manga);
     // Those behind it get other positions, so what is under way has to start over.
     mutex_lock(&lib.lock);
-    clear_queue();
+    cut_queue(0);
     lib.generation++;
     mutex_unlock(&lib.lock);
     for (int i = 0; i < lib.view.count; i++)
@@ -337,10 +373,12 @@ void library_want(int first, int last, int keep_first, int keep_last)
         return;
     for (int i = lib.kept_first; i < lib.kept_last && i < lib.view.count; i++) {
         Manga *manga = &lib.view.manga[i];
-        if ((i < keep_first || i >= keep_last) && manga->state == MANGA_LOADED &&
+        if ((i < keep_first || i >= keep_last) && manga->state != MANGA_LOADING &&
             manga->cover.width) {
             image_free(&manga->cover);
+            manga->cover = (Image){0};
             manga->state = MANGA_UNLOADED;
+            manga->known = false;
         }
     }
     // Covers that were still loading when they went out of range stay on the
@@ -355,16 +393,12 @@ void library_want(int first, int last, int keep_first, int keep_last)
     lib.kept_last = high;
 
     mutex_lock(&lib.lock);
-    clear_queue();
-    for (int i = first; i < last && lib.queued < QUEUE_SIZE; i++) {
-        Manga *manga = &lib.view.manga[i];
-        if (manga->state != MANGA_UNLOADED)
-            continue;
-        manga->state = MANGA_LOADING;
-        lib.queue[lib.queued++] = (Job){i, fs_join(lib.view.path, manga->title)};
-    }
-    bool work = lib.queued > 0;
+    int place = 0;
+    bool news = false;
+    for (int i = first; i < last; i++)
+        news = enqueue(i, &place) || news;
+    cut_queue(place); // the rest is not wanted any more
     mutex_unlock(&lib.lock);
-    if (work)
+    if (news)
         condition_wake_all(&lib.work);
 }

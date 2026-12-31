@@ -2577,6 +2577,59 @@ static void test_quiet(const char *root)
     app_stop();
 }
 
+// Reads the folder of a manga again, while its cover has to stay on screen all the time.
+static Manga *reload(const char *title, uint32_t color)
+{
+    library_reload(title);
+    for (int i = 0; library_find(title)->state != MANGA_LOADED; i++) {
+        CHECK(i < 10000);
+        draw();
+        cpu_render(&list, pixels, WIDTH);
+        const Manga *manga = library_find(title);
+        CHECK(manga->known && (manga->state == MANGA_LOADED || on_screen(color)));
+        SLEEP_MS(1);
+    }
+    settle();
+    return library_find(title);
+}
+
+// A cover is only loaded again if it has become another one.
+static void test_covers(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/covers", root);
+    write_picture(inside(books, "One/Chapter 2"), "1.bmp", RED);
+    app_start(books);
+    settle();
+    const uint32_t *cover = library_find("One")->cover.pixels;
+    CHECK(cover && on_screen(RED));
+
+    // More chapters after the first one change nothing but their number.
+    write_picture(inside(books, "One/Chapter 3"), "1.bmp", GREEN);
+    Manga *manga = reload("One", RED);
+    CHECK(manga->chapters == 2 && manga->cover.pixels == cover && manga->fade == 1);
+    open_manga("One");
+    write_picture(inside(books, "One/Chapter 4"), "1.bmp", GREEN);
+    manga = reload("One", RED);
+    CHECK(manga->chapters == 3 && manga->cover.pixels == cover);
+    press(KEY_BACK);
+    settle();
+
+    // An earlier one has another first page, and a real cover comes before any page.
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", GREEN);
+    CHECK(reload("One", RED)->chapters == 4 && on_screen(GREEN) && !on_screen(RED));
+    write_picture(inside(books, "One"), "cover.bmp", BLUE);
+    reload("One", GREEN);
+    CHECK(on_screen(BLUE) && !on_screen(GREEN));
+    // The same name, but not the same file.
+    write_page(inside(books, "One"), "cover.bmp", 50, 75, RED, 75, RED);
+    reload("One", BLUE);
+    CHECK(on_screen(RED) && !on_screen(BLUE));
+    CHECK(fs_write(inside(books, "One/cover.bmp"), "broken", 6));
+    CHECK(!reload("One", RED)->cover.width && !on_screen(RED));
+    app_stop();
+}
+
 static void remove_downloads(const char *root, const char *books)
 {
     static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
@@ -2728,6 +2781,7 @@ int main(void)
     test_deleting(root);
     test_memory(root);
     test_quiet(root);
+    test_covers(root);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;

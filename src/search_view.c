@@ -374,7 +374,7 @@ void search_view_draw(DrawList *list, float dt)
         if (hover || selected)
             draw_highlight(list, x, y, row_w, h, selected);
         char chapters[32] = "";
-        if (manga->state == MANGA_LOADED)
+        if (manga->known)
             snprintf(chapters, sizeof chapters,
                      manga->chapters == 1 ? "%d chapter" : "%d chapters", manga->chapters);
         float chapters_w = text_width(chapters, 13 * s);
