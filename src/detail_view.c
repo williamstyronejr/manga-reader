@@ -76,6 +76,33 @@ static bool can_delete(const Book *book, int index)
     return book->chapters[index].path && !remove_is_going(book->title, book->chapters[index].name);
 }
 
+// Chapters without a number are at the end of the book. They stay there, unless there are
+// no others.
+static int count_numbered(const Book *book)
+{
+    int count = 0;
+    while (count < book->chapter_count && book->chapters[count].number >= 0)
+        count++;
+    return count ? count : book->chapter_count;
+}
+
+// Which chapter is in this row of the list, and the other way around. The book itself
+// always has them in the order they are read.
+static int swap_order(const Book *book, int index)
+{
+    int numbered = settings_get()->last_first ? count_numbered(book) : 0;
+    return index >= 0 && index < numbered ? numbered - 1 - index : index;
+}
+
+static void turn_order(void)
+{
+    Settings settings = *settings_get();
+    settings.last_first = !settings.last_first;
+    settings_set(settings);
+    v.show_selected = v.selected >= 0;
+    plat_request_redraw(); // part of the screen may have been drawn already
+}
+
 static void stop_download(const Book *book, const char *chapter) // NULL: all of them
 {
     download_cancel(book->title, chapter);
@@ -441,6 +468,27 @@ static float draw_buttons(DrawList *list, const Book *book, float left, float y,
     return next.y - y + box.h + 2 * roundf(8 * s);
 }
 
+// By what the chapters are sorted, with an arrow for the order. A click turns it around.
+// Ends at `right`; returns the width. In physical pixels; `y` is the baseline.
+static float draw_order(DrawList *list, const Book *book, float right, float y)
+{
+    if (!book->listed || book->chapter_count < 2)
+        return 0;
+    float s = list->scale, size = 14 * s;
+    const char *text = settings_get()->last_first ? "Number \xE2\x86\x93"
+                                                  : "Number \xE2\x86\x91";
+    float w = roundf(text_width(text, size)), pad = 8 * s;
+    Quad box = {.x = roundf(right - w) - pad, .y = y - 17 * s, .w = w + 2 * pad, .h = 24 * s,
+                .radius = 6 * s, .color = CARD};
+    bool hover = ui_hover(box.x, box.y, box.w, box.h);
+    if (hover)
+        draw_quad(list, box);
+    text_draw(list, text, box.x + pad, y, size, hover ? TEXT_BRIGHT : TEXT_NORMAL, 0);
+    if (ui_clicked(box.x, box.y, box.w, box.h))
+        turn_order();
+    return box.w + pad;
+}
+
 static const char *title_language(const char *code)
 {
     size_t length = strlen(code);
@@ -635,8 +683,9 @@ void detail_view_draw(DrawList *list, float dt)
     float list_top = v.list_top; // as of the last frame; what is above may still change it
 
     if (v.show_selected && v.selected >= 0) {
-        float top = list_top + (float)v.selected * ROW;
-        v.scroll.target = fminf(v.scroll.target, v.selected ? top - ROW : 0);
+        int above = swap_order(book, v.selected);
+        float top = list_top + (float)above * ROW;
+        v.scroll.target = fminf(v.scroll.target, above ? top - ROW : 0);
         v.scroll.target = fmaxf(v.scroll.target, top + 2 * ROW - v.height);
     }
     v.show_selected = v.show_selected && !book->listed; // try again once they are known
@@ -682,7 +731,10 @@ void detail_view_draw(DrawList *list, float dt)
     text_draw(list, name, x, (TOP + 26) * s - offset, 28 * s, TEXT_BRIGHT, room);
     if (names > 0)
         draw_other_names(list, book, name, x, (TOP + 51) * s - offset, room);
-    text_draw(list, about, x, (TOP + 54 + names) * s - offset, 14 * s, TEXT_DIM, room);
+    float about_y = (TOP + 54 + names) * s - offset;
+    // Above the right end of the list.
+    float order_w = draw_order(list, book, fminf(x + room, (list_left + list_width) * s), about_y);
+    text_draw(list, about, x, about_y, 14 * s, TEXT_DIM, fmaxf(room - order_w, 1));
 
     float head_x = roundf(list_left * s), head_w = list_width * s;
     float head = roundf((wide ? TOP + 72 + names : TOP + cover_h + 18) * s);
@@ -709,9 +761,10 @@ void detail_view_draw(DrawList *list, float dt)
     bool roomy = row_w >= ROOMY * s;
     int pointed = v.pointed;
     v.pointed = 0;
-    for (int i = first; i < v.count && top + (float)i * row < (float)list->height; i++) {
+    for (int k = first; k < v.count && top + (float)k * row < (float)list->height; k++) {
+        int i = swap_order(book, k);
         const Chapter *chapter = &book->chapters[i];
-        float y = top + (float)i * row;
+        float y = top + (float)k * row;
         bool hover = ui_hover(left, y, row_w, row), selected = i == v.selected;
         if (hover || selected)
             draw_quad(list, (Quad){.x = left, .y = y + s, .w = row_w, .h = row - 2 * s,
@@ -757,12 +810,19 @@ void detail_view_draw(DrawList *list, float dt)
     draw_menu(list, book);
 }
 
-static void select_chapter(int index)
+static void select_row(int row)
 {
     if (v.count == 0)
         return;
-    v.selected = index < 0 ? 0 : index >= v.count ? v.count - 1 : index;
+    row = row < 0 ? 0 : row >= v.count ? v.count - 1 : row;
+    v.selected = swap_order(book_update(), row);
     v.show_selected = true;
+}
+
+// Up or down from the one that is selected.
+static void move_selection(int rows)
+{
+    select_row(swap_order(book_update(), v.selected) + rows);
 }
 
 void detail_view_event(const Event *event)
@@ -772,10 +832,10 @@ void detail_view_event(const Event *event)
         return;
     switch (event->key) {
     case KEY_UP:
-        select_chapter(v.selected - 1);
+        move_selection(-1);
         break;
     case KEY_DOWN:
-        select_chapter(v.selected + 1);
+        move_selection(1);
         break;
     case KEY_PAGE_UP:
         v.scroll.target -= v.height * 0.85f;
@@ -784,15 +844,17 @@ void detail_view_event(const Event *event)
         v.scroll.target += v.height * 0.85f;
         break;
     case KEY_HOME:
-        select_chapter(0);
+        select_row(0);
         break;
     case KEY_END:
-        select_chapter(v.count - 1);
+        select_row(v.count - 1);
         break;
     case KEY_ENTER:
         if (v.count) {
-            if (v.selected < 0)
-                select_chapter(v.next); // or the first one
+            if (v.selected < 0 && v.next >= 0)
+                detail_view_select(v.next);
+            else if (v.selected < 0)
+                select_row(0);
             open_chapter(book_update(), v.selected);
         }
         break;
@@ -811,6 +873,10 @@ void detail_view_event(const Event *event)
         }
         break;
     }
+    case KEY_O:
+        if (v.count > 1)
+            turn_order();
+        break;
     case KEY_T:
         if (v.buttons[MENU_TITLE].w > 0 && v.buttons[MENU_TITLE].y >= 0)
             open_title_menu();

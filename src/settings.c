@@ -34,6 +34,8 @@ static void parse(char *text)
             current.erotica = strcmp(value, "show") == 0;
         if (strcmp(name, "scrolling") == 0)
             current.smooth_scrolling = strcmp(value, "smooth") == 0;
+        if (strcmp(name, "chapters") == 0)
+            current.last_first = strcmp(value, "last-first") == 0;
         if (strcmp(name, "pages") == 0)
             current.whole_chapter = strcmp(value, "all") == 0;
         if (strcmp(name, "language") == 0)
@@ -74,11 +76,12 @@ void settings_set(Settings settings)
     char *folder = fs_config_dir(), *path = folder ? fs_join(folder, "settings.txt") : NULL;
     char text[512];
     int size = snprintf(text, sizeof text,
-                        "view %s\ndirection %s\nscrolling %s\npages %s\nlanguage %s\nerotica %s\n"
-                        "%s%s%s",
+                        "view %s\ndirection %s\nscrolling %s\nchapters %s\npages %s\n"
+                        "language %s\nerotica %s\n%s%s%s",
                         views[current.view],
                         current.right_to_left ? "right-to-left" : "left-to-right",
                         current.smooth_scrolling ? "smooth" : "steps",
+                        current.last_first ? "last-first" : "first-first",
                         current.whole_chapter ? "all" : "limited", current.language,
                         current.erotica ? "show" : "hide", current.library[0] ? "library " : "",
                         current.library, current.library[0] ? "\n" : "");

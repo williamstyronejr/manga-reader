@@ -14,6 +14,7 @@ typedef struct {
     ReaderView view;
     bool right_to_left;
     bool smooth_scrolling; // in the reader, with the keys and the wheel
+    bool last_first;    // the list of chapters starts with the highest number
     bool whole_chapter; // keep all of its pages in memory, without a limit
     char language[16]; // to read in, see language.h; "" becomes English
     bool erotica; // whether searches show manga that their site calls that
