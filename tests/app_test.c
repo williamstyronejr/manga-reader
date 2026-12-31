@@ -3658,7 +3658,7 @@ static Quad page_quad(int number)
     return (Quad){0};
 }
 
-static bool near(float a, float b) { return fabsf(a - b) < 2.5f; }
+static bool about(float a, float b) { return fabsf(a - b) < 2.5f; }
 
 static void test_pinching(const char *root)
 {
@@ -3688,18 +3688,18 @@ static void test_pinching(const char *root)
         app_event(&(Event){.type = EVENT_ZOOM, .x = x, .y = before.y, .zoom = 1.1f});
     settle();
     Quad after = page_quad(1);
-    CHECK(near(after.y, before.y) && near(after.w, before.w * 1.4641f));
+    CHECK(about(after.y, before.y) && about(after.w, before.w * 1.4641f));
     app_event(&(Event){.type = EVENT_ZOOM, .x = x, .y = before.y, .zoom = 1 / 1.4641f});
     settle();
     after = page_quad(1);
-    CHECK(near(after.y, before.y) && near(after.w, before.w));
+    CHECK(about(after.y, before.y) && about(after.w, before.w));
     // The wheel does the same.
     point_at(x, before.y);
     for (int i = 0; i < 3; i++)
         scroll(-120, false, true);
     settle();
     after = page_quad(1);
-    CHECK(near(after.y, before.y) && near(after.w, before.w * 1.728f));
+    CHECK(about(after.y, before.y) && about(after.w, before.w * 1.728f));
     press(KEY_ZOOM_RESET);
     settle();
 
@@ -3723,20 +3723,20 @@ static void test_pinching(const char *root)
     }
     settle();
     after = page_quad(1);
-    CHECK(near(after.y, before.y - 40) && near(after.w, before.w * 1.5f));
+    CHECK(about(after.y, before.y - 40) && about(after.w, before.w * 1.5f));
     // One is lifted, and the other scrolls on, from where it is and without a jump.
     touch_up(send_event, 1);
     touch_up(send_event, 3);
     settle();
-    CHECK(near(page_quad(1).y, after.y));
+    CHECK(about(page_quad(1).y, after.y));
     touch_move(send_event, 2, x + 150, before.y - 60);
     touch_move(send_event, 2, x + 150, before.y - 90);
     settle();
-    CHECK(near(page_quad(1).y, after.y - 30));
+    CHECK(about(page_quad(1).y, after.y - 30));
     pass_time(200000000);
     touch_up(send_event, 2);
     settle();
-    CHECK(near(page_quad(1).y, after.y - 30));
+    CHECK(about(page_quad(1).y, after.y - 30));
 
     // Neither turns the page, nor is it a tap.
     press(KEY_1);
@@ -3760,7 +3760,7 @@ static void test_pinching(const char *root)
     }
     touch_up(send_event, 2);
     settle();
-    CHECK(color_at(x, y, RED) && page_top() == 0 && near(page_quad(0).h, HEIGHT));
+    CHECK(color_at(x, y, RED) && page_top() == 0 && about(page_quad(0).h, HEIGHT));
     drag_finger(600, y, -300, 0, true); // but the next finger does
     settle();
     CHECK(color_at(x, y, GREEN));
@@ -3770,10 +3770,10 @@ static void test_pinching(const char *root)
     touch_move(send_event, 2, x + 400, y);
     touch_cancel(send_event);
     settle();
-    CHECK(near(page_quad(0).h, HEIGHT * 8.0f) && color_at(x, y, GREEN));
+    CHECK(about(page_quad(0).h, HEIGHT * 8.0f) && color_at(x, y, GREEN));
     touch_move(send_event, 2, x, y); // the system has it now
     settle();
-    CHECK(near(page_quad(0).h, HEIGHT * 8.0f));
+    CHECK(about(page_quad(0).h, HEIGHT * 8.0f));
     press(KEY_BACK);
     press(KEY_BACK);
     settle();
