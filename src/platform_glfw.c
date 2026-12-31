@@ -285,8 +285,12 @@ int glfw_run(void)
                 glfwWaitEventsTimeout(rest); // nothing else limits the frame rate
             else
                 glfwPollEvents();
-        } else {
-            glfwWaitEvents(); // sleeps: no CPU use while idle
+        } else { // sleeps: no CPU use while idle
+            int limit = plat_wait_limit();
+            if (limit < 0)
+                glfwWaitEvents();
+            else
+                glfwWaitEventsTimeout(limit / 1000.0);
         }
     }
 

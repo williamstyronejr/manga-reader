@@ -25,7 +25,7 @@
 #define PAD 12.0f
 #define COVER 72.0f
 #define LINE 18.0f
-#define PAUSE 0.35f // seconds without typing before the site is asked
+#define PAUSE_NS 350000000u // without typing before the site is asked
 
 enum { MAX_MATCHES = 8, MAX_LINES = 30 };
 
@@ -34,7 +34,7 @@ static struct {
     bool for_open_manga;
     char typed[256];    // as of the last frame
     char searched[256]; // what the site was asked for
-    float wait;         // seconds until it is asked for what was typed, or 0
+    uint64_t ask_at;    // when it is asked for what was typed, or 0
     bool now;           // Enter: do not wait
 
     int selected; // first those in the library, then those on the site; -1: none
@@ -66,12 +66,12 @@ bool search_view_is_for_open_manga(void)
 }
 
 // Asks the site once the user has stopped typing.
-static void update_search(const Search *search, float dt)
+static void update_search(const Search *search)
 {
     if (strcmp(v.typed, v.box.text) != 0) {
         strcpy(v.typed, v.box.text);
         v.selected = -1;
-        v.wait = PAUSE;
+        v.ask_at = plat_now_ns() + PAUSE_NS;
         app_stay();
     }
     bool blank = !v.typed[strspn(v.typed, " ")];
@@ -79,7 +79,7 @@ static void update_search(const Search *search, float dt)
         v.searched[0] = 0;
         search_for(extractors[0], "", "", false);
     }
-    if (v.now || (v.wait > 0 && (v.wait -= dt) <= 0)) {
+    if (v.now || (v.ask_at && plat_now_ns() >= v.ask_at)) {
         // A single letter would find nearly everything.
         bool enough = v.now || strlen(v.typed) > 1;
         bool again = v.now && search->state == SEARCH_FAILED;
@@ -88,10 +88,11 @@ static void update_search(const Search *search, float dt)
             search_for(extractors[0], v.typed, settings_get()->language,
                        settings_get()->erotica);
         }
-        v.wait = 0;
+        v.ask_at = 0;
         v.now = false;
     }
-    ui.moving = ui.moving || v.wait > 0;
+    if (v.ask_at)
+        plat_redraw_at(v.ask_at);
 }
 
 static void go_back(void)
@@ -317,7 +318,7 @@ void search_view_draw(DrawList *list, float dt)
     list->background = BACKGROUND;
     Library *library = library_update();
     const Search *search = search_update();
-    update_search(search, dt);
+    update_search(search);
     if (search->serial != v.serial) { // other results
         v.serial = search->serial;
         v.selected = -1;
@@ -391,7 +392,7 @@ void search_view_draw(DrawList *list, float dt)
 
     // The label says how it is going.
     const char *site = extractors[0]->name;
-    bool busy = search->state == SEARCH_RUNNING || v.wait > 0;
+    bool busy = search->state == SEARCH_RUNNING || v.ask_at;
     const Book *book = v.for_open_manga ? book_update() : NULL;
     if (!v.typed[strspn(v.typed, " ")])
         snprintf(text, sizeof text, "Type the name of a manga, or paste its address");

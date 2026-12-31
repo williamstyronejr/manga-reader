@@ -374,7 +374,7 @@ void app_draw(DrawList *list)
         float dt = ui_begin();
         screen->draw(list, dt);
         if (screen == drawn)
-            ui_draw_message(list, dt);
+            ui_draw_message(list);
         ui_end();
     } while (screen != drawn);
     // Opening the database while the first frame is on its way would make it late.

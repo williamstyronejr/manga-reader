@@ -47,7 +47,7 @@
 
 static Mutex wake_lock = MUTEX_INIT;
 static bool woken, redraw, typing;
-static uint64_t fake_time = 1;
+static uint64_t fake_time = 1, redraw_at;
 static int pastes;
 
 void plat_wake(void)
@@ -57,6 +57,7 @@ void plat_wake(void)
     mutex_unlock(&wake_lock);
 }
 void plat_request_redraw(void) { redraw = true; }
+void plat_redraw_at(uint64_t ns) { redraw_at = !redraw_at || ns < redraw_at ? ns : redraw_at; }
 void plat_paste(void) { pastes++; }
 void plat_text_input(bool on) { typing = on; }
 uint64_t plat_now_ns(void)
@@ -341,10 +342,13 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
 enum { WIDTH = 900, HEIGHT = 700, FIRST_ROW = 224 }; // of the chapters, without a source
 static uint32_t pixels[WIDTH * HEIGHT];
 static DrawList list;
+static int drawn; // frames
 
 static void draw(void)
 {
     pass_time(16000000);
+    redraw_at = 0;
+    drawn++;
     list.width = WIDTH;
     list.height = HEIGHT;
     list.scale = 1;
@@ -376,7 +380,9 @@ static Library *settle(void)
             loading = loading || book->pages[k].state == PAGE_LOADING;
         for (int k = 0; k < book->chapter_count; k++)
             loading = loading || book->chapters[k].pages < 0;
-        quiet = news || redraw || loading ? 0 : quiet + 1;
+        quiet = news || redraw || redraw_at || loading ? 0 : quiet + 1;
+        if (!news && !redraw && !loading && redraw_at > plat_now_ns())
+            pass_time(redraw_at - plat_now_ns()); // sleeps
         if (!redraw)
             SLEEP_MS(1);
     }
@@ -2502,6 +2508,75 @@ static void test_memory(const char *root)
     app_stop();
 }
 
+// How many frames it takes until nothing changes any more.
+static int frames_needed(void)
+{
+    int before = drawn;
+    settle();
+    return drawn - before - 3; // see settle
+}
+
+// No frames are drawn while nothing on screen changes, even if something is going to.
+static void test_quiet(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/quiet", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, "One/Chapter 1"), "2.bmp", GREEN);
+    app_start(books);
+    settle();
+    CHECK(frames_needed() <= 0);
+
+    // A message stays for four seconds, then fades for one.
+    uint64_t start = plat_now_ns();
+    ui_say("Something has happened", false);
+    redraw = false;
+    draw();
+    CHECK(!redraw && redraw_at > plat_now_ns() + 3900000000u);
+    int frames = frames_needed();
+    CHECK(frames > 40 && frames < 70);
+    CHECK(plat_now_ns() - start > 5000000000u && plat_now_ns() - start < 5300000000u);
+    ui_say("This one stays", true);
+    CHECK(frames_needed() <= 2 && !redraw_at);
+    ui_say("", false);
+    settle();
+
+    open_manga("One");
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    press(KEY_1);
+    press(KEY_HOME);
+    settle();
+    press(KEY_RIGHT); // the page number shows for a moment
+    redraw = false;
+    draw();
+    CHECK(!redraw && redraw_at > plat_now_ns());
+    frames = frames_needed();
+    CHECK(frames > 25 && frames < 55);
+
+    // The bar with the buttons stays for as long as the pointer is on it.
+    const int button_x = 40, button_y = 20;
+    app_event(&(Event){.type = EVENT_POINTER, .x = button_x, .y = button_y});
+    CHECK(frames_needed() < 55 && !redraw_at); // the page number fades
+    pass_time(60000000000u);
+    app_event(&(Event){.type = EVENT_POINTER_LEFT});
+    redraw = false;
+    draw();
+    cpu_render(&list, pixels, WIDTH);
+    CHECK(!redraw && redraw_at > plat_now_ns() && !color_at(180, 5, list.background));
+    settle();
+    CHECK(color_at(180, 5, list.background)); // gone
+    CHECK(book_update()->reading == 0);
+    app_event(&(Event){.type = EVENT_POINTER, .x = button_x, .y = button_y});
+    settle();
+    pass_time(60000000000u);
+    click_at(button_x, button_y);
+    settle();
+    CHECK(book_update()->reading < 0 && book_update()->title);
+    app_event(&(Event){.type = EVENT_POINTER_LEFT});
+    app_stop();
+}
+
 static void remove_downloads(const char *root, const char *books)
 {
     static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
@@ -2652,6 +2727,7 @@ int main(void)
     test_library_folder(root);
     test_deleting(root);
     test_memory(root);
+    test_quiet(root);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;
