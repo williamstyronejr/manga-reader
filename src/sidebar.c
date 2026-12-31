@@ -69,21 +69,21 @@ int sidebar_draw(DrawList *list, SidebarItem current)
 {
     float s = list->scale, w = sidebar_width(list);
     bool wide = is_wide(list);
-    draw_quad(list, (Quad){.w = w, .h = (float)list->height, .color = 0xFF111116});
+    draw_quad(list, (Quad){.w = w, .h = (float)list->height, .color = theme.sidebar});
     if (wide)
-        text_draw(list, "Manga Reader", 24 * s, 45 * s, 16 * s, TEXT_BRIGHT, w - 32 * s);
+        text_draw(list, "Manga Reader", 24 * s, 45 * s, 16 * s, theme.text, w - 32 * s);
 
     int clicked = -1;
     float pad = roundf((wide ? 12 : 6) * s), row = roundf((wide ? 42 : 58) * s);
     float y = roundf((wide ? 72 : 18) * s);
     for (int i = 0; i < SIDE_COUNT; i++, y += row + roundf(4 * s)) {
         bool hover = ui_hover(0, y, w, row), here = i == (int)current;
-        uint32_t behind = here ? 0xFF2B2B35 : hover ? 0xFF1E1E25 : 0xFF111116;
+        uint32_t behind = here ? theme.sidebar_selected : hover ? theme.sidebar_hover : theme.sidebar;
         if (here || hover)
             draw_quad(list, (Quad){.x = pad, .y = y, .w = w - 2 * pad, .h = row, .radius = 9 * s,
                                    .color = behind});
-        uint32_t color = here || hover ? TEXT_BRIGHT : TEXT_NORMAL;
-        uint32_t icon = here ? ACCENT : color;
+        uint32_t color = here || hover ? theme.text : theme.text_normal;
+        uint32_t icon = here ? theme.accent : color;
         if (wide) {
             draw_icon(list, (SidebarItem)i, pad + roundf(12 * s),
                       y + roundf((row - ICON * s) / 2), icon, behind);

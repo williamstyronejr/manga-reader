@@ -148,13 +148,13 @@ static void draw_page(DrawList *list, Book *book, int index, float x, float y, f
         const char *text = "This page cannot be shown";
         float room = w - 24 * s, text_w = fminf(text_width(text, 18 * s), room);
         float name_w = fminf(text_width(page->name, 13 * s), room);
-        text_draw(list, text, x + (w - text_w) / 2, middle - 8 * s, 18 * s, TEXT_NORMAL, room);
-        text_draw(list, page->name, x + (w - name_w) / 2, middle + 18 * s, 13 * s, TEXT_DIM, room);
+        text_draw(list, text, x + (w - text_w) / 2, middle - 8 * s, 18 * s, theme.text_normal, room);
+        text_draw(list, page->name, x + (w - name_w) / 2, middle + 18 * s, 13 * s, theme.text_dim, room);
     } else if (page->state != PAGE_LOADED) {
         char number[16];
         snprintf(number, sizeof number, "%d", index + 1);
         text_draw(list, number, x + (w - text_width(number, 56 * s)) / 2, middle + 20 * s, 56 * s,
-                  TEXT_FAINT, 0);
+                  theme.text_faint, 0);
     }
     int row = 0;
     for (int i = 0; i < page->part_count; i++) {
@@ -480,9 +480,9 @@ static bool button(DrawList *list, const char *text, float *x, bool on, float op
     bool hover = ui_hover(*x, 0, w, BAR * s);
     if (on || hover)
         draw_quad(list, (Quad){.x = *x, .y = y, .w = w, .h = h, .radius = 7 * s,
-                               .color = ui_opacity(on ? ACCENT : 0x3A3A46, opacity)});
+                               .color = ui_opacity(on ? theme.accent : theme.card_hover, opacity)});
     text_draw(list, text, *x + 10 * s, ui_baseline(y, h, 13 * s), 13 * s,
-              ui_opacity(on ? BACKGROUND : hover ? TEXT_BRIGHT : TEXT_NORMAL, opacity), 0);
+              ui_opacity(on ? theme.accent_text : hover ? theme.text : theme.text_normal, opacity), 0);
     return live && ui_clicked(*x, 0, w, BAR * s);
 }
 
@@ -519,7 +519,7 @@ static void draw_title_bar(DrawList *list, const Book *book, float opacity)
     if (opacity <= 0)
         return;
     draw_quad(list, (Quad){.w = v.window_w, .h = h,
-                           .color = ui_opacity(BACKGROUND, 0.94f * opacity)});
+                           .color = ui_opacity(theme.background, 0.94f * opacity)});
 
     const Settings settings = *settings_get();
     const char *back = "\xE2\x86\x90  Back";
@@ -545,7 +545,7 @@ static void draw_title_bar(DrawList *list, const Book *book, float opacity)
     const char *chapter = book->chapters[book->reading].title;
     if (room > 40 * s) {
         float chapter_w = fminf(text_width(chapter, 14 * s), room);
-        text_draw(list, chapter, left + 12 * s, baseline, 14 * s, ui_opacity(TEXT_BRIGHT, opacity),
+        text_draw(list, chapter, left + 12 * s, baseline, 14 * s, ui_opacity(theme.text, opacity),
                   room);
         room -= chapter_w + 14 * s;
         // The manga, then who made it available.
@@ -562,7 +562,7 @@ static void draw_title_bar(DrawList *list, const Book *book, float opacity)
         }
         if (room > 60 * s)
             text_draw(list, about, left + chapter_w + 26 * s, baseline, 14 * s,
-                      ui_opacity(TEXT_DIM, opacity), room);
+                      ui_opacity(theme.text_dim, opacity), room);
     }
 
     // Last, because these change what was used above.
@@ -595,9 +595,9 @@ static void draw_note(DrawList *list, const Book *book, float bar)
     float w = text_width(text, 13 * s) + 24 * s, h = 28 * s;
     float x = roundf((v.window_w - w) / 2), y = v.window_h - h - 16 * s;
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2,
-                           .color = ui_opacity(BACKGROUND, 0.92f * opacity)});
+                           .color = ui_opacity(theme.background, 0.92f * opacity)});
     text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s,
-              ui_opacity(TEXT_BRIGHT, opacity), 0);
+              ui_opacity(theme.text, opacity), 0);
 }
 
 // While an arrow key is held, the target stays one step ahead of where we are, which
@@ -614,7 +614,7 @@ static void keep_scrolling(float dt)
 
 void reader_view_draw(DrawList *list, float dt)
 {
-    list->background = 0x0C0C10;
+    list->background = theme.reader_background;
     Book *book = book_update();
     if (book->reading < 0) {
         app_show_manga(NULL);
@@ -628,10 +628,10 @@ void reader_view_draw(DrawList *list, float dt)
         bool archive = book->chapters[book->reading].archive;
         ui_centered(list, archive ? "No pages could be read from this file"
                                   : "This chapter has no pages",
-                    v.window_h / 2, 18 * v.s, TEXT_NORMAL);
+                    v.window_h / 2, 18 * v.s, theme.text_normal);
         if (archive) // it may be RAR or 7z with the wrong name
             ui_centered(list, "It has to be a ZIP file, often called CBZ, with pictures inside",
-                        v.window_h / 2 + 28 * v.s, 14 * v.s, TEXT_DIM);
+                        v.window_h / 2 + 28 * v.s, 14 * v.s, theme.text_dim);
     } else if (book->pages_listed) {
         if (v.resume) {
             const Progress *progress = &book->chapters[book->reading].progress;

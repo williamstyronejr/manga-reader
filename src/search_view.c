@@ -155,18 +155,18 @@ static void draw_highlight(DrawList *list, float x, float y, float w, float h, b
 {
     float s = list->scale;
     draw_quad(list, (Quad){.x = x, .y = y + s, .w = w, .h = h - 2 * s, .radius = 8 * s,
-                           .color = CARD});
+                           .color = theme.card});
     if (selected)
         draw_quad(list, (Quad){.x = x, .y = y + 11 * s, .w = 3 * s, .h = h - 22 * s,
-                               .radius = 1.5f * s, .color = ACCENT});
+                               .radius = 1.5f * s, .color = theme.accent});
 }
 
 static bool draw_action(DrawList *list, const char *text, float x, float y, float w)
 {
     float s = list->scale, h = roundf(28 * s);
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s,
-                           .color = ui_hover(x, y, w, h) ? 0xFF9AB3FF : ACCENT});
-    text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s, 0xFF000000 | BACKGROUND,
+                           .color = ui_hover(x, y, w, h) ? theme.accent_hover : theme.accent});
+    text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s, theme.accent_text,
               0);
     return ui_clicked(x, y, w, h);
 }
@@ -184,7 +184,7 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
         result->fade = ui_approach(result->fade, 1, 10, dt, 0.01f);
     ui_cover(list, (Quad){.x = roundf(x + PAD * s), .y = roundf(y + PAD * s),
                           .w = roundf(COVER * s), .h = roundf(COVER * 1.5f * s), .radius = 6 * s,
-                          .color = hover || selected ? 0xFF33333E : CARD},
+                          .color = hover || selected ? theme.card_selected : theme.card},
              &result->cover, result->fade, about->cover ? NULL : about->title);
 
     bool here = linked_to(result) != NULL;
@@ -195,7 +195,7 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
     *use = false;
     if (app_is_adding(about->url)) {
         button_w = text_width("Adding...", 13 * s);
-        text_draw(list, "Adding...", x + w - PAD * s - button_w, y + 27 * s, 13 * s, ACCENT, 0);
+        text_draw(list, "Adding...", x + w - PAD * s - button_w, y + 27 * s, 13 * s, theme.accent, 0);
     } else {
         button_w = ui_button_width(action, s);
         float button_x = roundf(x + w - PAD * s - button_w), button_y = roundf(y + 8 * s);
@@ -203,15 +203,15 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
             *use = draw_action(list, action, button_x, button_y, button_w);
         else
             text_draw(list, state, x + w - PAD * s - text_width(state, 13 * s), y + 27 * s, 13 * s,
-                      TEXT_DIM, 0);
+                      theme.text_dim, 0);
         button_w = fmaxf(button_w, text_width(state, 13 * s));
     }
 
-    text_draw(list, about->title, left, y + 27 * s, 16 * s, TEXT_BRIGHT,
+    text_draw(list, about->title, left, y + 27 * s, 16 * s, theme.text,
               fmaxf(room - button_w - 16 * s, 1));
     float top = about_top(result);
     if (top > 80)
-        text_draw(list, about->other_title, left, y + 46 * s, 13 * s, TEXT_NORMAL, room);
+        text_draw(list, about->other_title, left, y + 46 * s, 13 * s, theme.text_normal, room);
     char facts[300], year[16] = "";
     if (about->year > 0)
         snprintf(year, sizeof year, "%d", about->year);
@@ -225,15 +225,15 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
     }
     float facts_y = y + (top - 22) * s, facts_w = 0;
     if (facts[0]) {
-        text_draw(list, facts, left, facts_y, 13 * s, TEXT_DIM, room);
+        text_draw(list, facts, left, facts_y, 13 * s, theme.text_dim, room);
         facts_w = text_width(facts, 13 * s) + 14 * s;
     }
     if (!about->in_language && facts_w < room) {
         snprintf(facts, sizeof facts, "Not in %s", language_name(settings_get()->language));
-        text_draw(list, facts, left + facts_w, facts_y, 13 * s, WARNING, room - facts_w);
+        text_draw(list, facts, left + facts_w, facts_y, 13 * s, theme.warning, room - facts_w);
     }
     int lines = selected ? MAX_LINES : 1 + (int)((ROW - 14 - top) / LINE);
-    ui_lines(list, about->about, s, left, y + top * s, room, TEXT_NORMAL, lines);
+    ui_lines(list, about->about, s, left, y + top * s, room, theme.text_normal, lines);
     return !*use && ui_clicked(x, y, w, h);
 }
 
@@ -258,7 +258,7 @@ static void draw_header(DrawList *list, float left, float w)
 {
     float s = list->scale;
     draw_quad(list, (Quad){.w = (float)list->width, .h = roundf(HEADER * s),
-                           .color = 0xFF000000 | BACKGROUND});
+                           .color = theme.background});
     const Book *book = v.for_open_manga ? book_update() : NULL;
     char text[200];
     snprintf(text, sizeof text, "\xE2\x86\x90  %.150s", book && book->title ? library_name(book->title) : "Library");
@@ -268,9 +268,9 @@ static void draw_header(DrawList *list, float left, float w)
     bool hover = ui_hover(x, y, back_w, h);
     if (hover)
         draw_quad(list, (Quad){.x = x, .y = y, .w = back_w, .h = h, .radius = 8 * s,
-                               .color = CARD});
+                               .color = theme.card});
     text_draw(list, text, x + 10 * s, ui_baseline(y, h, 14 * s), 14 * s,
-              hover ? TEXT_BRIGHT : TEXT_NORMAL, text_w + 1);
+              hover ? theme.text : theme.text_normal, text_w + 1);
     char hint[100];
     snprintf(hint, sizeof hint, v.for_open_manga ? "Search %s" : "Search your library and %s",
              extractors[0]->name);
@@ -282,12 +282,12 @@ static void draw_header(DrawList *list, float left, float w)
 static void draw_label(DrawList *list, const char *text, float x, float y, float room)
 {
     float s = list->scale;
-    text_draw(list, text, x, y + 22 * s, 13 * s, TEXT_DIM, room);
+    text_draw(list, text, x, y + 22 * s, 13 * s, theme.text_dim, room);
 }
 
 void search_view_draw(DrawList *list, float dt)
 {
-    list->background = BACKGROUND;
+    list->background = theme.background;
     const Library *library = library_update();
     names_update();
     const Search *search = search_update();
@@ -354,19 +354,19 @@ void search_view_draw(DrawList *list, float dt)
         float chapters_w = text_width(chapters, 13 * s);
         float room = fmaxf(w - chapters_w - 16 * s, 1), title_w = text_width(name, 15 * s);
         text_draw(list, name, left, ui_baseline(y, h, 15 * s), 15 * s,
-                  hover || selected ? TEXT_BRIGHT : TEXT_NORMAL, room);
+                  hover || selected ? theme.text : theme.text_normal, room);
         // Why it is here, if the name does not say so.
         float other_x = title_w + 14 * s;
         if (matches[i].other && room - other_x > 40 * s)
             text_draw(list, matches[i].other, left + other_x, ui_baseline(y, h, 13 * s), 13 * s,
-                      TEXT_DIM, room - other_x);
+                      theme.text_dim, room - other_x);
         text_draw(list, chapters, left + w - chapters_w, ui_baseline(y, h, 13 * s), 13 * s,
-                  TEXT_DIM, 0);
+                  theme.text_dim, 0);
     }
     char text[400];
     if (found > here) {
         snprintf(text, sizeof text, "and %d more", found - here);
-        text_draw(list, text, left, (site_top - 14) * s - offset, 13 * s, TEXT_DIM, w);
+        text_draw(list, text, left, (site_top - 14) * s - offset, 13 * s, theme.text_dim, w);
     }
 
     // The label says how it is going.

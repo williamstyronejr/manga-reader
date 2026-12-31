@@ -46,12 +46,12 @@ void shortcuts_draw(DrawList *list)
     float s = fminf(list->scale, fminf(width / (WIDTH + 2 * EDGE), height / (high + 2 * EDGE)));
     float w = roundf(WIDTH * s), h = roundf(high * s);
     float x = roundf((width - w) / 2), y = roundf((height - h) / 2);
-    draw_quad(list, (Quad){.w = width, .h = height, .color = 0x99000000});
+    draw_quad(list, (Quad){.w = width, .h = height, .color = theme.shade});
     draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = 13 * s, .color = 0xFF464654});
+                           .radius = 13 * s, .color = theme.panel_border});
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 12 * s,
-                           .color = 0xFF2B2B35});
-    text_draw(list, "Shortcuts", x + PAD * s, y + 38 * s, 18 * s, TEXT_BRIGHT, 0);
+                           .color = theme.panel});
+    text_draw(list, "Shortcuts", x + PAD * s, y + 38 * s, 18 * s, theme.text, 0);
 
     for (int i = 0; i < ROWS; i++) {
         float top = y + (TITLE + ROW * (float)i) * s, left = x + PAD * s;
@@ -60,12 +60,12 @@ void shortcuts_draw(DrawList *list)
             float text_w = text_width(rows[i].keys[k], 13 * s);
             float key_w = roundf(fmaxf(text_w + 16 * s, 26 * s));
             draw_quad(list, (Quad){.x = roundf(left), .y = key_y, .w = key_w, .h = key_h,
-                                   .radius = 5 * s, .color = 0xFF454553});
+                                   .radius = 5 * s, .color = theme.panel_border});
             text_draw(list, rows[i].keys[k], roundf(left) + (key_w - text_w) / 2,
-                      ui_baseline(key_y, key_h, 13 * s), 13 * s, TEXT_BRIGHT, 0);
+                      ui_baseline(key_y, key_h, 13 * s), 13 * s, theme.text, 0);
             left += key_w + 6 * s;
         }
         text_draw(list, rows[i].what, x + (PAD + KEYS) * s, ui_baseline(top, ROW * s, 14 * s),
-                  14 * s, TEXT_NORMAL, (WIDTH - 2 * PAD - KEYS) * s);
+                  14 * s, theme.text_normal, (WIDTH - 2 * PAD - KEYS) * s);
     }
 }

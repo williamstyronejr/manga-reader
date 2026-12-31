@@ -77,12 +77,12 @@ static bool draw_row(DrawList *list, Row row, float x, float y, float w, float h
     bool selected = v.selected == row;
     if (selected)
         draw_quad(list, (Quad){.x = x - more, .y = y, .w = w + 2 * more, .h = h,
-                               .radius = 10 * s, .color = ACCENT});
+                               .radius = 10 * s, .color = theme.accent});
     if (selected || hover) {
         float edge = selected ? fmaxf(roundf(s), 1) : 0;
         draw_quad(list, (Quad){.x = x - more + edge, .y = y + edge, .w = w + 2 * (more - edge),
                                .h = h - 2 * edge, .radius = 10 * s - edge,
-                               .color = hover ? CARD : 0xFF000000 | BACKGROUND});
+                               .color = hover ? theme.card : theme.background});
     }
     bool enter = selected && v.enter;
     v.enter = v.enter && !enter;
@@ -100,17 +100,17 @@ static bool draw_switch(DrawList *list, Row row, const char *title, const char *
     float h = 46 + LINE * (float)(lines + warning_lines);
     bool chosen = draw_row(list, row, x, top, w, roundf(h * s));
     *y += h;
-    text_draw(list, title, x, top + 26 * s, 16 * s, TEXT_BRIGHT, room);
-    ui_lines(list, about, s, x, top + 48 * s, room, TEXT_DIM, 9);
-    ui_lines(list, warning, s, x, top + (48 + LINE * (float)lines) * s, room, WARNING, 9);
+    text_draw(list, title, x, top + 26 * s, 16 * s, theme.text, room);
+    ui_lines(list, about, s, x, top + 48 * s, room, theme.text_dim, 9);
+    ui_lines(list, warning, s, x, top + (48 + LINE * (float)lines) * s, room, theme.warning, 9);
     float knob = roundf(16 * s), edge = roundf(3 * s);
     float track_w = roundf(40 * s), track_h = knob + 2 * edge;
     float track_x = x + w - track_w, track_y = roundf(top + 12 * s);
     draw_quad(list, (Quad){.x = track_x, .y = track_y, .w = track_w, .h = track_h,
-                           .radius = track_h / 2, .color = on ? ACCENT : TEXT_FAINT});
+                           .radius = track_h / 2, .color = on ? theme.accent : theme.text_faint});
     draw_quad(list, (Quad){.x = on ? track_x + track_w - edge - knob : track_x + edge,
                            .y = track_y + edge, .w = knob, .h = knob, .radius = knob / 2,
-                           .color = on ? 0xFF000000 | BACKGROUND : TEXT_NORMAL});
+                           .color = on ? theme.accent_text : theme.text_normal});
     return chosen;
 }
 
@@ -126,8 +126,8 @@ static void draw_language(DrawList *list, float x, float *y, float w)
     float h = 46 + LINE * (float)lines;
     bool chosen = draw_row(list, ROW_LANGUAGE, x, top, w, roundf(h * s));
     *y += h;
-    text_draw(list, "Preferred language", x, top + 26 * s, 16 * s, TEXT_BRIGHT, room);
-    ui_lines(list, about, s, x, top + 48 * s, room, TEXT_DIM, 9);
+    text_draw(list, "Preferred language", x, top + 26 * s, 16 * s, theme.text, room);
+    ui_lines(list, about, s, x, top + 48 * s, room, theme.text_dim, 9);
     ui_menu_button(list, "", name, button_x, top + 9 * s);
     if (chosen)
         ui_menu_open(button_x, top + roundf(9 * s), button_w, roundf(MENU_BUTTON * s));
@@ -152,7 +152,7 @@ void settings_language_menu(DrawList *list)
 
 void settings_view_draw(DrawList *list, float dt)
 {
-    list->background = BACKGROUND;
+    list->background = theme.background;
     float s = list->scale;
     float column = fmaxf(fminf((float)list->width / s - 2 * MARGIN, COLUMN), 60);
     float left = roundf(((float)list->width / s - column) / 2 * s), w = roundf(column * s);
@@ -164,18 +164,18 @@ void settings_view_draw(DrawList *list, float dt)
     bool hover = ui_hover(x, y, back_w, h);
     if (hover)
         draw_quad(list, (Quad){.x = x, .y = y, .w = back_w, .h = h, .radius = 8 * s,
-                               .color = CARD});
+                               .color = theme.card});
     text_draw(list, back, left, ui_baseline(y, h, 14 * s), 14 * s,
-              hover ? TEXT_BRIGHT : TEXT_NORMAL, 0);
+              hover ? theme.text : theme.text_normal, 0);
     if (ui_clicked(x, y, back_w, h)) {
         app_show_library();
         return;
     }
 
-    text_draw(list, "Settings", left, 104 * s - up, 28 * s, TEXT_BRIGHT, w);
-    text_draw(list, "Library folder", left, 146 * s - up, 16 * s, TEXT_BRIGHT, w);
+    text_draw(list, "Settings", left, 104 * s - up, 28 * s, theme.text, w);
+    text_draw(list, "Library folder", left, 146 * s - up, 16 * s, theme.text, w);
     text_draw(list, "Your manga are in here, and this is where downloads go.", left,
-              168 * s - up, 13 * s, TEXT_NORMAL, w);
+              168 * s - up, 13 * s, theme.text_normal, w);
     if (ui_clicked(left, roundf(184 * s) - up, w, roundf(44 * s)))
         select_row(ROW_FOLDER);
     if (v.selected == ROW_FOLDER && v.show_selected)
@@ -188,7 +188,7 @@ void settings_view_draw(DrawList *list, float dt)
     if (v.error) {
         float error_x = left + ui_button_width("Use this folder", s) + 14 * s;
         text_draw(list, v.error, error_x,
-                  ui_baseline(roundf(240 * s) - up, MENU_BUTTON * s, 13 * s), 13 * s, WARNING,
+                  ui_baseline(roundf(240 * s) - up, MENU_BUTTON * s, 13 * s), 13 * s, theme.warning,
                   fmaxf(left + w - error_x, 1));
     }
 
@@ -201,7 +201,7 @@ void settings_view_draw(DrawList *list, float dt)
         "Downloads that are not finished go on when you come back to the folder they are for.",
     };
     for (int i = 0; i < 3; i++)
-        text_draw(list, notes[i], left, (300 + LINE * (float)i) * s - up, 13 * s, TEXT_DIM, w);
+        text_draw(list, notes[i], left, (300 + LINE * (float)i) * s - up, 13 * s, theme.text_dim, w);
 
     float row_y = 364; // logical units
     draw_language(list, left, &row_y, w);

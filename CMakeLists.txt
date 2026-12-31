@@ -143,6 +143,7 @@ set(app_sources
   src/tags_view.c
   src/text.c
   src/textbox.c
+  src/theme.c
   src/touch.c
   src/trash.c
   src/ui.c

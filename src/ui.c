@@ -165,7 +165,7 @@ void ui_cover(DrawList *list, Quad card, Image *cover, float fade, const char *t
             letter[i] = title[i];
         float size = 56 * list->scale;
         text_draw(list, letter, card.x + (card.w - text_width(letter, size)) / 2,
-                  ui_baseline(card.y, card.h, size), size, TEXT_FAINT, 0);
+                  ui_baseline(card.y, card.h, size), size, theme.text_faint, 0);
     }
 }
 
@@ -190,11 +190,11 @@ bool ui_menu_button(DrawList *list, const char *label, const char *value, float 
     x = roundf(x);
     y = roundf(y);
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s,
-                           .color = ui_hover(x, y, w, h) ? 0xFF3A3A46 : CARD});
+                           .color = ui_hover(x, y, w, h) ? theme.card_hover : theme.card});
     float baseline = ui_baseline(y, h, size);
-    text_draw(list, label, x + 11 * s, baseline, size, TEXT_DIM, 0);
-    text_draw(list, value, x + 11 * s + label_w, baseline, size, TEXT_BRIGHT, 0);
-    text_draw(list, arrow, x + 11 * s + label_w + value_w, baseline, size, TEXT_DIM, 0);
+    text_draw(list, label, x + 11 * s, baseline, size, theme.text_dim, 0);
+    text_draw(list, value, x + 11 * s + label_w, baseline, size, theme.text, 0);
+    text_draw(list, arrow, x + 11 * s + label_w + value_w, baseline, size, theme.text_dim, 0);
     return ui_clicked(x, y, w, h);
 }
 
@@ -207,8 +207,8 @@ bool ui_button(DrawList *list, const char *text, float x, float y)
 {
     float s = list->scale, h = roundf(MENU_BUTTON * s), w = ui_button_width(text, s);
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s,
-                           .color = ui_hover(x, y, w, h) ? 0xFF3A3A46 : CARD});
-    text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s, TEXT_BRIGHT, 0);
+                           .color = ui_hover(x, y, w, h) ? theme.card_hover : theme.card});
+    text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s, theme.text, 0);
     return ui_clicked(x, y, w, h);
 }
 
@@ -335,9 +335,9 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
 
     menu.drawing = true;
     draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = 11 * s, .color = 0xFF464654});
+                           .radius = 11 * s, .color = theme.panel_border});
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 10 * s,
-                           .color = 0xFF2B2B35});
+                           .color = theme.panel});
     int chosen = menu.enter ? menu.selected : -1;
     menu.enter = false;
     for (int i = menu.first; i < menu.first + menu.rows; i++) {
@@ -352,27 +352,27 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
         float top = y + pad + (float)(i - menu.first) * row, right = x + w - pad - 12 * s;
         if (i == menu.selected)
             draw_quad(list, (Quad){.x = x + pad, .y = top, .w = w - 2 * pad, .h = row,
-                                   .radius = 7 * s, .color = 0xFF3F3F4D});
+                                   .radius = 7 * s, .color = theme.panel_selected});
         if (items[i].checked)
             text_draw(list, "\xE2\x9C\x93", x + pad + 9 * s, ui_baseline(top, row, size), size,
-                      ACCENT, 0);
+                      theme.accent, 0);
         if (items[i].note) {
             float note = fminf(note_width(&items[i], s), w / 2);
             right -= note;
-            text_draw(list, items[i].note, right, ui_baseline(top, row, 12 * s), 12 * s, TEXT_DIM,
+            text_draw(list, items[i].note, right, ui_baseline(top, row, 12 * s), 12 * s, theme.text_dim,
                       note + 1);
             right -= 12 * s;
         }
         float left = x + pad + 30 * s;
         text_draw(list, items[i].text, left, ui_baseline(top, row, size), size,
-                  items[i].checked ? TEXT_BRIGHT : TEXT_NORMAL, fmaxf(right - left, 1));
+                  items[i].checked ? theme.text : theme.text_normal, fmaxf(right - left, 1));
     }
     if (count > menu.rows) { // where we are in the list
         float all = h - 2 * pad, length = fmaxf(all * (float)menu.rows / (float)count, 20 * s);
         draw_quad(list, (Quad){.x = x + w - 5 * s, .w = 3 * s, .h = length, .radius = 1.5f * s,
                                .y = y + pad + (all - length) * (float)menu.first /
                                                   (float)(count - menu.rows),
-                               .color = 0xFF5A5A68});
+                               .color = ui_opacity(theme.scroll_bar, 0.5f)});
     }
     if (chosen >= 0 || (ui.clicked && !ui_hover(x, y, w, h)))
         menu.open = false;
@@ -437,14 +437,14 @@ int ui_draw_question(DrawList *list)
     float x = roundf(((float)list->width - w) / 2), y = roundf(((float)list->height - h) / 2);
     y = fmaxf(y, 0);
     draw_quad(list, (Quad){.w = (float)list->width, .h = (float)list->height,
-                           .color = 0x99000000});
+                           .color = theme.shade});
     draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = 13 * s, .color = 0xFF464654});
+                           .radius = 13 * s, .color = theme.panel_border});
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 12 * s,
-                           .color = 0xFF2B2B35});
+                           .color = theme.panel});
     float room = fmaxf(w - 2 * pad, 1);
-    text_draw(list, question.question, x + pad, y + 36 * s, 18 * s, TEXT_BRIGHT, room);
-    text_draw(list, question.about, x + pad, y + 61 * s, 14 * s, TEXT_NORMAL, room);
+    text_draw(list, question.question, x + pad, y + 36 * s, 18 * s, theme.text, room);
+    text_draw(list, question.about, x + pad, y + 61 * s, 14 * s, theme.text_normal, room);
     question.drawing = true;
     int chosen = question.answer;
     for (int i = 0; i < question.count; i++) {
@@ -453,12 +453,12 @@ int ui_draw_question(DrawList *list)
         bool hover = ui_hover(left, top, width, row);
         if (hover || i == question.selected)
             draw_quad(list, (Quad){.x = left, .y = top + s, .w = width, .h = row - 2 * s,
-                                   .radius = 8 * s, .color = 0xFF3F3F4D});
+                                   .radius = 8 * s, .color = theme.panel_selected});
         if (i == question.selected)
             draw_quad(list, (Quad){.x = left, .y = top + 9 * s, .w = 3 * s, .h = row - 18 * s,
-                                   .radius = 1.5f * s, .color = ACCENT});
+                                   .radius = 1.5f * s, .color = theme.accent});
         text_draw(list, question.answers[i], x + pad, ui_baseline(top, row, 15 * s), 15 * s,
-                  hover || i == question.selected ? TEXT_BRIGHT : TEXT_NORMAL, room);
+                  hover || i == question.selected ? theme.text : theme.text_normal, room);
         if (ui_clicked(left, top, width, row))
             chosen = i;
     }
@@ -495,11 +495,11 @@ void ui_draw_message(DrawList *list)
     float x = roundf(((float)list->width - w) / 2);
     float y = roundf((float)list->height - h - 24 * s);
     draw_quad(list, (Quad){.x = x - s, .y = y - s, .w = w + 2 * s, .h = h + 2 * s,
-                           .radius = h / 2 + s, .color = ui_opacity(0x464654, opacity)});
+                           .radius = h / 2 + s, .color = ui_opacity(theme.panel_border, opacity)});
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2,
-                           .color = ui_opacity(0x2B2B35, opacity)});
+                           .color = ui_opacity(theme.panel, opacity)});
     text_draw(list, message.text, x + 18 * s, ui_baseline(y, h, size), size,
-              ui_opacity(TEXT_BRIGHT, opacity), room + 1);
+              ui_opacity(theme.text, opacity), room + 1);
 }
 
 // ---------------------------------------------------------------- Scrolling
@@ -546,5 +546,5 @@ void ui_scroll_bar(DrawList *list, const Scroll *scroll, float limit)
     draw_quad(list, (Quad){.x = (float)list->width - 8 * s,
                            .y = (view - length) * scroll->position / limit + 2 * s,
                            .w = 5 * s, .h = length - 4 * s, .radius = 3 * s,
-                           .color = ui_opacity(0x8A8A98, 0.7f * scroll->bar)});
+                           .color = ui_opacity(theme.scroll_bar, 0.7f * scroll->bar)});
 }

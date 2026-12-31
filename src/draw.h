@@ -41,7 +41,7 @@ enum { MAX_UPCOMING = 32 };
 typedef struct {
     int width, height;   // window size in physical pixels
     float scale;         // physical pixels per logical unit (2.0 on a 2x display)
-    uint32_t background; // 0x00RRGGBB
+    uint32_t background; // 0xRRGGBB, whatever is above that
     Quad *quads;         // drawn in order, later ones on top
     int count, capacity;
     GlyphAtlas *glyphs; // set if there are letters
