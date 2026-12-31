@@ -155,6 +155,10 @@ Linux also needs the Wayland and X11 development packages:
 - Debian/Ubuntu: `libwayland-dev wayland-protocols libegl-dev libxkbcommon-dev xorg-dev
   libcurl4-openssl-dev libfontconfig-dev`
 
+On computers with an Intel or AMD processor, also install [NASM](https://nasm.us) (the
+package `nasm`). It is optional: without it, JPEG pages take longer to load. The first
+command above tells whether it was found; run it again after installing NASM later.
+
 ## How drawing works
 
 The app never draws pixels. It fills a list of shapes (`src/draw.h`), and a
@@ -197,7 +201,7 @@ CPU. `--cpu` forces that.
 | `src/chapter.c` | What a chapter on disk is: a folder or a ZIP file |
 | `src/zip.c` | Reads files inside of ZIP files |
 | `src/cover.c` | Makes covers, keeps small copies in the cache folder |
-| `src/picture.c` | Decodes picture files |
+| `src/picture.c` | Decodes picture files, right into the pixels that the renderers take |
 | `src/text.c` | Letters, from the built-in font and those of the system |
 | `src/system_font.c` | Finds fonts of the system that have a letter |
 | `src/draw.h` | The list of shapes |
@@ -257,5 +261,7 @@ not there yet fade in later, and the database is only opened with the first mang
 
 [GLFW](https://www.glfw.org), [stb](https://github.com/nothings/stb),
 [SQLite](https://sqlite.org) 3.55.0 (public domain), the decoder of
-[libwebp](https://developers.google.com/speed/webp) 1.6.0 and the
-[Inter](https://rsms.me/inter/) font; see `third_party/` for the licenses.
+[libwebp](https://developers.google.com/speed/webp) 1.6.0, that of
+[libjpeg-turbo](https://libjpeg-turbo.org) 3.2.2 and the
+[Inter](https://rsms.me/inter/) font; see `third_party/` for the licenses. This software is
+based in part on the work of the Independent JPEG Group.

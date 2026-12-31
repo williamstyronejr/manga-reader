@@ -10,7 +10,7 @@ enum { COVER_W = 384, COVER_H = 576 };
 // Tells picture files apart. Changes whenever the file does; 0 if there is none.
 uint64_t cover_id(const char *path);
 
-// COVER_W x COVER_H pixels (0x00RRGGBB, malloc'ed), or NULL. Remembers the result
+// COVER_W x COVER_H pixels as in picture.h (malloc'ed), or NULL. Remembers the result
 // in cache_dir (may be NULL) under the id of the file. If that is a ZIP file, `inside` is
 // the name of the picture in it, otherwise NULL. Slow; safe to call from any thread.
 uint32_t *cover_load(const char *path, const char *inside, uint64_t id, const char *cache_dir);

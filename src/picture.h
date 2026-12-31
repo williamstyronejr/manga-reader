@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 bool picture_is_supported(const char *name); // by extension
 bool picture_is_cover(const char *name);     // a picture called "cover"
@@ -11,10 +12,27 @@ bool picture_is_cover(const char *name);     // a picture called "cover"
 // not a picture that can be shown.
 const char *picture_type(const unsigned char *file, size_t size);
 
-// Rows of red, green, blue bytes from the top (malloc'ed), or NULL.
-unsigned char *picture_load(const char *path, int *width, int *height);
+typedef struct {
+    int width, height;
+    // From top to bottom, each of them malloc'ed. The pixels are 0xRRGGBB; what is in the
+    // byte above that means nothing.
+    uint32_t **parts;
+    int part_count;
+} Picture;
+
+typedef struct {
+    // Whether a picture of this size should be halved. Asked again until it is not. Many
+    // JPEG files take much less time that way, because the details are never computed.
+    // May be NULL.
+    bool (*is_too_large)(int width, int height);
+    int part_rows; // height of all parts but the last. 0: there is only one
+} PictureWish;
+
+// These return false if it cannot be shown. Free it with picture_free.
+bool picture_load(const char *path, PictureWish wish, Picture *picture);
 // The same for one inside of a ZIP file.
-unsigned char *picture_load_zipped(const char *path, const char *name, int *width, int *height);
-unsigned char *picture_decode(const unsigned char *file, size_t size, int *width, int *height);
+bool picture_load_zipped(const char *path, const char *name, PictureWish wish, Picture *picture);
+bool picture_decode(const unsigned char *file, size_t size, PictureWish wish, Picture *picture);
+void picture_free(Picture *picture);
 
 #endif
