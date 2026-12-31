@@ -9,6 +9,7 @@
 #include "../src/json.h"
 #include "../src/language.h"
 #include "../src/library.h"
+#include "../src/names.h"
 #include "../src/picture.h"
 #include "../src/remove.h"
 #include "../src/settings.h"
@@ -898,8 +899,8 @@ static void test_sources(void)
     static const char *const tags_b[] = {"action", "Drama"};
     SiteManga a = {"Site A", "https://a.example/b2", tags_a, 3, first, 8, NULL, 0};
     SiteManga other = {"Site B", "https://b.example/b2", tags_b, 2, second, 4, NULL, 0};
-    store_sync("B 2", &a);
-    store_sync("B 2", &other);
+    store_sync("B 2", &a, false);
+    store_sync("B 2", &other, false);
     press(KEY_F5);
     settle();
 
@@ -999,7 +1000,8 @@ static void test_sources(void)
         {"a/3.5", "Half way", "", "en", 3.5, -1},
     };
     store_downloaded("B 2", "Chapter 2", book->stored.offers[1].id);
-    store_sync("B 2", &(SiteManga){"Site A", "https://a.example/b2", tags_a, 1, later, 2, NULL, 0});
+    store_sync("B 2", &(SiteManga){"Site A", "https://a.example/b2", tags_a, 1, later, 2, NULL, 0},
+               true);
     press(KEY_F5);
     settle();
     CHECK(book->stored.tag_count == 3 && book->stored.source_count == 2);
@@ -1010,7 +1012,7 @@ static void test_sources(void)
     CHECK(strcmp(site_of(&book->chapters[1]), "Site A") == 0 && book->chapters[1].path);
 
     // Back again: so is the user's choice.
-    store_sync("B 2", &a);
+    store_sync("B 2", &a, false);
     press(KEY_F5);
     settle();
     CHECK(strcmp(site_of(chapter_called("Chapter 3: Three")), "Site A") == 0);
@@ -1040,7 +1042,7 @@ static void test_sources(void)
 
     CHECK(ask("SELECT count(*) FROM pragma_foreign_key_check") == 0);
     CHECK(ask("SELECT count(*) FROM offer") == 12);
-    CHECK(ask("PRAGMA user_version") == 6);
+    CHECK(ask("PRAGMA user_version") == 7);
 }
 
 static void test_json(void)
@@ -1604,7 +1606,7 @@ static void test_downloads(const char *books)
 
     // Another source for the open manga, by way of the menu.
     int before = pastes;
-    pick(KEY_S, KEY_END, 1);
+    pick(KEY_S, KEY_DOWN, 2);
     CHECK(pastes == before + 1);
     paste(LINK(4));
     WAIT_FOR(book->stored.source_count == 2)
@@ -1622,7 +1624,7 @@ static void test_downloads(const char *books)
     CHECK(strcmp(book->chapters[2].title, "Vol. 2 Chapter 1: Again") == 0);
     CHECK(book->stored.languages[0].chapters == 3);
     // All of it, with the button.
-    click_at(610, 195);
+    click_at(610, 217); // below the line with its other title
     WAIT_FOR(book->chapters[0].path && book->chapters[1].path && book->chapters[2].path)
     CHECK(exists(books, "Volumes/Vol. 2 Chapter 1/003.bmp"));
     press(KEY_F5); // finds the folders again by their names
@@ -1881,7 +1883,7 @@ static void test_remembering(const char *books)
     snprintf(folder, sizeof folder, "%s/New Adventure", books);
     snprintf(other, sizeof other, "%s/../away", books);
     CHECK(ask("SELECT count(*) FROM download") == 0); // all of those before are over
-    CHECK(ask("PRAGMA user_version") == 6);
+    CHECK(ask("PRAGMA user_version") == 7);
     char *full = fs_absolute(books);
     CHECK(full && exists(full, "New Adventure/cover.bmp")); // also in what is a full path
     free(full);
@@ -1948,9 +1950,9 @@ static void test_remembering(const char *books)
         WAIT_FOR(download_info(manga, odd).total == 3)
         settle();
         if (i == 0)
-            click_at(825, 436); // in the row
+            click_at(825, 458); // in the row
         else
-            click_at(670, 195); // above the chapters
+            click_at(670, 217); // above the chapters
         settle();
         CHECK(!download_busy(manga));
     }
@@ -1959,7 +1961,7 @@ static void test_remembering(const char *books)
     press(KEY_ENTER);
     WAIT_FOR(download_info(manga, odd).state == DOWNLOAD_FAILED)
     settle();
-    click_at(825, 436);
+    click_at(825, 458);
     settle();
     CHECK(download_info(manga, odd).state == DOWNLOAD_NONE);
     WEB(web.down = false);
@@ -3018,6 +3020,214 @@ static void test_titles(const char *root)
     CHECK(!ui_is_asking() && !exists(books, "Volumes (2)"));
 }
 
+// The site does not have what the user thought it has, or the user prefers another title.
+static void test_chosen_titles(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/chosen", root);
+    write_picture(inside(books, "Attack on Titan/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, "Bee"), "1.bmp", YELLOW);
+    write_picture(inside(books, "Zed/Chapter 1"), "1.bmp", BLUE);
+    WEB(web.down = web.slow = web.more = false);
+    static const char dangling[] = "SELECT count(*) FROM pragma_foreign_key_check";
+    int before = ask(dangling); // the tests before this one have cut some corners
+    app_start(books);
+    settle();
+    const Library *library = library_update();
+    Book *book = book_update();
+    open_manga("Attack on Titan");
+    press(KEY_T); // it has no other titles
+    draw();
+    CHECK(!ui_menu_is_open());
+    book_mark(0, true);
+    press(KEY_BACK);
+    settle();
+    press(KEY_HOME);
+    press(KEY_RIGHT);
+    settle();
+    paste(LINK(4));
+    WAIT_FOR(ui_is_asking())
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    WAIT_FOR(book->title && book->stored.source_count == 1)
+    settle();
+    CHECK(strcmp(book->stored.sources[0].title, "Shingeki no Kyojin") == 0);
+
+    // Only what is shown changes, and with it the order of the library.
+    pick(KEY_T, KEY_DOWN, 1);
+    CHECK(strcmp(book->title, "Attack on Titan") == 0 && exists(books, "Attack on Titan"));
+    WAIT_FOR(strcmp(library_name("Attack on Titan"), "Shingeki no Kyojin") == 0)
+    CHECK(book->chapters[0].progress.read);
+    press(KEY_BACK);
+    settle();
+    CHECK(strcmp(library->manga[0].title, "Bee") == 0);
+    CHECK(strcmp(library->manga[1].title, "Attack on Titan") == 0);
+    CHECK(strcmp(manga_name(&library->manga[1]), "Shingeki no Kyojin") == 0);
+    CHECK(on_screen(RED) && on_screen(YELLOW) && on_screen(BLUE));
+    for (int i = 0; i < 3; i++)
+        CHECK(library->manga[i].cover.pixels &&
+              near_color(library->manga[i].cover.pixels[COVER_W * COVER_H / 2],
+                         i == 0 ? YELLOW : i == 1 ? RED : BLUE));
+    press(KEY_ENTER); // still selected, in its new place
+    settle();
+    CHECK(book->title && strcmp(book->title, "Attack on Titan") == 0);
+    press(KEY_BACK);
+    settle();
+
+    // Known by all of its names, and by which tells whether that has to be explained.
+    open_found("titan", "Attack on Titan");
+    open_found("shin kyo", "Attack on Titan");
+    NameMatch match;
+    names_update();
+    CHECK(names_search("titan", &match, 1) == 1 && strcmp(match.other, "Attack on Titan") == 0);
+    CHECK(names_search("shingeki", &match, 1) == 1 && !match.other);
+
+    // The order changes while covers are on their way to where they were asked for. One has
+    // got another cover, from the site.
+    for (int i = 0; i < 3; i++)
+        library_reload(library->manga[i].title);
+    draw();
+    StoredNames chosen = {.titles = malloc(sizeof *chosen.titles), .title_count = 1};
+    CHECK(chosen.titles && library->manga[2].state == MANGA_LOADING);
+    chosen.titles[0] = (StoredTitle){"Zed", "A last one"};
+    library_set_names(chosen);
+    settle();
+    CHECK(strcmp(library->manga[0].title, "Zed") == 0);
+    for (int i = 0; i < 3; i++)
+        CHECK(library->manga[i].cover.pixels &&
+              near_color(library->manga[i].cover.pixels[COVER_W * COVER_H / 2],
+                         i == 0 ? BLUE : i == 1 ? GREEN : YELLOW));
+
+    // Remembered, also when the list is made anew.
+    app_stop();
+    app_start(books);
+    WAIT_FOR(library->count == 3 && strcmp(library->manga[1].title, "Attack on Titan") == 0)
+    settle();
+    press(KEY_F5);
+    settle();
+    CHECK(library->count == 3 && strcmp(library->manga[1].title, "Attack on Titan") == 0);
+
+    // Pages without a folder of their own are called like the manga.
+    static const SiteTitle titles[] = {{"Wasp", "en"}, {"Bee", "en"}};
+    const SiteManga wasp = {"Site A", "https://a.example/w", NULL, 0, NULL, 0, titles, 2};
+    store_sync("Bee", &wasp, true); // it is not known, so nothing happens
+    open_manga("Bee");
+    CHECK(book->stored.source_count == 0);
+    store_sync("Bee", &wasp, false);
+    press(KEY_F5);
+    settle();
+    CHECK(book->stored.source_count == 1 && book->stored.title_count == 2);
+    // With the pointer: the line below the title, then the second entry.
+    click_at(320, 72 + 48);
+    draw();
+    CHECK(ui_menu_is_open());
+    click_at(320, 72 + 58 + 4 + 6 + 32 + 16);
+    settle();
+    WAIT_FOR(strcmp(library_name("Bee"), "Wasp") == 0 && chapter_called("Wasp"))
+    // The first entry is the folder.
+    pick(KEY_T, KEY_HOME, 1);
+    WAIT_FOR(strcmp(library_name("Bee"), "Bee") == 0 && chapter_called("Bee"))
+    CHECK(ask("SELECT count(*) FROM manga WHERE title IS NOT NULL") == 1);
+    press(KEY_BACK);
+    settle();
+
+    // It was something else after all: the source goes, and its download stops. Another one
+    // stays, and so does what is on disk.
+    open_manga("Attack on Titan");
+    static const SiteChapter chapters[] = {{"b/1", "", "", "en", 1, -1}, {"b/7", "", "", "en", 7, -1}};
+    static const SiteTitle others[] = {{"Titans", "en"}};
+    store_sync("Attack on Titan",
+               &(SiteManga){"Site B", "https://b.example/t", NULL, 0, chapters, 2, others, 1}, false);
+    press(KEY_F5);
+    WAIT_FOR(book->stored.source_count == 2)
+    WAIT_FOR(!download_is_asking(LINK(4)))
+    settle();
+    Chapter *second = &book->chapters[1];
+    CHECK(second->offer && strcmp(site_of(second), "MangaDex") == 0);
+    char name[100];
+    snprintf(name, sizeof name, "%s", second->name);
+    book_choose(1, second->offers[0]);
+    WEB(web.slow = true);
+    press(KEY_HOME);
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    WAIT_FOR(download_info("Attack on Titan", name).total == 3)
+    WAIT_FOR(ask("SELECT count(*) FROM download") == 1)
+    app_refresh(); // the answer must not bring it back
+    pick(KEY_T, KEY_HOME, 0); // nothing changes: the menu starts at what is chosen
+    pick(KEY_T, KEY_DOWN, 1);
+    WAIT_FOR(strcmp(library_name("Attack on Titan"), "Shingeki no Kyojin") != 0)
+    pick(KEY_T, KEY_HOME, 1);
+    pick(KEY_T, KEY_DOWN, 1);
+    WAIT_FOR(strcmp(library_name("Attack on Titan"), "Shingeki no Kyojin") == 0)
+    app_refresh();
+    press(KEY_S);
+    draw();
+    press(KEY_END);
+    press(KEY_ENTER);
+    draw();
+    CHECK(ui_menu_is_open() && book->stored.source_count == 2); // which one?
+    press(KEY_END);
+    press(KEY_ENTER);
+    settle();
+    CHECK(!ui_menu_is_open() && book->stored.source_count == 2);
+    press(KEY_S);
+    draw();
+    press(KEY_END);
+    press(KEY_ENTER);
+    draw();
+    app_refresh();
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    draw();
+    CHECK(download_info("Attack on Titan", name).state == DOWNLOAD_NONE);
+    WEB(web.slow = false);
+    WAIT_FOR(!download_is_asking(LINK(4)) && book->stored.source_count == 1)
+    press(KEY_F5);
+    settle();
+    CHECK(book->stored.source_count == 1 && strcmp(book->stored.sources[0].site, "Site B") == 0);
+    CHECK(book->stored.title_count == 1 && book->stored.tag_count == 0);
+    CHECK(book->chapter_count == 2 && book->chapters[0].path && book->chapters[0].progress.read);
+    WAIT_FOR(strcmp(library_name("Attack on Titan"), "Attack on Titan") == 0)
+    CHECK(!exists(inside(books, "Attack on Titan"), name));
+    CHECK(ask("SELECT count(*) FROM download") == 0);
+    CHECK(ask(dangling) == before);
+
+    // What another source has too, stays the title.
+    pick(KEY_T, KEY_DOWN, 1);
+    WAIT_FOR(strcmp(library_name("Attack on Titan"), "Titans") == 0)
+    store_sync("Attack on Titan",
+               &(SiteManga){"Site C", "https://c.example/t", NULL, 0, NULL, 0, others, 1}, false);
+    press(KEY_F5);
+    settle();
+    CHECK(book->stored.source_count == 2 && book->stored.title_count == 1);
+    app_remove_source(0);
+    WAIT_FOR(book->stored.source_count == 1)
+    settle();
+    CHECK(strcmp(library_name("Attack on Titan"), "Titans") == 0);
+    app_remove_source(0);
+    WAIT_FOR(book->stored.source_count == 0)
+    settle();
+    CHECK(book->chapter_count == 1);
+    WAIT_FOR(strcmp(library_name("Attack on Titan"), "Attack on Titan") == 0)
+    // What came from there meanwhile is ours, but not from anywhere.
+    store_downloaded("Attack on Titan", "Late", 1000000);
+    WAIT_FOR(ask("SELECT count(*) FROM chapter WHERE name = 'Late' AND origin IS NULL") == 1)
+    press(KEY_BACK);
+    settle();
+
+    // The site is asked about once more, and this time the answer is no.
+    paste(LINK(4));
+    WAIT_FOR(ui_is_asking())
+    press(KEY_DOWN);
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    WAIT_FOR(book->title && book->stored.source_count == 1)
+    settle();
+    CHECK(strcmp(book->title, "Shingeki no Kyojin") == 0 && library->count == 4);
+    app_stop();
+}
+
 static void remove_downloads(const char *root, const char *books)
 {
     static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
@@ -3172,6 +3382,7 @@ int main(void)
     test_covers(root);
     test_archives(root);
     test_titles(root);
+    test_chosen_titles(root);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;

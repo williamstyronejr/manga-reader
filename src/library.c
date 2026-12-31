@@ -38,6 +38,7 @@ static struct {
     // Main thread only. While set, the list is about to be replaced, so nothing
     // may be queued: its position in the new list would be different.
     bool scanning;
+    StoredNames chosen; // main thread only
 
     Mutex lock; // guards everything below
     Condition work;
@@ -256,6 +257,7 @@ void library_stop(void)
     free_manga();
     free(lib.cache_dir);
     lib.cache_dir = NULL;
+    store_free_names(&lib.chosen);
     lib.thread_count = 0;
     lib.quit = false; // the tests start over
 }
@@ -271,6 +273,83 @@ void library_rescan(void)
     condition_wake_all(&lib.work);
 }
 
+// What is under way has to start over, because the positions in the list change.
+static void interrupt_loading(void)
+{
+    mutex_lock(&lib.lock);
+    cut_queue(0);
+    lib.generation++;
+    mutex_unlock(&lib.lock);
+    for (int i = 0; i < lib.view.count; i++)
+        if (lib.view.manga[i].state == MANGA_LOADING) {
+            lib.view.manga[i].state = MANGA_UNLOADED;
+            lib.view.manga[i].outdated = false;
+        }
+}
+
+const char *manga_name(const Manga *manga)
+{
+    return manga->chosen ? manga->chosen : manga->title;
+}
+
+const char *library_name(const char *title)
+{
+    const Manga *manga = library_find(title);
+    return manga ? manga_name(manga) : title;
+}
+
+static int compare_manga(const void *left, const void *right)
+{
+    const Manga *a = left, *b = right;
+    int order = fs_natural_compare(manga_name(a), manga_name(b));
+    return order ? order : strcmp(a->title, b->title);
+}
+
+static void sort_manga(void)
+{
+    if (lib.view.count)
+        qsort(lib.view.manga, (size_t)lib.view.count, sizeof *lib.view.manga, compare_manga);
+}
+
+static const char *chosen_for(const StoredNames *chosen, const char *title)
+{
+    int low = 0, high = chosen->title_count;
+    while (low < high) {
+        int middle = (low + high) / 2, order = strcmp(title, chosen->titles[middle].manga);
+        if (order == 0)
+            return chosen->titles[middle].title;
+        if (order < 0)
+            high = middle;
+        else
+            low = middle + 1;
+    }
+    return NULL;
+}
+
+void library_set_names(StoredNames chosen)
+{
+    bool changed = false;
+    for (int i = 0; i < lib.view.count; i++) {
+        Manga *manga = &lib.view.manga[i];
+        const char *name = chosen_for(&chosen, manga->title);
+        changed = changed || !name != !manga->chosen ||
+                  (name && strcmp(name, manga->chosen) != 0);
+        manga->chosen = name;
+    }
+    store_free_names(&lib.chosen);
+    lib.chosen = chosen;
+    if (!changed)
+        return;
+    lib.view.serial++;
+    if (lib.scanning)
+        return; // the new list gets sorted
+    interrupt_loading();
+    sort_manga();
+    // Covers can be anywhere now. The next library_want lets go of those far away.
+    lib.kept_first = 0;
+    lib.kept_last = lib.view.count;
+}
+
 static void take_scan(Result *result)
 {
     free_manga();
@@ -283,9 +362,13 @@ static void take_scan(Result *result)
         FsEntry *entry = &result->list.entries[i];
         if (!entry->is_dir)
             continue;
-        lib.view.manga[lib.view.count++].title = entry->name;
+        Manga *manga = &lib.view.manga[lib.view.count++];
+        manga->title = entry->name;
+        manga->chosen = chosen_for(&lib.chosen, manga->title);
         entry->name = NULL; // now ours
     }
+    if (lib.chosen.title_count)
+        sort_manga();
 }
 
 static void take_manga(Result *result)
@@ -365,16 +448,7 @@ void library_remove(const char *title)
     if (!manga)
         return;
     int index = (int)(manga - lib.view.manga);
-    // Those behind it get other positions, so what is under way has to start over.
-    mutex_lock(&lib.lock);
-    cut_queue(0);
-    lib.generation++;
-    mutex_unlock(&lib.lock);
-    for (int i = 0; i < lib.view.count; i++)
-        if (lib.view.manga[i].state == MANGA_LOADING) {
-            lib.view.manga[i].state = MANGA_UNLOADED;
-            lib.view.manga[i].outdated = false;
-        }
+    interrupt_loading(); // those behind it move up
     lib.view.serial++;
     free(manga->title);
     image_free(&manga->cover);

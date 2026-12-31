@@ -1,5 +1,5 @@
-// By which names the manga in the library are known: those of their folders, and all the
-// titles that websites have for them. These functions are for the main thread and never
+// By which names the manga in the library are known: those of their folders, those that the
+// user has chosen, and all the titles that websites have for them. These functions are for the main thread and never
 // wait for the disk.
 #ifndef NAMES_H
 #define NAMES_H
@@ -19,7 +19,7 @@ bool names_ready(void); // all of it is there
 
 typedef struct {
     int manga;         // its position in the library
-    const char *other; // the title with the words, or NULL if it is the name of the folder
+    const char *other; // the title with the words, or NULL if it is the one that is shown
 } NameMatch;
 
 // Manga with a name that has all of these words. Returns how many there are, which can be

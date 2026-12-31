@@ -466,7 +466,7 @@ static void add_item(Item *item)
         d.thread_count++;
 }
 
-bool download_look_up(const char *link, const char *manga, const char *language)
+bool download_look_up(const char *link, const char *manga, const char *language, bool refresh)
 {
     const Extractor *site = extractor_for(link);
     Item *item = site && d.library ? calloc(1, sizeof *item) : NULL;
@@ -474,6 +474,7 @@ bool download_look_up(const char *link, const char *manga, const char *language)
         return false;
     item->result.site = site;
     item->result.asked_for_new = !manga;
+    item->result.refresh = refresh;
     item->link = copy_text(link);
     item->result.manga = manga ? copy_text(manga) : NULL;
     snprintf(item->language, sizeof item->language, "%s", language);
@@ -570,13 +571,31 @@ static bool is_about(const Item *item, const char *manga, const char *chapter)
            (!chapter || (r->chapter && strcmp(r->chapter, chapter) == 0));
 }
 
-static void cancel(const char *manga, const char *chapter, bool look_ups)
+static bool is_among(int64_t offer, const int64_t *offers, int count)
+{
+    int low = 0, high = count;
+    while (low < high) {
+        int middle = (low + high) / 2;
+        if (offers[middle] == offer)
+            return true;
+        if (offer < offers[middle])
+            high = middle;
+        else
+            low = middle + 1;
+    }
+    return false;
+}
+
+// With `offers`, only what comes from one of these.
+static void cancel(const char *manga, const char *chapter, bool look_ups, const int64_t *offers,
+                   int count)
 {
     mutex_lock(&d.lock);
     for (Item *item = d.items, *next; item; item = next) {
         next = item->next;
         if (item->state == DONE || item->state == FINISHING || !is_about(item, manga, chapter) ||
-            (!item->result.chapter && !look_ups))
+            (!item->result.chapter && !look_ups) ||
+            (offers && !is_among(item->result.offer, offers, count)))
             continue;
         item->cancelled = true;
         if (item->state == WAITING || item->state == FAILED ||
@@ -588,12 +607,17 @@ static void cancel(const char *manga, const char *chapter, bool look_ups)
 
 void download_cancel(const char *manga, const char *chapter)
 {
-    cancel(manga, chapter, false);
+    cancel(manga, chapter, false, NULL, 0);
+}
+
+void download_cancel_offers(const char *manga, const int64_t *offers, int count)
+{
+    cancel(manga, NULL, false, offers, count);
 }
 
 void download_forget(const char *manga)
 {
-    cancel(manga, NULL, true);
+    cancel(manga, NULL, true, NULL, 0);
 }
 
 bool download_is_inside(const char *manga, const char *chapter)

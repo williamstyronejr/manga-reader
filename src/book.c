@@ -1,6 +1,7 @@
 #include "book.h"
 #include "chapter.h"
 #include "fs.h"
+#include "library.h"
 #include "picture.h"
 #include "platform.h"
 #include "settings.h"
@@ -532,7 +533,7 @@ static void combine(void)
                 titled = chapter->offers[k];
         char *title = titled             ? offer_title(titled)
                       : chapter->name[0] ? chapter_plain_name(chapter->name, chapter->archive)
-                                         : copy_text(book->title);
+                                         : copy_text(library_name(book->title));
         if (title) {
             free(chapter->title);
             chapter->title = title;
@@ -684,6 +685,11 @@ void book_reload(void)
         return;
     b.reloading = b.view.listed; // otherwise the first answer has yet to come
     store_load(b.view.title);
+}
+
+void book_renamed(void)
+{
+    b.outdated = b.view.listed; // a chapter may be called like the manga
 }
 
 void book_add_pages(const char *manga, const char *name, int pages, int64_t offer)

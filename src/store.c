@@ -96,6 +96,13 @@ static const char *const steps[] = {
     "  name TEXT NOT NULL,"
     "  language TEXT NOT NULL,"
     "  PRIMARY KEY(source, position)) WITHOUT ROWID;",
+
+    // The title that the user wants to see. NULL: the name of the folder. The indexes are for
+    // removing a source: every offer of it is looked for in these.
+    "ALTER TABLE manga ADD COLUMN title TEXT;"
+    "CREATE INDEX chapter_choice ON chapter(choice) WHERE choice IS NOT NULL;"
+    "CREATE INDEX chapter_origin ON chapter(origin) WHERE origin IS NOT NULL;"
+    "CREATE INDEX download_offer ON download(offer);",
 };
 enum { VERSION = sizeof steps / sizeof *steps };
 
@@ -105,6 +112,8 @@ typedef enum {
     MARK,
     SET_LANGUAGE,
     SET_SOURCE,
+    SET_TITLE,
+    REMOVE_SOURCE,
     CHOOSE,
     DOWNLOADED,
     SYNC,
@@ -122,9 +131,11 @@ typedef struct Job {
     Progress progress;
     int64_t session;
     int64_t id;       // of a source or an offer
+    NameKind names;   // for LOAD_NAMES
+    bool only_known;  // for SYNC
     SiteManga *found; // for SYNC
     Pool *texts; // its strings
-    char *chapter;    // or the language
+    char *chapter;    // or the language, or the title
     char manga[];     // the chapter follows
 } Job;
 
@@ -141,9 +152,11 @@ static struct {
     bool answered;
     StoredManga answer;
     StoredDownloads downloads;
-    int names_question; // the same for store_load_names
-    bool names_answered;
-    StoredNames names;
+    struct { // the same for store_load_names
+        int question;
+        bool answered;
+        StoredNames names;
+    } names[NAME_KINDS];
 } st = {.lock = MUTEX_INIT, .work = CONDITION_INIT};
 
 // ---------------------------------------------------------------- Memory
@@ -285,6 +298,9 @@ static sqlite3_stmt *execute(sqlite3 *db, const char *sql, const char *library, 
 
 #define MANGA "(SELECT manga.id FROM manga JOIN library ON library.id = manga.library" \
               " WHERE library.path = ?1 AND manga.name = ?2)"
+// The one with the number ?9, or NULL if it has been removed since, or is 0.
+#define SOURCE "(SELECT id FROM source WHERE id = ?9)"
+#define OFFER "(SELECT id FROM offer WHERE id = ?9)"
 
 // For statements that run many times: ?1 and on are the texts, then comes the number.
 static bool repeat(sqlite3_stmt *s, int texts, const char *const *text, int64_t number)
@@ -358,18 +374,24 @@ static bool write_source(sqlite3 *db, const char *library, const Job *job)
 {
     const SiteManga *found = job->found;
     const char *const texts[] = {library, job->manga, found->site, found->url};
+    const char *sql = job->only_known
+                          ? "UPDATE source SET site = ?3, synced = ?5"
+                            " WHERE manga = " MANGA " AND url = ?4 RETURNING id"
+                          : "INSERT INTO source(manga, site, url, synced)"
+                            " VALUES(" MANGA ", ?3, ?4, ?5) ON CONFLICT(manga, url)"
+                            " DO UPDATE SET site = excluded.site, synced = excluded.synced"
+                            " RETURNING id";
     sqlite3_stmt *add;
-    if (sqlite3_prepare_v2(db, "INSERT INTO source(manga, site, url, synced)"
-                               " VALUES(" MANGA ", ?3, ?4, ?5) ON CONFLICT(manga, url)"
-                               " DO UPDATE SET site = excluded.site, synced = excluded.synced"
-                               " RETURNING id",
-                           -1, &add, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, sql, -1, &add, NULL) != SQLITE_OK)
         return false;
     for (int i = 0; i < 4; i++)
         sqlite3_bind_text(add, i + 1, texts[i], -1, SQLITE_STATIC);
     sqlite3_bind_int64(add, 5, store_now());
-    int64_t source = sqlite3_step(add) == SQLITE_ROW ? sqlite3_column_int64(add, 0) : 0;
+    int result = sqlite3_step(add);
+    int64_t source = result == SQLITE_ROW ? sqlite3_column_int64(add, 0) : 0;
     sqlite3_finalize(add);
+    if (job->only_known && result == SQLITE_DONE)
+        return true;
 
     // What is not found again stays that way.
     char forget[240];
@@ -420,22 +442,32 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
         execute(db, "UPDATE manga SET language = nullif(?3, '') WHERE id = " MANGA, library, job);
         break;
     case SET_SOURCE:
-        execute(db, "UPDATE manga SET source = nullif(?9, 0) WHERE id = " MANGA, library, job);
+        execute(db, "UPDATE manga SET source = " SOURCE " WHERE id = " MANGA, library, job);
+        break;
+    case SET_TITLE:
+        execute(db, "UPDATE manga SET title = nullif(?3, '') WHERE id = " MANGA, library, job);
+        break;
+    case REMOVE_SOURCE: // what refers to it goes with it, or is set to NULL
+        execute(db, "DELETE FROM source WHERE id = ?9 AND manga = " MANGA, library, job);
+        execute(db, "UPDATE manga SET title = NULL WHERE id = " MANGA
+                    " AND title NOT IN (SELECT title.name FROM title"
+                    " JOIN source ON source.id = title.source WHERE source.manga = " MANGA ")",
+                library, job);
         break;
     case CHOOSE:
-        execute(db, "INSERT INTO chapter(manga, name, choice) VALUES(" MANGA ", ?3, nullif(?9, 0))"
+        execute(db, "INSERT INTO chapter(manga, name, choice) VALUES(" MANGA ", ?3, " OFFER ")"
                     " ON CONFLICT(manga, name) DO UPDATE SET choice = excluded.choice",
                 library, job);
         break;
     case DOWNLOADED:
-        execute(db, "INSERT INTO chapter(manga, name, origin) VALUES(" MANGA ", ?3, nullif(?9, 0))"
+        execute(db, "INSERT INTO chapter(manga, name, origin) VALUES(" MANGA ", ?3, " OFFER ")"
                     " ON CONFLICT(manga, name) DO UPDATE SET origin = excluded.origin",
                 library, job);
         execute(db, "DELETE FROM download WHERE manga = " MANGA " AND chapter = ?3", library, job);
         break;
     case ADD_DOWNLOAD:
         execute(db, "INSERT OR REPLACE INTO download(manga, chapter, offer)"
-                    " VALUES(" MANGA ", ?3, ?9)",
+                    " SELECT " MANGA ", ?3, id FROM offer WHERE id = ?9",
                 library, job);
         break;
     case REMOVE_DOWNLOAD:
@@ -490,9 +522,11 @@ static bool read_source(StoredManga *manga, sqlite3_stmt *s)
     if (!array_grow(&manga->sources, manga->source_count, sizeof *manga->sources))
         return false;
     Source *source = &manga->sources[manga->source_count];
-    *source = (Source){sqlite3_column_int64(s, 0), column(manga, s, 1), column(manga, s, 2)};
-    manga->source_count += source->site && source->url;
-    return source->site && source->url;
+    *source = (Source){sqlite3_column_int64(s, 0), column(manga, s, 1), column(manga, s, 2),
+                       column(manga, s, 3)};
+    bool ok = source->site && source->url && source->title;
+    manga->source_count += ok;
+    return ok;
 }
 
 static bool read_offer(StoredManga *manga, sqlite3_stmt *s)
@@ -533,6 +567,20 @@ static bool read_tag(StoredManga *manga, sqlite3_stmt *s)
     return tag != NULL;
 }
 
+static bool read_title(StoredManga *manga, sqlite3_stmt *s)
+{
+    const char *name = (const char *)sqlite3_column_text(s, 0);
+    for (int i = 0; name && i < manga->title_count; i++)
+        if (strcmp(manga->titles[i].name, name) == 0)
+            return true;
+    if (!array_grow(&manga->titles, manga->title_count, sizeof *manga->titles))
+        return false;
+    SiteTitle *title = &manga->titles[manga->title_count];
+    *title = (SiteTitle){column(manga, s, 0), column(manga, s, 1)};
+    manga->title_count += title->name && title->language;
+    return title->name && title->language;
+}
+
 static StoredManga read_manga(sqlite3 *db, const char *library, const Job *job)
 {
     static const struct {
@@ -543,7 +591,9 @@ static StoredManga read_manga(sqlite3 *db, const char *library, const Job *job)
         // Sorted by bytes, like strcmp does it.
         {read_chapter, "SELECT name, page, place, read, last_read, choice, origin FROM chapter"
                        " WHERE manga = " MANGA " ORDER BY name"},
-        {read_source, "SELECT id, site, url FROM source WHERE manga = " MANGA " ORDER BY id"},
+        {read_source, "SELECT id, site, url, (SELECT name FROM title"
+                      " WHERE title.source = source.id ORDER BY position LIMIT 1)"
+                      " FROM source WHERE manga = " MANGA " ORDER BY id"},
         {read_offer, "SELECT id, source, title, team, language, coalesce(number, -1), listed,"
                      " url, coalesce(volume, -1)"
                      " FROM offer WHERE source IN (SELECT id FROM source WHERE manga = " MANGA ")"
@@ -557,6 +607,9 @@ static StoredManga read_manga(sqlite3 *db, const char *library, const Job *job)
         {read_tag, "SELECT name FROM tag WHERE id IN (SELECT tag FROM source_tag"
                    " JOIN source ON source.id = source_tag.source WHERE manga = " MANGA ")"
                    " ORDER BY name"},
+        {read_title, "SELECT title.name, title.language FROM title"
+                     " JOIN source ON source.id = title.source WHERE source.manga = " MANGA
+                     " ORDER BY source.id, title.position"},
     };
     StoredManga manga = {0};
     run(db, "BEGIN"); // so that all of it is from the same moment
@@ -679,7 +732,9 @@ static StoredNames read_names(sqlite3 *db, const char *library, const Job *job)
 {
     StoredNames names = {0};
     run(db, "BEGIN"); // so that all of it is from the same moment
-    sqlite3_stmt *s = execute(db,
+    sqlite3_stmt *s = execute(db, job->names == CHOSEN_NAMES ?
+        "SELECT manga.name, manga.title FROM manga JOIN library ON library.id = manga.library"
+        " WHERE library.path = ?1 AND manga.title IS NOT NULL ORDER BY manga.name" :
         "SELECT manga.name, title.name FROM title JOIN source ON source.id = title.source"
         " JOIN manga ON manga.id = source.manga JOIN library ON library.id = manga.library"
         " WHERE library.path = ?1 AND NOT manga.deleted"
@@ -694,7 +749,7 @@ static StoredNames read_names(sqlite3 *db, const char *library, const Job *job)
         names.titles[names.title_count++] = title;
     }
     sqlite3_finalize(s);
-    s = execute(db,
+    s = job->names == CHOSEN_NAMES ? NULL : execute(db,
         "SELECT manga.name, source.site, source.url FROM source"
         " JOIN manga ON manga.id = source.manga JOIN library ON library.id = manga.library"
         " WHERE library.path = ?1 ORDER BY manga.deleted, source.id", library, job);
@@ -791,9 +846,10 @@ THREAD_FUNCTION(database)
             mutex_unlock(&st.lock);
             plat_wake();
             mutex_lock(&st.lock);
-        } else if (job->kind == LOAD_NAMES && job->question == st.names_question) {
-            st.names = names;
-            st.names_answered = true;
+        } else if (job->kind == LOAD_NAMES &&
+                   job->question == st.names[job->names].question) {
+            st.names[job->names].names = names;
+            st.names[job->names].answered = true;
             mutex_unlock(&st.lock);
             plat_wake();
             mutex_lock(&st.lock);
@@ -826,10 +882,10 @@ static void discard_answer(void) // with the lock held
     st.answered = false;
 }
 
-static void discard_names(void) // with the lock held
+static void discard_names(NameKind kind) // with the lock held
 {
-    store_free_names(&st.names);
-    st.names_answered = false;
+    store_free_names(&st.names[kind].names);
+    st.names[kind].answered = false;
 }
 
 void store_stop(void)
@@ -849,7 +905,8 @@ void store_stop(void)
     }
     st.last = NULL;
     discard_answer();
-    discard_names();
+    for (int i = 0; i < NAME_KINDS; i++)
+        discard_names((NameKind)i);
     store_free_downloads(&st.downloads);
     free(st.library);
     st.library = NULL;
@@ -908,6 +965,7 @@ void store_free(StoredManga *manga)
     free(manga->offers);
     free(manga->languages);
     free((void *)manga->tags);
+    free(manga->titles);
     pool_free(manga->texts);
     *manga = (StoredManga){0};
 }
@@ -985,6 +1043,16 @@ void store_set_source(const char *manga, int64_t source)
     add_choice(SET_SOURCE, manga, "", source);
 }
 
+void store_set_title(const char *manga, const char *title)
+{
+    add_choice(SET_TITLE, manga, title, 0);
+}
+
+void store_remove_source(const char *manga, int64_t source)
+{
+    add_choice(REMOVE_SOURCE, manga, "", source);
+}
+
 void store_choose(const char *manga, const char *chapter, int64_t offer)
 {
     add_choice(CHOOSE, manga, chapter, offer);
@@ -1031,31 +1099,33 @@ void store_free_downloads(StoredDownloads *downloads)
     *downloads = (StoredDownloads){0};
 }
 
-void store_load_names(void)
+void store_load_names(NameKind kind)
 {
     Job *job = new_job(LOAD_NAMES, "", "");
     mutex_lock(&st.lock);
-    discard_names();
-    st.names_question++;
-    if (job)
-        job->question = st.names_question;
+    discard_names(kind);
+    st.names[kind].question++;
+    if (job) {
+        job->names = kind;
+        job->question = st.names[kind].question;
+    }
     mutex_unlock(&st.lock);
     add_job(job);
     if (!job || !st.running) { // nobody else will answer
         mutex_lock(&st.lock);
-        st.names_answered = true;
+        st.names[kind].answered = true;
         mutex_unlock(&st.lock);
     }
 }
 
-bool store_take_names(StoredNames *names)
+bool store_take_names(NameKind kind, StoredNames *names)
 {
     mutex_lock(&st.lock);
-    bool answered = st.names_answered;
+    bool answered = st.names[kind].answered;
     if (answered) {
-        *names = st.names;
-        st.names = (StoredNames){0};
-        st.names_answered = false;
+        *names = st.names[kind].names;
+        st.names[kind].names = (StoredNames){0};
+        st.names[kind].answered = false;
     }
     mutex_unlock(&st.lock);
     return answered;
@@ -1098,9 +1168,11 @@ static bool copy_site(Job *job, const SiteManga *from)
     return ok;
 }
 
-void store_sync(const char *manga, const SiteManga *found)
+void store_sync(const char *manga, const SiteManga *found, bool only_known)
 {
     Job *job = new_job(SYNC, manga, "");
+    if (job)
+        job->only_known = only_known;
     if (job && !copy_site(job, found)) {
         free_job(job);
         job = NULL;

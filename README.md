@@ -40,6 +40,10 @@ same. It never decides that by the title alone, because different manga can shar
 it is the same, the site becomes a source of the manga that you have, and its folder keeps
 its name.
 
+The other titles are listed below the name of the manga. Click them, or press `T`, to choose
+which one the app shows, also in the library. This does not rename the folder either, and the
+search still finds the manga by all of them.
+
 Then click a chapter to download it, and again to read it. "Download all" gets all of
 them, one after the other. A download that was stopped goes on where it was when you
 start it again.
@@ -78,6 +82,7 @@ the back button of the mouse go back.
 | `F`, Ctrl+F | library: search | |
 | `S` | library: settings; chapters: choose the source, or find one | dual pages: move on by one, if the wrong two are together |
 | `L` | choose the language | |
+| `T` | chapters: choose the title to show | |
 | Delete | move to the trash, after asking | |
 | F5 | look for changes; for a manga, also on its websites | |
 | Ctrl+V | add the manga whose address was copied | |
@@ -99,6 +104,11 @@ fill the width and scroll in every view.
 A manga can be linked to several websites, its sources. To add one, open the manga and
 choose "Search for another" from its Source menu, or "Add from copied link". If all it
 has is on disk, there is "Find more chapters" instead.
+
+If a source turns out to be another manga, choose "Remove a source" from the same menu, which
+also shows what each site calls it. Its chapters, titles and tags go, and downloads from there
+stop. What you have read stays, and so does everything on disk, such as chapters that you have
+downloaded from there.
 
 - The language to read in is chosen in the library. A manga can have its own, which
   is chosen above its chapters.

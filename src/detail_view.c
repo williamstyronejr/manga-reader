@@ -19,13 +19,23 @@
 #define ROW 44.0f
 #define WIDE 640.0f // from here on, the cover gets a column of its own
 #define MAX_LIST 900.0f
+#define OTHER_NAMES 22.0f // the line with these, if there are any
 #define STATE 134.0f // room for draw_state...
 #define DELETE_WIDTH 30.0f // ...and the button next to it
 #define ROOMY 400.0f // rows narrower than this do not have that button
 
 enum { MAX_ITEMS = 100 }; // in a menu
 
-typedef enum { MENU_LANGUAGE, MENU_SOURCE, MENU_DELETE, MENU_CHAPTER, MENU_DELETE_CHAPTER } Menu;
+typedef enum {
+    MENU_LANGUAGE,
+    MENU_SOURCE,
+    MENU_TITLE,
+    MENU_DELETE,
+    MENU_REMOVE_SOURCE,
+    // Those of one chapter.
+    MENU_CHAPTER,
+    MENU_DELETE_CHAPTER,
+} Menu;
 
 static struct {
     Scroll scroll;
@@ -41,7 +51,7 @@ static struct {
     float height, list_top;
     int count;
     int next; // chapter to go on with, or -1
-    Quad buttons[3]; // up to MENU_DELETE; no width: not there
+    Quad buttons[4]; // up to MENU_DELETE; no width: not there
 } v = {.selected = -1};
 
 void detail_view_reset(void)
@@ -329,11 +339,62 @@ static Quad place(Place *next, float w)
     return box;
 }
 
+static bool has_other_names(const Book *book, const char *name)
+{
+    bool found = strcmp(name, book->title) != 0;
+    for (int i = 0; i < book->stored.title_count && !found; i++)
+        found = strcmp(book->stored.titles[i].name, name) != 0;
+    return found;
+}
+
+static void open_title_menu(void)
+{
+    const Quad *box = &v.buttons[MENU_TITLE];
+    v.menu = MENU_TITLE;
+    ui_menu_open(box->x, box->y, box->w, box->h);
+}
+
+// Under which other names it is known, as many as there is room for. A click shows all of
+// them, to choose one. In physical pixels; `y` is the baseline.
+static void draw_other_names(DrawList *list, const Book *book, const char *name, float x, float y,
+                             float room)
+{
+    static const char arrow[] = "\xE2\x8C\x84";
+    float s = list->scale, size = 14 * s, arrow_w = text_width(arrow, size) + 8 * s;
+    char text[1000] = "Other titles";
+    size_t used = 0;
+    // The name of the folder comes last.
+    for (int i = 0; i <= book->stored.title_count; i++) {
+        bool folder = i == book->stored.title_count;
+        const char *other = folder ? book->title : book->stored.titles[i].name;
+        bool known = strcmp(other, name) == 0;
+        for (int k = 0; folder && k < i && !known; k++)
+            known = strcmp(book->stored.titles[k].name, other) == 0;
+        if (known || !text_is_known(other) || used + strlen(other) + 20 > sizeof text)
+            continue;
+        used += (size_t)snprintf(text + used, sizeof text - used, "%s%s",
+                                 used ? ", " : "Also known as ", other);
+        if (text_width(text, size) > room)
+            break; // nor does it look for letters that nobody sees
+    }
+    float w = fminf(text_width(text, size), fmaxf(room - arrow_w, 1)) + arrow_w;
+    Quad box = {.x = x - 8 * s, .y = y - 17 * s, .w = w + 16 * s, .h = 24 * s, .radius = 6 * s,
+                .color = CARD};
+    v.buttons[MENU_TITLE] = box;
+    bool hover = ui_hover(box.x, box.y, box.w, box.h);
+    if (hover)
+        draw_quad(list, box);
+    uint32_t color = hover ? TEXT_BRIGHT : TEXT_DIM;
+    text_draw(list, text, x, y, size, color, w - arrow_w + 1);
+    text_draw(list, arrow, x + w - arrow_w + 8 * s, y, size, color, 0);
+    if (ui_clicked(box.x, box.y, box.w, box.h))
+        open_title_menu();
+}
+
 // What to look for: the language, and the site to prefer; and what to do with all of it.
 // Returns the height.
 static float draw_buttons(DrawList *list, const Book *book, float left, float y, float room)
 {
-    memset(v.buttons, 0, sizeof v.buttons);
     if (!book->listed)
         return 0;
     float s = list->scale;
@@ -360,7 +421,7 @@ static float draw_buttons(DrawList *list, const Book *book, float left, float y,
         Quad box = place(&next, ui_button_width(text, s));
         bool clicked = ui_button(list, text, box.x, box.y);
         if (clicked && only_here) {
-            app_show_search(book->title, true);
+            app_show_search(library_name(book->title), true);
             return 0;
         }
         if (clicked) {
@@ -377,6 +438,58 @@ static float draw_buttons(DrawList *list, const Book *book, float left, float y,
         ui_menu_open(box.x, box.y, box.w, box.h);
     }
     return next.y - y + box.h + 2 * roundf(8 * s);
+}
+
+static const char *title_language(const char *code)
+{
+    size_t length = strlen(code);
+    if (strcmp(code, "ja-ro") == 0)
+        return "Japanese, in Latin letters";
+    if (length > 3 && strcmp(code + length - 3, "-ro") == 0)
+        return "In Latin letters";
+    return language_name(code);
+}
+
+static void draw_title_menu(DrawList *list, const Book *book)
+{
+    const StoredManga *stored = &book->stored;
+    const char *name = library_name(book->title);
+    MenuItem items[MAX_ITEMS] = {{book->title, "Name of the folder", false}};
+    int count = 1;
+    bool found = strcmp(name, book->title) == 0;
+    items[0].checked = found;
+    for (int i = 0; i < stored->title_count && count < MAX_ITEMS - 1; i++) {
+        const SiteTitle *title = &stored->titles[i];
+        if (strcmp(title->name, book->title) == 0)
+            continue;
+        bool checked = strcmp(title->name, name) == 0;
+        found = found || checked;
+        items[count++] = (MenuItem){title->name, title_language(title->language), checked};
+    }
+    if (!found) // the sites have changed it since
+        items[count++] = (MenuItem){.text = name, .checked = true};
+    int chosen = ui_menu(list, items, count);
+    if (chosen >= 0)
+        app_set_title(chosen ? items[chosen].text : "");
+}
+
+// Which one, and at the same time whether that is meant.
+static void draw_remove_menu(DrawList *list, const Book *book)
+{
+    MenuItem items[MAX_ITEMS];
+    char texts[MAX_ITEMS][80];
+    int count = 0;
+    for (; count < book->stored.source_count && count < MAX_ITEMS - 1; count++) {
+        const Source *source = &book->stored.sources[count];
+        snprintf(texts[count], sizeof texts[count], "Remove %.60s", source->site);
+        items[count] = (MenuItem){.text = texts[count], .note = source->title};
+    }
+    items[count] = (MenuItem){.text = "Cancel"};
+    int chosen = ui_menu(list, items, count + 1);
+    if (chosen < 0 || chosen == count)
+        return;
+    v.selected = -1; // chapters may go
+    app_remove_source(chosen);
 }
 
 static void draw_menu(DrawList *list, const Book *book)
@@ -398,6 +511,14 @@ static void draw_menu(DrawList *list, const Book *book)
             app_remove(book->title, all ? NULL : book->chapters[v.menu_chapter].name);
         return;
     }
+    if (v.menu == MENU_TITLE) {
+        draw_title_menu(list, book);
+        return;
+    }
+    if (v.menu == MENU_REMOVE_SOURCE) {
+        draw_remove_menu(list, book);
+        return;
+    }
     MenuItem items[MAX_ITEMS];
     char notes[MAX_ITEMS][40], usual[64];
     const StoredManga *stored = &book->stored;
@@ -414,12 +535,14 @@ static void draw_menu(DrawList *list, const Book *book)
                                       strcmp(language->code, stored->language) == 0};
         }
     } else if (v.menu == MENU_SOURCE) {
+        // What the site calls it, because that may show that it is something else.
         for (int i = 0; i < stored->source_count && count < MAX_ITEMS; i++, count++)
-            items[count] = (MenuItem){.text = stored->sources[i].site,
-                                      .checked = i == book->source};
-        if (count < MAX_ITEMS - 1) {
+            items[count] = (MenuItem){stored->sources[i].site, stored->sources[i].title,
+                                      i == book->source};
+        if (count < MAX_ITEMS - 2) {
             items[count++] = (MenuItem){.text = "Search for another"};
             items[count++] = (MenuItem){.text = "Add from copied link"};
+            items[count++] = (MenuItem){.text = "Remove a source"};
         }
     } else {
         // Marked as chosen only if the user did that.
@@ -438,10 +561,15 @@ static void draw_menu(DrawList *list, const Book *book)
     if (chosen < 0)
         return;
     if (v.menu == MENU_SOURCE && chosen >= stored->source_count) {
-        if (chosen == stored->source_count)
-            app_show_search(book->title, true);
-        else
+        const Quad *button = &v.buttons[MENU_SOURCE];
+        if (chosen == stored->source_count) {
+            app_show_search(library_name(book->title), true);
+        } else if (chosen == stored->source_count + 1) {
             app_paste(true);
+        } else {
+            v.menu = MENU_REMOVE_SOURCE;
+            ui_menu_open(button->x, button->y, button->w, button->h);
+        }
         return;
     }
     if (v.menu != MENU_CHAPTER)
@@ -489,6 +617,8 @@ void detail_view_draw(DrawList *list, float dt)
         return;
     }
     Image *cover = find_cover(book, dt);
+    const char *name = library_name(book->title); // which find_cover has brought up to date
+    memset(v.buttons, 0, sizeof v.buttons);
 
     float s = list->scale, width = (float)list->width / s;
     v.height = (float)list->height / s;
@@ -533,11 +663,12 @@ void detail_view_draw(DrawList *list, float dt)
     ui_cover(list, (Quad){.x = roundf(MARGIN * s), .y = roundf(TOP * s) - still,
                           .w = roundf(cover_w * s), .h = roundf(cover_h * s), .radius = 10 * s,
                           .color = CARD},
-             cover, v.fade, book->title);
+             cover, v.fade, name);
 
+    float names = has_other_names(book, name) ? OTHER_NAMES : 0;
     // Below the cover, or in a narrow window, next to it.
     bool go = wide ? draw_continue(list, book, MARGIN, TOP + cover_h + 18, cover_w)
-                   : draw_continue(list, book, text_left, TOP + 72 - offset / s,
+                   : draw_continue(list, book, text_left, TOP + 72 + names - offset / s,
                                    fminf(width - text_left - MARGIN, 220));
     if (go) {
         app_show_chapter(v.next);
@@ -547,11 +678,13 @@ void detail_view_draw(DrawList *list, float dt)
     char about[128];
     describe(book, about, sizeof about);
     float room = (width - text_left - MARGIN) * s, x = roundf(text_left * s);
-    text_draw(list, book->title, x, (TOP + 26) * s - offset, 28 * s, TEXT_BRIGHT, room);
-    text_draw(list, about, x, (TOP + 54) * s - offset, 14 * s, TEXT_DIM, room);
+    text_draw(list, name, x, (TOP + 26) * s - offset, 28 * s, TEXT_BRIGHT, room);
+    if (names > 0)
+        draw_other_names(list, book, name, x, (TOP + 51) * s - offset, room);
+    text_draw(list, about, x, (TOP + 54 + names) * s - offset, 14 * s, TEXT_DIM, room);
 
     float head_x = roundf(list_left * s), head_w = list_width * s;
-    float head = roundf((wide ? TOP + 72 : TOP + cover_h + 18) * s);
+    float head = roundf((wide ? TOP + 72 + names : TOP + cover_h + 18) * s);
     head += draw_tags(list, book, head_x, head - offset, head_w);
     head += draw_buttons(list, book, head_x, head - offset, head_w);
     list_top = head / s + (wide ? 12 : 2);
@@ -663,7 +796,7 @@ void detail_view_event(const Event *event)
         const Quad *button = &v.buttons[menu];
         const Book *book = book_update();
         if (menu == MENU_SOURCE && book->listed && book->stored.source_count == 0) {
-            app_show_search(book->title, true);
+            app_show_search(library_name(book->title), true);
             break;
         }
         if (button->w > 0 && button->y >= 0) {
@@ -672,6 +805,10 @@ void detail_view_event(const Event *event)
         }
         break;
     }
+    case KEY_T:
+        if (v.buttons[MENU_TITLE].w > 0 && v.buttons[MENU_TITLE].y >= 0)
+            open_title_menu();
+        break;
     case KEY_R: {
         const Book *book = book_update();
         if (v.selected >= 0 && v.selected < book->chapter_count)

@@ -256,6 +256,12 @@ static int clamp(int value, int low, int high)
     return value > high ? high : value < low ? low : value;
 }
 
+// Notes can be titles, which may be long.
+static float note_width(const MenuItem *item, float s)
+{
+    return fminf(text_width(item->note, 12 * s), 260 * s);
+}
+
 int ui_menu(DrawList *list, const MenuItem *items, int count)
 {
     if (!menu.open || count <= 0) {
@@ -266,7 +272,7 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
     float gap = roundf(4 * s), edge = roundf(8 * s);
     float w = menu.w;
     for (int i = 0; i < count; i++) {
-        float note = items[i].note ? text_width(items[i].note, 12 * s) + 24 * s : 0;
+        float note = items[i].note ? note_width(&items[i], s) + 24 * s : 0;
         w = fmaxf(w, text_width(items[i].text, size) + note + 44 * s + 2 * pad);
     }
     w = roundf(fminf(w, (float)list->width - 2 * edge));
@@ -318,9 +324,10 @@ int ui_menu(DrawList *list, const MenuItem *items, int count)
             text_draw(list, "\xE2\x9C\x93", x + pad + 9 * s, ui_baseline(top, row, size), size,
                       ACCENT, 0);
         if (items[i].note) {
-            right -= text_width(items[i].note, 12 * s);
+            float note = fminf(note_width(&items[i], s), w / 2);
+            right -= note;
             text_draw(list, items[i].note, right, ui_baseline(top, row, 12 * s), 12 * s, TEXT_DIM,
-                      0);
+                      note + 1);
             right -= 12 * s;
         }
         float left = x + pad + 30 * s;
