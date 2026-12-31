@@ -428,8 +428,6 @@ static void change(Settings settings)
     Book *book = book_update();
     int page = book->page_count ? current_page(book) : 0;
     settings_set(settings);
-    if (v.zoom < 1)
-        v.zoom = 1;
     show_page(page, false);
     v.bar = ui_seconds_from_now(1.3f);
 }
@@ -440,6 +438,7 @@ static void set_view(ReaderView view)
     if (settings.view == view)
         return;
     settings.view = view;
+    v.zoom = 1; // the same zoom could cut off most of the page in another view
     change(settings);
 }
 

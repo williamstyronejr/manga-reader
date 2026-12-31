@@ -796,6 +796,21 @@ static void test_options(void)
     press(KEY_1);
     settle();
     CHECK(color_at(x, y, GREEN) && !color_at(60, y, GREEN));
+    // It also goes back to showing all of it.
+    for (int i = 0; i < 4; i++)
+        press(KEY_ZOOM_IN);
+    settle();
+    CHECK(color_at(60, y, GREEN));
+    press(KEY_3);
+    settle();
+    CHECK(color_at(60, y, GREEN) && !color_at(40, y, GREEN));
+    for (int i = 0; i < 4; i++)
+        press(KEY_ZOOM_IN);
+    settle();
+    CHECK(color_at(10, y, GREEN));
+    press(KEY_1);
+    settle();
+    CHECK(color_at(x, y, GREEN) && !color_at(60, y, GREEN));
     press(KEY_D);
     settle();
     CHECK(saved("view single\ndirection left-to-right\nlanguage en\nerotica hide\n"));
