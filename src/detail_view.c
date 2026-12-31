@@ -174,7 +174,7 @@ static bool draw_continue(DrawList *list, const Book *book, float x, float y, fl
     y = roundf(y * s);
     w = roundf(w * s);
     if (v.next < 0) {
-        text_draw(list, "You have read everything", x, y + 18 * s, 13 * s, TEXT_DIM, w);
+        text_draw(list, "You have read everything", x, y + 18 * s, 13 * s, theme.text_dim, w);
         return false;
     }
     const Chapter *chapter = &book->chapters[v.next];
@@ -182,8 +182,8 @@ static bool draw_continue(DrawList *list, const Book *book, float x, float y, fl
     if (!chapter->path) {
         DownloadInfo info = download_info(book->title, chapter->name);
         if (info.state == DOWNLOAD_WAITING || info.state == DOWNLOAD_RUNNING) {
-            text_draw(list, "Downloading", x, y + 18 * s, 13 * s, ACCENT, w);
-            text_draw(list, chapter->title, x, y + 38 * s, 13 * s, TEXT_DIM, w);
+            text_draw(list, "Downloading", x, y + 18 * s, 13 * s, theme.accent, w);
+            text_draw(list, chapter->title, x, y + 38 * s, 13 * s, theme.text_dim, w);
             return false;
         }
         text = started ? "Download next" : "Download first";
@@ -191,11 +191,11 @@ static bool draw_continue(DrawList *list, const Book *book, float x, float y, fl
     }
     bool hover = ui_hover(x, y, w, h);
     draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 9 * s,
-                           .color = hover ? 0xFF9AB3FF : ACCENT});
+                           .color = hover ? theme.accent_hover : theme.accent});
     text_draw(list, text, x + (w - text_width(text, 15 * s)) / 2, ui_baseline(y, h, 15 * s),
-              15 * s, 0xFF000000 | BACKGROUND, 0);
+              15 * s, theme.accent_text, 0);
     if (started)
-        text_draw(list, chapter->title, x, y + h + 22 * s, 13 * s, TEXT_DIM, w);
+        text_draw(list, chapter->title, x, y + h + 22 * s, 13 * s, theme.text_dim, w);
     return ui_clicked(x, y, w, h);
 }
 
@@ -223,7 +223,7 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
     const Progress *progress = &chapter->progress;
     float s = list->scale, size = 13 * s;
     char text[48] = "";
-    uint32_t color = TEXT_DIM;
+    uint32_t color = theme.text_dim;
     DownloadInfo info = chapter->path ? (DownloadInfo){0}
                                       : download_info(book->title, chapter->name);
     bool loading = info.state == DOWNLOAD_WAITING || info.state == DOWNLOAD_RUNNING;
@@ -233,16 +233,16 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
         snprintf(text, sizeof text, "Deleting");
     } else if (failed) {
         snprintf(text, sizeof text, "Failed, try again");
-        color = 0xFFE88C8C;
+        color = theme.error;
     } else if (info.total > 0) {
         snprintf(text, sizeof text, "Page %d of %d", info.done, info.total);
-        color = ACCENT;
+        color = theme.accent;
     } else if (loading) {
         snprintf(text, sizeof text, info.state == DOWNLOAD_RUNNING ? "Starting" : "Waiting");
-        color = ACCENT;
+        color = theme.accent;
     } else if ((progress->page > 0 || progress->place > 0) && chapter->pages > 0) {
         snprintf(text, sizeof text, "Page %d of %d", progress->page + 1, chapter->pages);
-        color = ACCENT;
+        color = theme.accent;
     } else if (progress->read) {
         snprintf(text, sizeof text, "Read");
     } else if (!chapter->path) {
@@ -267,9 +267,9 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
         bool hover = ui_hover(x, y, w, h);
         if (hover)
             draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = w, .h = h - 12 * s,
-                                   .radius = 6 * s, .color = 0xFF3A3A46});
+                                   .radius = 6 * s, .color = theme.card_hover});
         text_draw(list, action, right - 12 * s - text_width(action, size), ui_baseline(y, h, size),
-                  size, hover ? TEXT_BRIGHT : TEXT_DIM, 0);
+                  size, hover ? theme.text : theme.text_dim, 0);
         if (!roomy || !chapter->path)
             return w;
         float can = roundf(DELETE_WIDTH * s);
@@ -277,8 +277,8 @@ static float draw_state(DrawList *list, const Book *book, int index, float right
         hover = ui_hover(x, y, can, h);
         if (hover)
             draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = can, .h = h - 12 * s,
-                                   .radius = 6 * s, .color = 0xFF3A3A46});
-        draw_can(list, x + can / 2, y + h / 2, hover ? TEXT_BRIGHT : TEXT_DIM);
+                                   .radius = 6 * s, .color = theme.card_hover});
+        draw_can(list, x + can / 2, y + h / 2, hover ? theme.text : theme.text_dim);
         if (ui_clicked(x, y, can, h))
             open_chapter_menu(book, MENU_DELETE_CHAPTER, index, x, y + 6 * s, can, h - 12 * s);
         return w + can;
@@ -308,11 +308,11 @@ static bool draw_offer(DrawList *list, const Book *book, int index, float right,
     bool hover = choice && ui_hover(x, y, *w, h);
     if (choice && row_hover)
         draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = *w, .h = h - 12 * s, .radius = 6 * s,
-                               .color = hover ? 0xFF4A4A58 : 0xFF33333E});
+                               .color = hover ? theme.card_active : theme.card_selected});
     // Brighter if the user has chosen it for this chapter.
     bool chosen = !chapter->path && chapter->offer->id == book_choice(index);
     text_draw(list, site, x + 12 * s, ui_baseline(y, h, size), size,
-              hover ? TEXT_BRIGHT : chosen ? TEXT_NORMAL : TEXT_DIM, text_w + 1);
+              hover ? theme.text : chosen ? theme.text_normal : theme.text_dim, text_w + 1);
     if (!choice || !ui_clicked(x, y, *w, h))
         return false;
     open_chapter_menu(book, MENU_CHAPTER, index, x, y + 6 * s, *w, h - 12 * s);
@@ -348,9 +348,9 @@ static float draw_tags(DrawList *list, const Book *book, float left, float y, fl
         }
         bool hover = ui_hover(x, y, w, h);
         draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2,
-                               .color = hover ? 0xFF3A3A46 : CARD});
+                               .color = hover ? theme.card_hover : theme.card});
         text_draw(list, tag, x + 9 * s, ui_baseline(y, h, size), size,
-                  hover ? TEXT_BRIGHT : TEXT_NORMAL, w - 17 * s);
+                  hover ? theme.text : theme.text_normal, w - 17 * s);
         if (ui_clicked(x, y, w, h) && is_rest) {
             v.all_tags = true;
             plat_request_redraw();
@@ -420,12 +420,12 @@ static void draw_other_names(DrawList *list, const Book *book, const char *name,
     }
     float w = fminf(text_width(text, size), fmaxf(room - arrow_w, 1)) + arrow_w;
     Quad box = {.x = x - 8 * s, .y = y - 17 * s, .w = w + 16 * s, .h = 24 * s, .radius = 6 * s,
-                .color = CARD};
+                .color = theme.card};
     v.buttons[MENU_TITLE] = box;
     bool hover = ui_hover(box.x, box.y, box.w, box.h);
     if (hover)
         draw_quad(list, box);
-    uint32_t color = hover ? TEXT_BRIGHT : TEXT_DIM;
+    uint32_t color = hover ? theme.text : theme.text_dim;
     text_draw(list, text, x, y, size, color, w - arrow_w + 1);
     text_draw(list, arrow, x + w - arrow_w + 8 * s, y, size, color, 0);
     if (ui_clicked(box.x, box.y, box.w, box.h))
@@ -492,11 +492,11 @@ static float draw_order(DrawList *list, const Book *book, float right, float y)
                                                   : "Number \xE2\x86\x91";
     float w = roundf(text_width(text, size)), pad = 8 * s;
     Quad box = {.x = roundf(right - w) - pad, .y = y - 17 * s, .w = w + 2 * pad, .h = 24 * s,
-                .radius = 6 * s, .color = CARD};
+                .radius = 6 * s, .color = theme.card};
     bool hover = ui_hover(box.x, box.y, box.w, box.h);
     if (hover)
         draw_quad(list, box);
-    text_draw(list, text, box.x + pad, y, size, hover ? TEXT_BRIGHT : TEXT_NORMAL, 0);
+    text_draw(list, text, box.x + pad, y, size, hover ? theme.text : theme.text_normal, 0);
     if (ui_clicked(box.x, box.y, box.w, box.h))
         turn_order();
     return box.w + pad;
@@ -672,7 +672,7 @@ static void describe(const Book *book, char *text, size_t size)
 
 void detail_view_draw(DrawList *list, float dt)
 {
-    list->background = BACKGROUND;
+    list->background = theme.background;
     Book *book = book_update();
     if (!book->title) { // out of memory
         app_show_library();
@@ -715,9 +715,9 @@ void detail_view_draw(DrawList *list, float dt)
     bool back = ui_hover(back_x, back_y, back_w, back_h);
     if (back)
         draw_quad(list, (Quad){.x = back_x, .y = back_y, .w = back_w, .h = back_h,
-                               .radius = 8 * s, .color = CARD});
+                               .radius = 8 * s, .color = theme.card});
     text_draw(list, back_text, back_x + 10 * s, ui_baseline(back_y, back_h, 14 * s),
-              14 * s, back ? TEXT_BRIGHT : TEXT_NORMAL, back_w - 19 * s);
+              14 * s, back ? theme.text : theme.text_normal, back_w - 19 * s);
     if (ui_clicked(back_x, back_y, back_w, back_h)) {
         app_leave_manga();
         return;
@@ -725,7 +725,7 @@ void detail_view_draw(DrawList *list, float dt)
 
     ui_cover(list, (Quad){.x = roundf(MARGIN * s), .y = roundf(TOP * s) - still,
                           .w = roundf(cover_w * s), .h = roundf(cover_h * s), .radius = 10 * s,
-                          .color = CARD},
+                          .color = theme.card},
              cover, v.fade, name);
 
     float names = has_other_names(book, name) ? OTHER_NAMES : 0;
@@ -741,13 +741,13 @@ void detail_view_draw(DrawList *list, float dt)
     char about[128];
     describe(book, about, sizeof about);
     float room = (width - text_left - MARGIN) * s, x = roundf(text_left * s);
-    text_draw(list, name, x, (TOP + 26) * s - offset, 28 * s, TEXT_BRIGHT, room);
+    text_draw(list, name, x, (TOP + 26) * s - offset, 28 * s, theme.text, room);
     if (names > 0)
         draw_other_names(list, book, name, x, (TOP + 51) * s - offset, room);
     float about_y = (TOP + 54 + names) * s - offset;
     // Above the right end of the list.
     float order_w = draw_order(list, book, fminf(x + room, (list_left + list_width) * s), about_y);
-    text_draw(list, about, x, about_y, 14 * s, TEXT_DIM, fmaxf(room - order_w, 1));
+    text_draw(list, about, x, about_y, 14 * s, theme.text_dim, fmaxf(room - order_w, 1));
 
     float head_x = roundf(list_left * s), head_w = list_width * s;
     float head = roundf((wide ? TOP + 72 + names : TOP + cover_h + 18) * s);
@@ -769,7 +769,7 @@ void detail_view_draw(DrawList *list, float dt)
             snprintf(nothing, sizeof nothing, "There is nothing to download in %.40s%s",
                      language_name(book->language),
                      book->stored.language_count ? ", but in other languages" : "");
-        text_draw(list, nothing, roundf(list_left * s), (list_top + 24) * s, 15 * s, TEXT_NORMAL,
+        text_draw(list, nothing, roundf(list_left * s), (list_top + 24) * s, 15 * s, theme.text_normal,
                   list_width * s);
     }
 
@@ -786,10 +786,10 @@ void detail_view_draw(DrawList *list, float dt)
         bool hover = ui_hover(left, y, row_w, row), selected = i == v.selected;
         if (hover || selected)
             draw_quad(list, (Quad){.x = left, .y = y + s, .w = row_w, .h = row - 2 * s,
-                                   .radius = 8 * s, .color = CARD});
+                                   .radius = 8 * s, .color = theme.card});
         if (selected)
             draw_quad(list, (Quad){.x = left, .y = y + 11 * s, .w = 3 * s, .h = row - 22 * s,
-                                   .radius = 1.5f * s, .color = ACCENT});
+                                   .radius = 1.5f * s, .color = theme.accent});
         // A finger must not hit buttons that were not there before it.
         bool buttons = hover && (!ui.tapped || i + 1 == pointed);
         if (buttons)
@@ -811,9 +811,9 @@ void detail_view_draw(DrawList *list, float dt)
                 return;
             plat_request_redraw(); // to show that it is selected
         }
-        uint32_t color = hover || selected ? TEXT_BRIGHT
-                         : chapter->progress.read || !chapter->path ? TEXT_DIM
-                                                                    : TEXT_NORMAL;
+        uint32_t color = hover || selected ? theme.text
+                         : chapter->progress.read || !chapter->path ? theme.text_dim
+                                                                    : theme.text_normal;
         char failed[300];
         const char *title = chapter->title;
         const char *error = chapter->path ? NULL : download_info(book->title, chapter->name).error;

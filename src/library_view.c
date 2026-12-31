@@ -153,12 +153,12 @@ static void draw_message(DrawList *list, const Library *library)
         return; // almost always over before anyone could read a message
     ui_centered(list, library->state == LIBRARY_MISSING ? "No library folder yet"
                                                         : "Your library is empty",
-                y - 22 * s, 22 * s, TEXT_BRIGHT);
+                y - 22 * s, 22 * s, theme.text);
     snprintf(where, sizeof where, "Put each manga in its own folder inside %s", library->path);
-    ui_centered(list, where, y + 10 * s, 14 * s, TEXT_NORMAL);
-    ui_centered(list, "Then press F5", y + 34 * s, 14 * s, TEXT_DIM);
-    ui_centered(list, "Or press F to search MangaDex", y + 72 * s, 14 * s, TEXT_NORMAL);
-    ui_centered(list, "Or press S to choose another folder", y + 96 * s, 14 * s, TEXT_NORMAL);
+    ui_centered(list, where, y + 10 * s, 14 * s, theme.text_normal);
+    ui_centered(list, "Then press F5", y + 34 * s, 14 * s, theme.text_dim);
+    ui_centered(list, "Or press F to search MangaDex", y + 72 * s, 14 * s, theme.text_normal);
+    ui_centered(list, "Or press S to choose another folder", y + 96 * s, 14 * s, theme.text_normal);
 }
 
 // With a tag, above its name. Returns whether it was clicked.
@@ -169,9 +169,9 @@ static bool draw_way_back(DrawList *list, float offset)
     float w = text_width(text, 14 * s) + 20 * s;
     bool hover = ui_hover(x, y, w, h);
     if (hover)
-        draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s, .color = CARD});
+        draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 8 * s, .color = theme.card});
     text_draw(list, text, x + 10 * s, ui_baseline(y, h, 14 * s), 14 * s,
-              hover ? TEXT_BRIGHT : TEXT_NORMAL, 0);
+              hover ? theme.text : theme.text_normal, 0);
     return ui_clicked(x, y, w, h);
 }
 
@@ -187,31 +187,31 @@ static void draw_card(DrawList *list, Manga *manga, int index, float x, float y,
 
     float g = roundf(manga->grow * 4 * s);
     Quad card = {.x = x - g, .y = y - g, .w = w + 2 * g, .h = h + 2 * g, .radius = 8 * s,
-                 .color = CARD};
+                 .color = theme.card};
     if (selected) {
         float ring = roundf(3 * s);
         draw_quad(list, (Quad){.x = card.x - ring, .y = card.y - ring, .w = card.w + 2 * ring,
                                .h = card.h + 2 * ring, .radius = card.radius + ring,
-                               .color = ACCENT});
+                               .color = theme.accent});
     }
     ui_cover(list, card, &manga->cover, manga->fade,
              manga->known ? manga_name(manga) : NULL);
 
     text_draw(list, manga_name(manga), x, y + h + 22 * s, 14 * s,
-              hover || selected ? TEXT_BRIGHT : TEXT_NORMAL, w);
+              hover || selected ? theme.text : theme.text_normal, w);
     if (going) {
-        text_draw(list, "Deleting", x, y + h + 39 * s, 12 * s, TEXT_DIM, w);
+        text_draw(list, "Deleting", x, y + h + 39 * s, 12 * s, theme.text_dim, w);
     } else if (manga->known) {
         char chapters[32];
         snprintf(chapters, sizeof chapters, manga->chapters == 1 ? "%d chapter" : "%d chapters",
                  manga->chapters);
-        text_draw(list, chapters, x, y + h + 39 * s, 12 * s, TEXT_DIM, w);
+        text_draw(list, chapters, x, y + h + 39 * s, 12 * s, theme.text_dim, w);
     }
 }
 
 static void draw(DrawList *list, float dt)
 {
-    list->background = BACKGROUND;
+    list->background = theme.background;
     Library *library = update();
     if (v->count == 0) {
         if (v->has_tag && draw_way_back(list, 0)) {
@@ -223,7 +223,7 @@ static void draw(DrawList *list, float dt)
             draw_buttons(list, (float)list->width - MARGIN * list->scale, 0);
         } else if (tags_ready() && library->state != LIBRARY_SCANNING) {
             ui_centered(list, "Nothing in your library has this tag",
-                        (float)list->height / 2, 22 * list->scale, TEXT_BRIGHT);
+                        (float)list->height / 2, 22 * list->scale, theme.text);
         }
         draw_menu(list);
         v->scroll = (Scroll){0};
@@ -276,9 +276,9 @@ static void draw(DrawList *list, float dt)
     }
     float count_x = left + title_w + 14 * s;
     if (left + title_w <= right)
-        text_draw(list, title, left, title_y, 28 * s, TEXT_BRIGHT, title_w + 1);
+        text_draw(list, title, left, title_y, 28 * s, theme.text, title_w + 1);
     if (count_x + text_width(count, 14 * s) < right)
-        text_draw(list, count, count_x, title_y, 14 * s, TEXT_DIM, 0);
+        text_draw(list, count, count_x, title_y, 14 * s, theme.text_dim, 0);
 
     int first_row = (int)floorf((offset - top) / step);
     int last_row = (int)ceilf((offset - top + (float)list->height) / step);

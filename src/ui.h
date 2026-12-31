@@ -1,4 +1,4 @@
-// What the screens have in common: colors, animation, the pointer, scrolling.
+// What the screens have in common: animation, the pointer, scrolling.
 // Main thread only.
 #ifndef UI_H
 #define UI_H
@@ -6,15 +6,8 @@
 #include <stdbool.h>
 
 #include "platform.h"
+#include "theme.h"
 
-#define BACKGROUND 0x16161C
-#define CARD 0xFF24242C
-#define ACCENT 0xFF7C9CFF
-#define TEXT_BRIGHT 0xFFECECF2
-#define TEXT_NORMAL 0xFFC4C4D0
-#define TEXT_DIM 0xFF80808E
-#define TEXT_FAINT 0xFF4C4C5A
-#define WARNING 0xFFE8B98C
 #define LINE 18.0f // of small text, in logical units
 
 typedef struct {

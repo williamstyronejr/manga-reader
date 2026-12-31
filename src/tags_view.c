@@ -36,14 +36,14 @@ static void draw_nothing(DrawList *list)
     float s = list->scale, y = (float)list->height / 2;
     if (!tags_ready() || library_update()->state == LIBRARY_SCANNING)
         return; // almost always there before anyone could read a message
-    ui_centered(list, "No tags yet", y - 22 * s, 22 * s, TEXT_BRIGHT);
+    ui_centered(list, "No tags yet", y - 22 * s, 22 * s, theme.text);
     ui_centered(list, "They come from the websites that a manga is linked to", y + 10 * s, 14 * s,
-                TEXT_NORMAL);
+                theme.text_normal);
 }
 
 void tags_view_draw(DrawList *list, float dt)
 {
-    list->background = BACKGROUND;
+    list->background = theme.background;
     tags_update();
     const Tag *tags = tags_list(&v.count);
     float s = list->scale, width = (float)list->width / s;
@@ -65,7 +65,7 @@ void tags_view_draw(DrawList *list, float dt)
     ui_scroll(&v.scroll, limit, dt);
     float offset = roundf(v.scroll.position * s), left = roundf(MARGIN * s);
 
-    text_draw(list, "Tags", left, 52 * s - offset, 28 * s, TEXT_BRIGHT, 0);
+    text_draw(list, "Tags", left, 52 * s - offset, 28 * s, theme.text, 0);
     if (v.count == 0) {
         draw_nothing(list);
         return;
@@ -73,7 +73,7 @@ void tags_view_draw(DrawList *list, float dt)
     char text[32];
     snprintf(text, sizeof text, "%d", v.count);
     text_draw(list, text, left + text_width("Tags", 28 * s) + 14 * s, 52 * s - offset, 14 * s,
-              TEXT_DIM, 0);
+              theme.text_dim, 0);
 
     float gap = roundf(GAP * s), h = roundf(BOX * s), size = 15 * s;
     float w = floorf((room * s - gap * (float)(v.columns - 1)) / (float)v.columns);
@@ -86,16 +86,16 @@ void tags_view_draw(DrawList *list, float dt)
         if (selected) {
             float ring = roundf(2 * s);
             draw_quad(list, (Quad){.x = x - ring, .y = y - ring, .w = w + 2 * ring,
-                                   .h = h + 2 * ring, .radius = 9 * s + ring, .color = ACCENT});
+                                   .h = h + 2 * ring, .radius = 9 * s + ring, .color = theme.accent});
         }
         draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = 9 * s,
-                               .color = hover ? 0xFF3A3A46 : CARD});
+                               .color = hover ? theme.card_hover : theme.card});
         snprintf(text, sizeof text, "%d", tags[i].count);
         float pad = 14 * s, count_w = text_width(text, 13 * s);
         text_draw(list, tags[i].name, x + pad, ui_baseline(y, h, size), size,
-                  hover || selected ? TEXT_BRIGHT : TEXT_NORMAL,
+                  hover || selected ? theme.text : theme.text_normal,
                   fmaxf(w - count_w - 3 * pad, 1));
-        text_draw(list, text, x + w - pad - count_w, ui_baseline(y, h, 13 * s), 13 * s, TEXT_DIM,
+        text_draw(list, text, x + w - pad - count_w, ui_baseline(y, h, 13 * s), 13 * s, theme.text_dim,
                   0);
         if (ui_clicked(x, y, w, h)) {
             v.selected = -1;
