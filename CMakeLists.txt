@@ -167,19 +167,19 @@ target_link_libraries(manga-reader PRIVATE http)
 target_link_libraries(manga-reader PRIVATE sqlite3 webpdecoder jpegdecoder)
 target_include_directories(manga-reader SYSTEM PRIVATE third_party/stb)
 
-# The fonts become part of the program: no files to find and open at startup.
-function(embed_font name file)
-  set(font ${CMAKE_CURRENT_SOURCE_DIR}/third_party/${file})
+# These files become part of the program: nothing to find and open at startup.
+function(embed name file)
+  set(input ${CMAKE_CURRENT_SOURCE_DIR}/${file})
   set(output ${CMAKE_CURRENT_BINARY_DIR}/${name}.c)
   add_custom_command(
     OUTPUT ${output}
-    COMMAND ${CMAKE_COMMAND} -DINPUT=${font} -DOUTPUT=${output} -DNAME=${name}_data
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${input} -DOUTPUT=${output} -DNAME=${name}_data
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
-    DEPENDS ${font} cmake/embed.cmake VERBATIM)
+    DEPENDS ${input} cmake/embed.cmake VERBATIM)
 endfunction()
-embed_font(font inter/Inter-Medium.ttf)
-embed_font(heading_font inter/InterDisplay-SemiBold.ttf)
-embed_font(icon_font lucide/icons.ttf)
+embed(font third_party/inter/Inter-Medium.ttf)
+embed(heading_font third_party/inter/InterDisplay-SemiBold.ttf)
+embed(icon_font third_party/lucide/icons.ttf)
 
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
@@ -207,8 +207,9 @@ if(WIN32)
     list(APPEND shaders ${shader_dir}/${name}.h)
   endforeach()
 
+  enable_language(RC) # for the icon
   target_sources(manga-reader PRIVATE
-    src/platform_win32.c src/present_win32.c src/render_d3d11.c ${shaders})
+    src/platform_win32.c src/present_win32.c src/render_d3d11.c ${shaders} assets/icon.rc)
   target_include_directories(manga-reader PRIVATE ${shader_dir})
   target_link_libraries(manga-reader PRIVATE gdi32)
   # GUI subsystem (no console window) while keeping a standard main().
@@ -228,8 +229,10 @@ elseif(APPLE)
   set(metal_libraries "-framework Metal" "-framework CoreGraphics" "-framework CoreFoundation"
     "-framework Foundation" objc)
 
+  embed(app_icon assets/icon-mac.png)
   target_sources(manga-reader PRIVATE
-    src/glass_macos.c src/platform_macos.c src/present_macos.c src/render_metal.c ${metal_source})
+    src/glass_macos.c src/platform_macos.c src/present_macos.c src/render_metal.c ${metal_source}
+    ${CMAKE_CURRENT_BINARY_DIR}/app_icon.c)
   target_link_libraries(manga-reader PRIVATE
     "-framework AppKit" "-framework QuartzCore" ${metal_libraries})
 else()
@@ -281,10 +284,18 @@ else()
     ${XKBCOMMON_INCLUDE_DIRS} ${FONTCONFIG_INCLUDE_DIRS} ${WAYLAND_CURSOR_INCLUDE_DIRS}
     ${X11_INCLUDE_DIRS})
   target_link_libraries(manga-reader PRIVATE PkgConfig::WAYLAND ${CMAKE_DL_LIBS})
+
+  # The launcher, the taskbar and so on find the icon through these. The file belongs to the
+  # window because it is called like its app id, and like its class on X11.
+  include(GNUInstallDirs)
+  install(FILES assets/manga-reader.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+  install(FILES assets/icon.svg RENAME manga-reader.svg
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 endif()
 if(UNIX)
   target_link_libraries(manga-reader PRIVATE m)
 endif()
+install(TARGETS manga-reader)
 
 if(MSVC)
   target_compile_options(manga-reader PRIVATE /W4)

@@ -643,7 +643,7 @@ static bool open_window(void)
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSEXW class = {.cbSize = sizeof class, .lpfnWndProc = on_message, .hInstance = program,
                          .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW),
-                         .hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION),
+                         .hIcon = LoadIconW(program, MAKEINTRESOURCEW(1)), // assets/icon.rc
                          .lpszClassName = L"MangaReader"};
     wchar_t title[100];
     if (!RegisterClassExW(&class) ||

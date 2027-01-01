@@ -246,6 +246,11 @@ Needs CMake 3.24+ and a C11 compiler.
     ctest --test-dir build -C Release
     ./build/manga-reader              # Windows (MSVC): build\Release\manga-reader.exe
 
+On Linux, this puts the app and its icon where the launcher of the desktop finds them, here for
+only you; without `--prefix` it is for everyone, and needs `sudo`:
+
+    cmake --install build --prefix ~/.local
+
 Linux also needs the development packages of Wayland, X11 and some others:
 
 - Arch: `wayland wayland-protocols libglvnd libxkbcommon libx11 libxi curl fontconfig`
@@ -345,6 +350,7 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 | `src/render_cpu.c` | CPU renderer; must give the same picture. `build/render_test` compares them, if there is a driver |
 | `src/present_*.c`, `src/wayland_shm.c` | Put CPU-drawn pixels in the window |
 | `src/fs.c`, `src/thread.h` | Files and threads on every system |
+| `assets/` | The icon of the app: change `icon.svg`, then run `make.py` |
 | `tests/` | Drives the screens without a window |
 | `experiments/` | Prototypes, built with `-DMANGA_EXPERIMENTS=ON` |
 
