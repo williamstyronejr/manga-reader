@@ -1,5 +1,5 @@
-// Used when there is no usable GPU driver: puts pixels drawn by the CPU into the
-// window. One implementation per OS family.
+// Puts pixels drawn by the CPU into the window: used when there is no usable GPU driver,
+// and on Windows also until it is loaded. One implementation per OS family.
 #ifndef PRESENT_H
 #define PRESENT_H
 

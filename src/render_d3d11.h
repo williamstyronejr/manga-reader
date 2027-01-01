@@ -26,6 +26,6 @@ bool d3d_set_target(ID3D11Texture2D *target);
 // follow.
 bool d3d_render(const DrawList *list);
 
-void d3d_shutdown(void);
+void d3d_shutdown(void); // does nothing if there was no d3d_init
 
 #endif

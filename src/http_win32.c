@@ -19,6 +19,33 @@ struct Http {
     INTERNET_PORT port;
 };
 
+// Windows tells this way what is wrong with a certificate; context is a DWORD for it.
+static void CALLBACK on_status(HINTERNET handle, DWORD_PTR context, DWORD status, void *information,
+                               DWORD size)
+{
+    (void)handle;
+    if (status == WINHTTP_CALLBACK_STATUS_SECURE_FAILURE && context && size >= sizeof(DWORD))
+        *(DWORD *)context |= *(const DWORD *)information;
+}
+
+static HttpProblem problem_of(DWORD error, DWORD certificate)
+{
+    switch (error) {
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED:
+        return HTTP_NO_ADDRESS;
+    case ERROR_WINHTTP_CANNOT_CONNECT:
+    case ERROR_WINHTTP_CONNECTION_ERROR:
+    case ERROR_WINHTTP_TIMEOUT:
+        return HTTP_NO_CONNECTION;
+    case ERROR_WINHTTP_SECURE_FAILURE:
+        return certificate & WINHTTP_CALLBACK_STATUS_FLAG_CERT_DATE_INVALID ? HTTP_WRONG_DATE
+               : certificate & WINHTTP_CALLBACK_STATUS_FLAG_INVALID_CA      ? HTTP_NOT_TRUSTED
+                                                                            : HTTP_NOT_SECURE;
+    default:
+        return HTTP_FAILED;
+    }
+}
+
 Http *http_open(void)
 {
     Http *http = calloc(1, sizeof *http);
@@ -35,6 +62,14 @@ Http *http_open(void)
     WinHttpSetTimeouts(http->session, 15000, 15000, 15000, 20000);
     DWORD unpack = WINHTTP_DECOMPRESSION_FLAG_ALL;
     WinHttpSetOption(http->session, WINHTTP_OPTION_DECOMPRESSION, &unpack, sizeof unpack);
+    // MangaDex takes nothing older than TLS 1.3. Windows 11 has it, but not for programs that do
+    // not ask for it if DefaultSecureProtocols in the registry says so. Windows 10 does not.
+    DWORD modern = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    if (!WinHttpSetOption(http->session, WINHTTP_OPTION_SECURE_PROTOCOLS, &modern, sizeof modern)) {
+        modern = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+        WinHttpSetOption(http->session, WINHTTP_OPTION_SECURE_PROTOCOLS, &modern, sizeof modern);
+    }
+    WinHttpSetStatusCallback(http->session, on_status, WINHTTP_CALLBACK_FLAG_SECURE_FAILURE, 0);
     return http;
 }
 
@@ -115,15 +150,17 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
     if (!request)
         return answer;
     DWORD length = json ? (DWORD)strlen(json) : 0, status = 0, size = sizeof status;
+    DWORD certificate = 0; // what is wrong with it
     bool ok = WinHttpSendRequest(request,
                                  json ? L"Content-Type: application/json" : WINHTTP_NO_ADDITIONAL_HEADERS,
                                  json ? (DWORD)-1 : 0, json ? (void *)json : WINHTTP_NO_REQUEST_DATA,
-                                 length, length, 0) &&
+                                 length, length, (DWORD_PTR)&certificate) &&
               WinHttpReceiveResponse(request, NULL) &&
               WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                   WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
                                   WINHTTP_NO_HEADER_INDEX) &&
               read_answer(request, &answer, limit, stop, context);
+    DWORD error = ok ? 0 : GetLastError();
     char value[100];
     if (ok) {
         answer.status = (int)status;
@@ -138,7 +175,7 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
     WinHttpCloseHandle(request);
     if (!ok) {
         free(answer.data);
-        answer = (HttpAnswer){0};
+        answer = (HttpAnswer){.problem = problem_of(error, certificate)};
     }
     return answer;
 }

@@ -180,10 +180,14 @@ int plat_run(const AppDesc *app)
 {
     plat = (Platform){.app = app};
     int exit_code = 0;
+#ifdef HAVE_WIN32_BACKEND
+    exit_code = win32_run();
+#else
 #ifdef HAVE_WAYLAND_BACKEND
     if (!wayland_run(&exit_code))
 #endif
         exit_code = glfw_run();
+#endif
     draw_list_free(&plat.list);
     return exit_code;
 }
