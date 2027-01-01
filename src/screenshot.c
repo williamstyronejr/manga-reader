@@ -6,6 +6,7 @@
 #include "library.h"
 #include "platform_internal.h"
 #include "render_cpu.h"
+#include "store.h"
 #include "thread.h"
 
 #include <stdio.h>
@@ -37,7 +38,7 @@ static bool is_loading(void)
               (book->reading >= 0 && !book->pages_listed);
     for (int i = 0; i < book->page_count; i++)
         loading = loading || book->pages[i].state == PAGE_LOADING;
-    return loading;
+    return loading || store_is_loading_recent();
 }
 
 // Draws until nothing moves and everything on screen is there, or it takes too long.

@@ -186,6 +186,7 @@ typedef struct {
 // out manga of which everything on disk has been read.
 void store_load_recent(void);
 bool store_take_recent(StoredRecents *recent); // free it with store_free_recent
+bool store_is_loading_recent(void); // the answer has yet to come
 void store_free_recent(StoredRecents *recent);
 
 typedef struct {
