@@ -216,6 +216,18 @@ void search_want_covers(int first, int last)
     }
 }
 
+void search_pictures_lost(void)
+{
+    for (int i = 0; i < s.view.count; i++) {
+        SearchResult *result = &s.view.results[i];
+        if (!result->cover.texture)
+            continue;
+        image_free(&result->cover);
+        result->fade = 0;
+        result->asked = false;
+    }
+}
+
 static bool known(const char *url)
 {
     for (int i = 0; i < s.view.count; i++)

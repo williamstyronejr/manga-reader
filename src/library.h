@@ -51,6 +51,7 @@ Library *library_update(void);
 const char *library_path(void);
 // Its chapters or cover have changed. What is known is shown until there is news.
 void library_reload(const char *title);
+void library_pictures_lost(void); // see AppDesc; those that are wanted are loaded again
 void library_remove(const char *title); // it is not on disk any more
 Manga *library_find(const char *title); // NULL if there is none
 // The CHOSEN_NAMES, which belong to the library from now on. The list may get another order,

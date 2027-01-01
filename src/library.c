@@ -444,6 +444,20 @@ void library_reload(const char *title)
         manga->state = MANGA_UNLOADED;
 }
 
+void library_pictures_lost(void)
+{
+    for (int i = 0; i < lib.view.count; i++) {
+        Manga *manga = &lib.view.manga[i];
+        if (!manga->cover.texture)
+            continue;
+        image_free(&manga->cover);
+        if (manga->state == MANGA_LOADING)
+            manga->outdated = true; // it may not bring the cover, as it was there already
+        else
+            manga->state = MANGA_UNLOADED;
+    }
+}
+
 void library_remove(const char *title)
 {
     if (lib.scanning) { // may have been seen just before

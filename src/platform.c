@@ -166,6 +166,11 @@ void plat_quit(void)
     plat.quit = true;
 }
 
+void plat_lose_gpu(void)
+{
+    plat.lose_gpu = true;
+}
+
 void plat_build_frame(int width, int height, float scale)
 {
     plat.dirty = false;

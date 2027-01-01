@@ -321,6 +321,14 @@ void app_work(void)
     follow_updates();
 }
 
+void app_pictures_lost(void)
+{
+    library_pictures_lost();
+    book_pictures_lost();
+    search_pictures_lost();
+    detail_view_pictures_lost();
+}
+
 void app_set_title(const char *title)
 {
     store_set_title(book_update()->title, title);

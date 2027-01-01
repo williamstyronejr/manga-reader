@@ -318,6 +318,10 @@ On Wayland, this takes a compositor that offers fractional scaling, which GNOME 
 version 44. On older ones the app uses X11. GNOME leaves title bars to the programs, so
 the app draws one there, with the buttons that are chosen in the settings of GNOME.
 
+If the graphics driver of Windows crashes or is replaced, the app gets a new device and loads
+the pictures again that were on the old one. If that keeps happening, it goes on with the
+driver of Windows that needs no GPU.
+
 Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu` forces that.
 
 | File | Role |
@@ -438,6 +442,11 @@ function, `find_marks`, saves asking for each when looking for new chapters.
 
 Prints the time from `main()` until the first frame is handed to the OS and, if
 the CPU drew it, until the GPU has taken over. Then exits.
+
+On Windows, `--bench-recovery` acts as if the graphics driver crashed five times in a row, and
+prints how long it takes each time until the window is drawn again. To have it really crash,
+run `dxcap -forcetdr` as administrator, which comes with the "Graphics Tools" of Windows, or
+switch the graphics card off and on in the Device Manager.
 
 Do not make the first frame wait for the GPU where it can be avoided: loading the
 driver takes far longer than everything else at startup combined.

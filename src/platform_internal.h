@@ -10,6 +10,7 @@ typedef struct {
     bool dirty; // needs a new frame
     uint64_t redraw_at; // when it will need one anyway, or 0
     bool quit;
+    bool lose_gpu; // see plat_lose_gpu
     bool paste; // the app wants the text in the clipboard
     bool text_input; // the app wants to know what is typed
 } Platform;

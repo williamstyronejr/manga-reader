@@ -1604,6 +1604,14 @@ static void test_search(const char *books)
     WAIT_FOR(search->results[0].cover.width)
     settle();
     CHECK(on_screen(0x00C000)); // the cover
+    image_free(&search->results[0].cover); // as if the GPU had it, and then lost it
+    search->results[0].cover.texture = 1;
+    app_pictures_lost();
+    while (image_next_dead_texture()) {}
+    CHECK(!search->results[0].cover.width);
+    WAIT_FOR(search->results[0].cover.width)
+    settle();
+    CHECK(on_screen(0x00C000));
 
     // The switch looks for the same once more.
     CHECK(!counted(&web.erotica) && !settings_get()->erotica);
@@ -4238,6 +4246,85 @@ typedef struct {
     bool packed;
 } Zipped;
 
+// As if the GPU had taken all pictures of the last frame. Returns how many it has.
+static int take_pictures(void)
+{
+    int count = 0;
+    for (int i = 0; i < list.count; i++) {
+        Image *image = list.quads[i].kind == QUAD_IMAGE ? list.quads[i].image : NULL;
+        if (!image)
+            continue;
+        if (!image->texture)
+            image->texture = (uint32_t)i + 1;
+        free(image->pixels);
+        image->pixels = NULL;
+        count++;
+    }
+    return count;
+}
+
+static void lose_pictures(void)
+{
+    app_pictures_lost();
+    while (image_next_dead_texture()) {}
+    for (int i = 0; i < library_update()->count; i++)
+        CHECK(!library_update()->manga[i].cover.texture);
+    settle();
+    for (int i = 0; i < list.count; i++)
+        CHECK(list.quads[i].kind != QUAD_IMAGE || list.quads[i].image->pixels);
+}
+
+// The driver of the GPU has crashed, and the pictures that it had are gone.
+static void test_lost_pictures(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/lost", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, "One/Chapter 1"), "2.bmp", GREEN);
+    write_picture(inside(books, "One/Chapter 1"), "3.bmp", BLUE);
+    write_picture(inside(books, "Two/Chapter 1"), "1.bmp", BLUE);
+    app_start(books);
+    settle();
+    CHECK(on_screen(RED) && on_screen(BLUE) && take_pictures() == 2);
+    settle();
+    CHECK(!on_screen(RED) && !on_screen(BLUE)); // only the GPU could draw them
+    lose_pictures();
+    CHECK(on_screen(RED) && on_screen(BLUE));
+
+    // While a cover is loaded again, and would stay as it is if nothing has changed.
+    CHECK(take_pictures() == 2);
+    library_reload("One");
+    draw();
+    lose_pictures();
+    CHECK(on_screen(RED) && on_screen(BLUE));
+
+    // The cover, and the light behind it, which is a picture too.
+    open_manga("One");
+    static uint32_t before[WIDTH * HEIGHT];
+    memcpy(before, pixels, sizeof before);
+    CHECK(take_pictures() == 2);
+    lose_pictures();
+    CHECK(memcmp(before, pixels, sizeof before) == 0);
+
+    // The reader stays at the same page, in each view.
+    for (int view = KEY_1; view <= KEY_3; view++) {
+        app_show_chapter(0);
+        settle();
+        press((Key)view);
+        press(KEY_RIGHT);
+        settle();
+        memcpy(before, pixels, sizeof before);
+        CHECK(take_pictures() > 0);
+        lose_pictures();
+        CHECK(memcmp(before, pixels, sizeof before) == 0);
+        press(KEY_1);
+        press(KEY_HOME);
+        press(KEY_BACK);
+        settle();
+    }
+    app_stop();
+}
+
 static void put(unsigned char **to, uint32_t value, int bytes)
 {
     for (int i = 0; i < bytes; i++)
@@ -5172,6 +5259,7 @@ int main(void)
     test_touch(root);
     test_pinching(root);
     test_covers(root);
+    test_lost_pictures(root);
     test_archives(root);
     test_titles(root);
     test_chosen_titles(root);
