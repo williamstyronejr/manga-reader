@@ -4,7 +4,6 @@
 #include "platform.h"
 #include "remove.h"
 #include "store.h"
-#include "text.h"
 #include "ui.h"
 
 #include <math.h>
@@ -17,7 +16,7 @@
 #define TITLE 48.0f
 #define ROW 48.0f
 #define MORE 26.0f // the line about those that have no room
-#define BUTTONS 50.0f
+#define BUTTONS 54.0f
 #define PAD 18.0f
 
 enum { MAX_ROWS = 4 };
@@ -266,8 +265,8 @@ NewsAction news_draw(DrawList *list, const char **manga)
         return NEWS_NOTHING;
     float s = list->scale, left = p.x + PAD * s, room = fmaxf(p.w - 2 * PAD * s, 1);
     NewsAction action = NEWS_NOTHING;
-    ui_panel(list, p.x, p.y, p.w, p.h, theme_radius(12 * s), 1);
-    text_draw(list, "New chapters", left, p.y + 31 * s, 16 * s, theme.text, room - 30 * s);
+    ui_panel(list, p.x, p.y, p.w, p.h, theme_radius(16 * s), 1);
+    heading_draw(list, "New chapters", left, p.y + 31 * s, 16 * s, theme.text, room - 30 * s);
 
     // A cross, to close it.
     float size = roundf(30 * s), x = p.x + p.w - size - roundf(9 * s), y = p.y + roundf(10 * s);
@@ -275,9 +274,8 @@ NewsAction news_draw(DrawList *list, const char **manga)
     if (hover)
         draw_quad(list, (Quad){.x = x, .y = y, .w = size, .h = size,
                                .radius = theme_radius(8 * s), .color = ui_panel_selected()});
-    const char *cross = "\xC3\x97";
-    text_draw(list, cross, x + (size - text_width(cross, 20 * s)) / 2, ui_baseline(y, size, 20 * s),
-              20 * s, hover ? theme.text : theme.text_normal, 0);
+    icon_draw(list, ICON_CLOSE, x + (size - roundf(18 * s)) / 2, y + (size - roundf(18 * s)) / 2,
+              roundf(18 * s), hover ? theme.text : theme.text_normal);
     if (ui_clicked(x, y, size, size))
         action = NEWS_CLOSE;
 
@@ -307,7 +305,9 @@ NewsAction news_draw(DrawList *list, const char **manga)
         text_draw(list, more, left, y + 17 * s, 12 * s, theme.text_dim, room);
         y += roundf(MORE * s);
     }
-    if (can_download() && ui_button(list, "Download", left, y + roundf(8 * s)))
+    ui.on_light = true; // the panel has nearly the color of a button
+    if (can_download() && ui_button(list, ICON_DOWNLOAD, "Download", left, y + roundf(8 * s)))
         action = NEWS_DOWNLOAD;
+    ui.on_light = false;
     return action;
 }

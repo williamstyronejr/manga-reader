@@ -19,7 +19,7 @@
 #pragma GCC diagnostic pop
 #endif
 
-extern const unsigned char font_data[];
+extern const unsigned char font_data[], heading_font_data[], icon_font_data[];
 
 enum {
     FIRST_SIZE = 1024, MAX_SIZE = 4096, // of the atlas
@@ -28,8 +28,13 @@ enum {
     MAX_MISSING = 512
 };
 
+// On top of a codepoint: which font it is from. Letters that the one for headings lacks come
+// from the others.
+#define HEADING 0x80000000u
+#define ICON 0x40000000u
+
 typedef struct {
-    uint32_t codepoint;
+    uint32_t codepoint; // with one of the above
     uint16_t size; // 0: free entry
     int16_t u, v, w, h;
     int16_t left, top; // from pen position to top left corner
@@ -40,6 +45,7 @@ static struct {
     bool ready, broken;
     stbtt_fontinfo fonts[MAX_FONTS]; // the built-in one is the first
     int font_count;
+    stbtt_fontinfo heading, icons;
     GlyphAtlas atlas;
     int x, y, row_height; // where the next glyph goes
     bool full;
@@ -91,7 +97,9 @@ static bool setup(void)
 {
     if (t.ready || t.broken)
         return t.ready;
-    t.ready = make_atlas(FIRST_SIZE) && stbtt_InitFont(&t.fonts[0], font_data, 0);
+    t.ready = make_atlas(FIRST_SIZE) && stbtt_InitFont(&t.fonts[0], font_data, 0) &&
+              stbtt_InitFont(&t.heading, heading_font_data, 0) &&
+              stbtt_InitFont(&t.icons, icon_font_data, 0);
     t.font_count = 1;
     t.broken = !t.ready;
     return t.ready;
@@ -185,6 +193,11 @@ typedef struct {
 
 static Letter find_letter(uint32_t c)
 {
+    const stbtt_fontinfo *special = c & HEADING ? &t.heading : c & ICON ? &t.icons : NULL;
+    c &= ~(HEADING | ICON);
+    int place = special ? stbtt_FindGlyphIndex(special, (int)c) : 0;
+    if (place)
+        return (Letter){special, place, false};
     for (int i = 0; i < t.font_count; i++) {
         int index = stbtt_FindGlyphIndex(&t.fonts[i], (int)c);
         if (index)
@@ -318,16 +331,26 @@ static int pixel_size(float size)
     return s < 4 ? 4 : s > 400 ? 400 : s;
 }
 
-float text_width(const char *utf8, float size)
+static float width_in(uint32_t font, const char *utf8, float size)
 {
     if (!setup())
         return 0;
     float width = 0;
     while (*utf8) {
-        const Glyph *g = glyph(next_codepoint(&utf8), pixel_size(size));
+        const Glyph *g = glyph(next_codepoint(&utf8) | font, pixel_size(size));
         width += g ? g->advance : 0;
     }
     return width;
+}
+
+float text_width(const char *utf8, float size)
+{
+    return width_in(0, utf8, size);
+}
+
+float heading_width(const char *utf8, float size)
+{
+    return width_in(HEADING, utf8, size);
 }
 
 bool text_is_known(const char *utf8)
@@ -371,8 +394,8 @@ size_t text_fit(const char *utf8, float size, float width, bool words)
     return (size_t)(s - utf8);
 }
 
-void text_draw(DrawList *list, const char *utf8, float x, float y, float size, uint32_t color,
-               float max_width)
+static void draw_in(uint32_t font, DrawList *list, const char *utf8, float x, float y, float size,
+                    uint32_t color, float max_width)
 {
     if (!setup())
         return;
@@ -381,12 +404,12 @@ void text_draw(DrawList *list, const char *utf8, float x, float y, float size, u
     int pixels = pixel_size(size);
     const char *rest = utf8, *tail = NULL;
     float end = 0;
-    if (max_width > 0 && text_width(utf8, size) > max_width) {
+    if (max_width > 0 && width_in(font, utf8, size) > max_width) {
         // Keep as many letters as fit in front of the dots.
-        const Glyph *dot = glyph('.', pixels);
+        const Glyph *dot = glyph('.' | font, pixels);
         float room = max_width - (dot ? dot->advance * 3 : 0);
         for (const char *s = utf8; *s;) {
-            const Glyph *g = glyph(next_codepoint(&s), pixels);
+            const Glyph *g = glyph(next_codepoint(&s) | font, pixels);
             end += g ? g->advance : 0;
             if (end > room)
                 break;
@@ -406,7 +429,7 @@ void text_draw(DrawList *list, const char *utf8, float x, float y, float size, u
             rest = tail + 3;
             tail = NULL;
         }
-        const Glyph *g = glyph(next_codepoint(&s), pixels);
+        const Glyph *g = glyph(next_codepoint(&s) | font, pixels);
         if (!g)
             continue;
         // Whole pixels only, so letters stay sharp.
@@ -415,4 +438,29 @@ void text_draw(DrawList *list, const char *utf8, float x, float y, float size, u
                                .v = g->v});
         x += g->advance;
     }
+}
+
+void text_draw(DrawList *list, const char *utf8, float x, float y, float size, uint32_t color,
+               float max_width)
+{
+    draw_in(0, list, utf8, x, y, size, color, max_width);
+}
+
+void heading_draw(DrawList *list, const char *utf8, float x, float y, float size, uint32_t color,
+                  float max_width)
+{
+    draw_in(HEADING, list, utf8, x, y, size, color, max_width);
+}
+
+void icon_draw(DrawList *list, Icon icon, float x, float y, float size, uint32_t color)
+{
+    if (icon == ICON_NONE || !setup())
+        return;
+    list->glyphs = &t.atlas;
+    int pixels = pixel_size(size);
+    const Glyph *g = glyph((uint32_t)icon | ICON, pixels);
+    if (g)
+        draw_quad(list, (Quad){.x = roundf(x) + g->left, .y = roundf(y) + (float)pixels + g->top,
+                               .w = g->w, .h = g->h, .color = color, .kind = QUAD_GLYPH,
+                               .u = g->u, .v = g->v});
 }

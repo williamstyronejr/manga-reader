@@ -1,4 +1,4 @@
-// Text, drawn with the built-in font. Main thread only.
+// Text and icons, drawn with the built-in fonts. Main thread only.
 #ifndef TEXT_H
 #define TEXT_H
 
@@ -21,5 +21,39 @@ size_t text_fit(const char *utf8, float size, float width, bool words);
 // Shortens the text with "..." if it is wider than max_width (0: no limit).
 void text_draw(DrawList *list, const char *utf8, float x, float y, float size, uint32_t color,
                float max_width);
+
+// The same in the font for titles and for what matters most, which is heavier.
+float heading_width(const char *utf8, float size);
+void heading_draw(DrawList *list, const char *utf8, float x, float y, float size, uint32_t color,
+                  float max_width);
+
+// Where they are in the font with the icons. For more of them, see the README.
+typedef enum {
+    ICON_NONE,
+    ICON_LIBRARY = 0xE105,
+    ICON_SEARCH = 0xE154,
+    ICON_TAGS = 0xE35F,
+    ICON_SETTINGS = 0xE299,
+    ICON_BACK = 0xE04C,
+    ICON_UP = 0xE04E,
+    ICON_DOWN = 0xE046,
+    ICON_OPEN = 0xE071, // a menu
+    ICON_DELETE = 0xE18D,
+    ICON_DOWNLOAD = 0xE0B6,
+    ICON_CHECK = 0xE070,
+    ICON_CLOSE = 0xE1B1,
+    ICON_LINK = 0xE107,
+    ICON_PLAY = 0xE13F,
+    ICON_HELP = 0xE082,
+    ICON_SHOWN = 0xE0BE,
+    ICON_HIDDEN = 0xE0BF,
+    ICON_SINGLE = 0xE37A,
+    ICON_DUAL = 0xE09C,
+    ICON_STRIP = 0xE4D5,
+    ICON_FOLDER = 0xE0DC,
+    ICON_ADD = 0xE140,
+} Icon;
+// In a square of this size with the top left corner at x, y.
+void icon_draw(DrawList *list, Icon icon, float x, float y, float size, uint32_t color);
 
 #endif

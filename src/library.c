@@ -23,6 +23,7 @@ typedef struct Result {
     int chapters;
     uint64_t picture;
     uint32_t *pixels; // NULL also if the cover on show is still the right one
+    uint32_t glow[GLOW_W * GLOW_H]; // of these
 } Result;
 
 typedef struct {
@@ -115,6 +116,8 @@ static void load_manga(const char *folder, uint64_t shown, Result *result)
         result->picture = cover_id(picture);
         if (!result->picture || result->picture != shown)
             result->pixels = cover_load(picture, inside, result->picture, lib.cache_dir);
+        if (result->pixels)
+            cover_shrink(result->pixels, COVER_W, COVER_H, result->glow, GLOW_W, GLOW_H);
     }
     free(inside);
     free(picture);
@@ -389,6 +392,7 @@ static void take_manga(Result *result)
     manga->picture = result->picture;
     if (result->pixels) {
         manga->cover = (Image){.width = COVER_W, .height = COVER_H, .pixels = result->pixels};
+        memcpy(manga->glow, result->glow, sizeof manga->glow);
         manga->fade = 0;
         result->pixels = NULL;
     }

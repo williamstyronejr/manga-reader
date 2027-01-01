@@ -18,4 +18,7 @@ uint32_t *cover_load(const char *path, const char *inside, uint64_t id, const ch
 // The same from a file in memory, in any size.
 uint32_t *cover_decode(const unsigned char *file, size_t size, int width, int height);
 
+// Cuts a picture to another shape and averages it down to that size.
+void cover_shrink(const uint32_t *source, int w, int h, uint32_t *out, int out_w, int out_h);
+
 #endif

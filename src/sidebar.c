@@ -1,17 +1,20 @@
 #include "sidebar.h"
-#include "text.h"
 #include "ui.h"
 
 #include <math.h>
 
 // Logical units.
 #define WIDE_WINDOW 1000.0f // from here on, the names are next to the icons
-#define WIDE 184.0f
+#define WIDE 200.0f
 #define NARROW 68.0f
 #define ICON 20.0f
 #define EDGE 10.0f // around it, if it is made of glass
 
-static const char *const names[] = {"Library", "Search", "Tags", "Settings"}; // by SidebarItem
+static const struct {
+    const char *name;
+    Icon icon;
+} items[] = { // by SidebarItem
+    {"Library", ICON_LIBRARY}, {"Search", ICON_SEARCH}, {"Tags", ICON_TAGS}, {"Settings", ICON_SETTINGS}};
 
 static bool is_wide(const DrawList *list)
 {
@@ -46,50 +49,11 @@ static void draw_bar(DrawList *list, float w)
     if (theme.glass)
         bar.u = theme.sidebar_right ? -1 : 1;
     draw_quad(list, bar);
-}
-
-// A rounded box, given in units of the icon.
-static void box(DrawList *list, float x, float y, float dx, float dy, float w, float h,
-                float radius, uint32_t color)
-{
-    float s = list->scale;
-    draw_quad(list, (Quad){.x = x + dx * s, .y = y + dy * s, .w = w * s, .h = h * s,
-                           .radius = radius * s, .color = color});
-}
-
-static void draw_icon(DrawList *list, SidebarItem item, float x, float y, uint32_t color)
-{
-    switch (item) {
-    case SIDE_LIBRARY: // books on a shelf
-        box(list, x, y, 2, 3, 4, 14, 1, color);
-        box(list, x, y, 8, 3, 4, 14, 1, color);
-        box(list, x, y, 14, 6, 4, 11, 1, color);
-        break;
-    case SIDE_SEARCH: // a magnifying glass
-        for (int i = 0; i < 48; i++) { // dots that touch make a ring
-            float angle = (float)i * 6.2832f / 48;
-            box(list, x, y, 7 + 5 * cosf(angle), 7 + 5 * sinf(angle), 2, 2, 1, color);
-        }
-        for (int i = 0; i < 6; i++)
-            box(list, x, y, 12 + (float)i * 0.8f, 12 + (float)i * 0.8f, 2.2f, 2.2f, 1.1f, color);
-        break;
-    case SIDE_TAGS: // a number sign
-        box(list, x, y, 6, 2, 2, 16, 1, color);
-        box(list, x, y, 12, 2, 2, 16, 1, color);
-        box(list, x, y, 2, 6, 16, 2, 1, color);
-        box(list, x, y, 2, 12, 16, 2, 1, color);
-        break;
-    case SIDE_SETTINGS: // sliders
-        for (int i = 0; i < 3; i++) {
-            float knob = i == 1 ? 4 : 11, line = 3 + 6 * (float)i;
-            box(list, x, y, 2, line, knob - 2, 2, 1, color);
-            box(list, x, y, knob + 6, line, 12 - knob, 2, 1, color);
-            box(list, x, y, knob + 1, line - 1, 4, 4, 2, color);
-        }
-        break;
-    default:
-        break;
-    }
+    if (theme.glass)
+        return;
+    float line = fmaxf(floorf(list->scale), 1); // along the screen
+    draw_quad(list, (Quad){.x = theme.sidebar_right ? 0 : w - line, .w = line, .h = bar.h,
+                           .color = ui_opacity(theme.text, 0.07f)});
 }
 
 int sidebar_draw(DrawList *list, SidebarItem current)
@@ -101,10 +65,10 @@ int sidebar_draw(DrawList *list, SidebarItem current)
     ui.pointer_x -= shift;
     draw_bar(list, w);
     if (wide)
-        text_draw(list, "Manga Reader", 24 * s, 45 * s, 16 * s, theme.text, w - 32 * s);
+        heading_draw(list, "Manga Reader", 24 * s, 46 * s, 18 * s, theme.text, w - 32 * s);
 
     int clicked = -1;
-    float pad = roundf((wide ? 12 : 6) * s), row = roundf((wide ? 42 : 58) * s);
+    float pad = roundf((wide ? 12 : 6) * s), row = roundf((wide ? 40 : 58) * s);
     float y = roundf((wide ? 72 : 18) * s);
     for (int i = 0; i < SIDE_COUNT; i++, y += row + roundf(4 * s)) {
         bool hover = ui_hover(0, y, w, row), here = i == (int)current;
@@ -116,14 +80,15 @@ int sidebar_draw(DrawList *list, SidebarItem current)
         uint32_t color = here || hover ? theme.text : theme.text_normal;
         uint32_t icon = here ? theme.accent : color;
         if (wide) {
-            draw_icon(list, (SidebarItem)i, pad + roundf(12 * s),
-                      y + roundf((row - ICON * s) / 2), icon);
-            text_draw(list, names[i], pad + 44 * s, ui_baseline(y, row, 14 * s), 14 * s, color,
+            icon_draw(list, items[i].icon, pad + roundf(12 * s),
+                      y + roundf((row - ICON * s) / 2), ICON * s, icon);
+            text_draw(list, items[i].name, pad + 44 * s, ui_baseline(y, row, 14 * s), 14 * s, color,
                       w - 2 * pad - 50 * s);
         } else {
-            float size = 11 * s, text_w = fminf(text_width(names[i], size), w - 2 * pad);
-            draw_icon(list, (SidebarItem)i, roundf((w - ICON * s) / 2), y + roundf(9 * s), icon);
-            text_draw(list, names[i], (w - text_w) / 2, y + 46 * s, size, color, text_w + 1);
+            float size = 11 * s, text_w = fminf(text_width(items[i].name, size), w - 2 * pad);
+            icon_draw(list, items[i].icon, roundf((w - ICON * s) / 2), y + roundf(9 * s), ICON * s,
+                      icon);
+            text_draw(list, items[i].name, (w - text_w) / 2, y + 46 * s, size, color, text_w + 1);
         }
         if (ui_clicked(0, y, w, row))
             clicked = i;

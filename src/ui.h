@@ -6,6 +6,7 @@
 #include <stdbool.h>
 
 #include "platform.h"
+#include "text.h"
 #include "theme.h"
 
 #define LINE 18.0f // of small text, in logical units
@@ -16,6 +17,7 @@ typedef struct {
     bool clicked;               // since the last frame
     bool tapped;                // by a finger, so the pointer was not there before
     bool ignore_tap;            // that was to stop what was moving
+    bool on_light;              // buttons lie on something else than the background, and let it through
     bool moving;                // something is animated, so another frame must follow
 } Ui;
 extern Ui ui;
@@ -43,6 +45,29 @@ int ui_lines(DrawList *list, const char *text, float s, float x, float y, float 
 // The baseline that puts text in the middle of a box.
 float ui_baseline(float y, float h, float size);
 
+// What every screen starts with, so that nothing jumps when going from one to another.
+// Logical units.
+#define MARGIN 32.0f
+#define TITLE_SIZE 30.0f
+#define TITLE_LINE 54.0f // its baseline
+
+// The way back to another screen, in the place of the title or above it. `x` is the left end
+// of its text. Returns whether it was clicked.
+bool ui_back(DrawList *list, const char *text, float x, float y, float room);
+#define BACK_TOP 24.0f // where it usually is
+#define BACK_HEIGHT 32.0f
+
+// What shows that something can be clicked, in the color of a card, or whatever is behind it
+// if that is not just the background.
+uint32_t ui_card(bool hover);
+
+// A thin line between things, also on top of pictures.
+void ui_line(DrawList *list, float x, float y, float w);
+// What is drawn after this seems to float above the rest, by about so many logical units.
+void ui_shadow(DrawList *list, Quad box, float height, float opacity);
+
+// Around a cover that is selected. Goes below it.
+void ui_ring(DrawList *list, Quad box);
 // A cover, or the card behind it while it is missing or fading in. With a title,
 // a missing cover shows its first letter.
 void ui_cover(DrawList *list, Quad card, Image *cover, float fade, const char *title);
@@ -55,14 +80,16 @@ void ui_make_glass(Quad *quad, float opacity);
 uint32_t ui_panel_selected(void); // the color behind what is selected in one
 
 // The height of the buttons that open a menu, in logical units.
-#define MENU_BUTTON 30.0f
+#define MENU_BUTTON 32.0f
 // A button with a label and what is chosen. Returns whether it was clicked. All
 // positions are in physical pixels.
 bool ui_menu_button(DrawList *list, const char *label, const char *value, float x, float y);
 float ui_menu_button_width(const char *label, const char *value, float scale);
 // One of the same height that just does something.
-bool ui_button(DrawList *list, const char *text, float x, float y);
-float ui_button_width(const char *text, float scale);
+bool ui_button(DrawList *list, Icon icon, const char *text, float x, float y);
+float ui_button_width(Icon icon, const char *text, float scale);
+// The one that matters most, in the color for that. It can have any size.
+bool ui_main_button(DrawList *list, Icon icon, const char *text, Quad box);
 
 typedef struct {
     const char *text;

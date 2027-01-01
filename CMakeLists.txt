@@ -139,7 +139,8 @@ set(app_sources
   src/ui.c
   src/updates.c
   src/zip.c
-  ${CMAKE_CURRENT_BINARY_DIR}/font.c)
+  ${CMAKE_CURRENT_BINARY_DIR}/font.c ${CMAKE_CURRENT_BINARY_DIR}/heading_font.c
+  ${CMAKE_CURRENT_BINARY_DIR}/icon_font.c)
 add_executable(manga-reader
   src/main.c src/platform.c src/render_gpu.c src/screenshot.c src/system_font.c
   ${app_sources})
@@ -165,13 +166,19 @@ target_link_libraries(manga-reader PRIVATE http)
 target_link_libraries(manga-reader PRIVATE sqlite3 webpdecoder jpegdecoder)
 target_include_directories(manga-reader SYSTEM PRIVATE third_party/stb)
 
-# The font becomes part of the program: no file to find and open at startup.
-set(font ${CMAKE_CURRENT_SOURCE_DIR}/third_party/inter/Inter-Medium.ttf)
-add_custom_command(
-  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/font.c
-  COMMAND ${CMAKE_COMMAND} -DINPUT=${font} -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/font.c
-          -DNAME=font_data -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
-  DEPENDS ${font} cmake/embed.cmake VERBATIM)
+# The fonts become part of the program: no files to find and open at startup.
+function(embed_font name file)
+  set(font ${CMAKE_CURRENT_SOURCE_DIR}/third_party/${file})
+  set(output ${CMAKE_CURRENT_BINARY_DIR}/${name}.c)
+  add_custom_command(
+    OUTPUT ${output}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${font} -DOUTPUT=${output} -DNAME=${name}_data
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+    DEPENDS ${font} cmake/embed.cmake VERBATIM)
+endfunction()
+embed_font(font inter/Inter-Medium.ttf)
+embed_font(heading_font inter/InterDisplay-SemiBold.ttf)
+embed_font(icon_font lucide/icons.ttf)
 
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)

@@ -18,8 +18,7 @@
 #pragma GCC diagnostic pop
 #endif
 
-// Cuts the picture to the shape of a cover and averages it down to size.
-static void shrink(const uint32_t *source, int w, int h, uint32_t *out, int out_w, int out_h)
+void cover_shrink(const uint32_t *source, int w, int h, uint32_t *out, int out_w, int out_h)
 {
     int crop_w = w, crop_h = h;
     if ((int64_t)w * out_h > (int64_t)h * out_w)
@@ -120,7 +119,7 @@ static uint32_t *make_cover(Picture *picture, int width, int height)
 {
     uint32_t *pixels = malloc((size_t)width * (size_t)height * sizeof *pixels);
     if (pixels)
-        shrink(picture->parts[0], picture->width, picture->height, pixels, width, height);
+        cover_shrink(picture->parts[0], picture->width, picture->height, pixels, width, height);
     picture_free(picture);
     return pixels;
 }
