@@ -116,6 +116,7 @@ set(app_sources
   src/library_view.c
   src/names.c
   src/news.c
+  src/recent.c
   src/offer.c
   src/picture.c
   src/pool.c

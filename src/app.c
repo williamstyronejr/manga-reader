@@ -9,6 +9,7 @@
 #include "names.h"
 #include "news.h"
 #include "reader_view.h"
+#include "recent.h"
 #include "remove.h"
 #include "search.h"
 #include "search_view.h"
@@ -49,6 +50,7 @@ static const Screen *manga_from = &library_screen; // where the open manga was c
 static uint64_t switched; // when the screen last changed
 static bool link_to_open; // see app_paste; for the next EVENT_PASTE
 static bool open_added;   // open the next manga that gets added
+static bool reading_on;   // see app_read_on; the chapters have yet to be listed
 static int frames;        // drawn so far, up to 3
 static char *folder;      // of the library
 static bool pretend;      // see app_pretend
@@ -75,7 +77,7 @@ static void show(const Screen *next)
 {
     screen = next;
     switched = plat_now_ns();
-    ui.clicked = open_added = false;
+    ui.clicked = open_added = reading_on = false;
     ui_menu_close();
     plat_text_input(next->types);
     plat_request_redraw();
@@ -93,7 +95,18 @@ static void close_book(void)
 void app_show_library(void)
 {
     close_book();
+    recent_load();
     show(&library_screen);
+}
+
+static void open_book(const char *title)
+{
+    const char *before = book_update()->title;
+    if (before)
+        news_seen(before);
+    news_seen(title);
+    book_open(library_path(), title); // the title may belong to the book before
+    detail_view_reset();
 }
 
 void app_show_manga(const char *title)
@@ -104,12 +117,7 @@ void app_show_manga(const char *title)
     }
     if (title) {
         manga_from = screen == &search_screen || screen == &tag_screen ? screen : &library_screen;
-        const char *before = book_update()->title;
-        if (before)
-            news_seen(before);
-        news_seen(title);
-        book_open(library_path(), title); // the title may belong to the book before
-        detail_view_reset();
+        open_book(title);
     } else {
         book_read(-1);
     }
@@ -120,6 +128,30 @@ void app_show_chapter(int chapter)
 {
     reader_view_open(chapter);
     show(&reader_screen);
+}
+
+void app_read_on(const char *title)
+{
+    if (remove_is_going(title, NULL))
+        return;
+    manga_from = &library_screen;
+    open_book(title);
+    reading_on = true;
+    plat_request_redraw();
+}
+
+// The library stays until it is clear which chapter it is. That takes a moment.
+static void read_on(void)
+{
+    const Book *book = book_update();
+    if (!reading_on || !book->listed)
+        return;
+    bool started;
+    int next = book_next(book, &started);
+    if (next >= 0 && book->chapters[next].path)
+        app_show_chapter(next);
+    else
+        show(&detail_screen); // to download it, or to choose another
 }
 
 void app_show_search(const char *words, bool for_open_manga)
@@ -489,6 +521,7 @@ static void take_downloads(void)
             store_downloaded(result.manga, result.chapter, result.offer);
             book_add_pages(result.manga, result.chapter, result.pages, result.offer);
             library_reload(result.manga);
+            recent_load(); // there may be something to go on with now
         } else {
             take_look_up(&result);
         }
@@ -595,6 +628,7 @@ static void load_stored(void)
 {
     store_load_names(CHOSEN_NAMES);
     news_load();
+    recent_load();
     if (!pretend)
         store_load_downloads();
 }
@@ -624,6 +658,7 @@ static void close_library(void)
     book_stop();
     names_stop();
     news_stop();
+    recent_stop();
     tags_stop();
     store_stop();
     library_stop();
@@ -753,6 +788,7 @@ void app_draw(DrawList *list)
     take_removals(true);
     sort_arrivals();
     follow_updates();
+    read_on();
     const Screen *drawn;
     do { // again if a click has led to another screen
         drawn = screen;

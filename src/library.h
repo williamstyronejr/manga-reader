@@ -64,5 +64,8 @@ const char *library_name(const char *title); // the same; the title itself if th
 // the manga are shown, `only` has their positions, in rising order, and the numbers are
 // about those; otherwise it is NULL.
 void library_want(const int *only, int first, int last, int keep_first, int keep_last);
+// Call this right before it: these few are on screen as well, wherever they are in the list.
+enum { MAX_ALSO_WANTED = 8 };
+void library_want_also(const int *places, int count);
 
 #endif

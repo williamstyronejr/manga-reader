@@ -36,6 +36,8 @@ static struct {
     Library view;       // main thread only
     char *cache_dir;    // fixed while threads run
     int kept_first, kept_last; // main thread only
+    int also[MAX_ALSO_WANTED]; // the same, see library_want_also
+    int also_count;
     // Main thread only. While set, the list is about to be replaced, so nothing
     // may be queued: its position in the new list would be different.
     bool scanning;
@@ -460,16 +462,33 @@ void library_remove(const char *title)
     lib.kept_first -= index < lib.kept_first;
 }
 
+void library_want_also(const int *places, int count)
+{
+    lib.also_count = count < MAX_ALSO_WANTED ? count : MAX_ALSO_WANTED;
+    for (int i = 0; i < lib.also_count; i++)
+        lib.also[i] = places[i];
+}
+
+static bool is_also_wanted(int index)
+{
+    for (int i = 0; i < lib.also_count; i++)
+        if (lib.also[i] == index)
+            return true;
+    return false;
+}
+
 void library_want(const int *only, int first, int last, int keep_first, int keep_last)
 {
-    if (lib.scanning)
+    if (lib.scanning) {
+        lib.also_count = 0;
         return;
+    }
     int next = keep_first;
     for (int i = lib.kept_first; i < lib.kept_last && i < lib.view.count; i++) {
         Manga *manga = &lib.view.manga[i];
         while (next < keep_last && (only ? only[next] : next) < i)
             next++;
-        bool keep = next < keep_last && (only ? only[next] : next) == i;
+        bool keep = (next < keep_last && (only ? only[next] : next) == i) || is_also_wanted(i);
         if (!keep && manga->state != MANGA_LOADING && manga->cover.width) {
             image_free(&manga->cover);
             manga->cover = (Image){0};
@@ -489,12 +508,19 @@ void library_want(const int *only, int first, int last, int keep_first, int keep
             low = i < low ? i : low;
             high = i + 1 > high ? i + 1 : high;
         }
+    for (int i = 0; i < lib.also_count; i++) {
+        low = lib.also[i] < low ? lib.also[i] : low;
+        high = lib.also[i] + 1 > high ? lib.also[i] + 1 : high;
+    }
     lib.kept_first = low;
     lib.kept_last = high;
 
     mutex_lock(&lib.lock);
     int place = 0;
     bool news = false;
+    for (int i = 0; i < lib.also_count; i++)
+        news = enqueue(lib.also[i], &place) || news;
+    lib.also_count = 0;
     for (int i = first; i < last; i++)
         news = enqueue(only ? only[i] : i, &place) || news;
     cut_queue(place); // the rest is not wanted any more

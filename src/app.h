@@ -16,6 +16,8 @@ void app_pretend(void);
 void app_show_library(void);
 void app_show_manga(const char *title); // NULL: the one that is already open
 void app_show_chapter(int chapter);
+// Opens the manga, and right away the chapter that is next in it.
+void app_read_on(const char *title);
 // Looks for these words, or with NULL shows the last search. What is chosen there is
 // added to the library, or to the open manga as another source.
 void app_show_search(const char *words, bool for_open_manga);

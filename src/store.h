@@ -72,8 +72,10 @@ const StoredChapter *store_find_chapter(const StoredManga *manga, const char *ch
 StoredChapter *store_chapter(StoredManga *manga, const char *chapter);
 const Offer *store_offer(const StoredManga *manga, int64_t id); // or NULL
 
-// `session` tells one visit to a chapter from the next: the time it began.
-void store_save(const char *manga, const char *chapter, Progress progress, int64_t session);
+// `pages` is how many the chapter has. `session` tells one visit to a chapter from the next:
+// the time it began.
+void store_save(const char *manga, const char *chapter, Progress progress, int pages,
+                int64_t session);
 void store_mark(const char *manga, const char *chapter, bool read); // starts over
 
 // The user's choices. "" or 0 takes them back.
@@ -164,6 +166,27 @@ void store_free_news(StoredNews *news);
 // About all news of this manga up to this offer: the user has been told, or has looked.
 void store_told_news(const char *manga, int64_t offer);
 void store_forget_news(const char *manga, int64_t offer);
+
+// A manga that the user is in the middle of, and the chapter that was read last.
+typedef struct {
+    const char *manga;
+    const char *title; // of the chapter, to show; "" if it has no name
+    int page, pages;   // where the user is, and how many there are; 0: not known
+    bool over;         // that chapter was read to the end, but there are others to read
+} StoredRecent;
+
+enum { MAX_RECENT = 30 };
+typedef struct {
+    StoredRecent items[MAX_RECENT]; // the last one read comes first
+    int count;
+    Pool *texts;
+} StoredRecents;
+
+// As with store_load, there always is an answer, and only the latest question counts. Leaves
+// out manga of which everything on disk has been read.
+void store_load_recent(void);
+bool store_take_recent(StoredRecents *recent); // free it with store_free_recent
+void store_free_recent(StoredRecents *recent);
 
 typedef struct {
     const char *manga, *title;
