@@ -774,9 +774,9 @@ typedef struct {
     const char *name;
     IMP function;
     const char *types; // what it returns, self, its name, and the arguments
-} Method;
+} Handler;
 
-static id new_object(const char *super, const char *name, const Method *methods, int count)
+static id new_object(const char *super, const char *name, const Handler *methods, int count)
 {
     Class class = objc_allocateClassPair(objc_getClass(super), name, 0);
     if (!class)
@@ -797,7 +797,7 @@ static id new_object(const char *super, const char *name, const Method *methods,
 
 static id new_view(void)
 {
-    static const Method methods[] = {
+    static const Handler methods[] = {
         {"acceptsFirstResponder", (IMP)say_yes, "B@:"},
         {"acceptsFirstMouse:", (IMP)say_yes_to, "B@:@"},
         {"isOpaque", (IMP)say_yes, "B@:"},
@@ -834,7 +834,7 @@ static id new_view(void)
 
 static id new_delegate(void) // of both the app and the window
 {
-    static const Method methods[] = {
+    static const Handler methods[] = {
         {"applicationDidFinishLaunching:", (IMP)on_launched, "v@:@"},
         {"applicationShouldTerminate:", (IMP)on_terminate, "Q@:@"},
         {"applicationSupportsSecureRestorableState:", (IMP)say_yes_to, "B@:@"},

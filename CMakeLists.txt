@@ -247,7 +247,8 @@ elseif(APPLE)
             -DOUTPUT=${metal_source} -DNAME=metal_source
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
     DEPENDS src/render_metal.metal cmake/embed.cmake VERBATIM)
-  set(metal_libraries "-framework Metal" "-framework CoreGraphics" "-framework Foundation" objc)
+  set(metal_libraries "-framework Metal" "-framework CoreGraphics" "-framework CoreFoundation"
+    "-framework Foundation" objc)
 
   target_sources(manga-reader PRIVATE src/glass_macos.c src/present_macos.c)
   if(MANGA_GLFW)
