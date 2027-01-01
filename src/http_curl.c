@@ -131,6 +131,22 @@ static int on_progress(void *context, curl_off_t a, curl_off_t b, curl_off_t c, 
     return r->stop && r->stop(r->context);
 }
 
+static HttpProblem problem_of(CURLcode code)
+{
+    switch (code) {
+    case CURLE_COULDNT_RESOLVE_HOST:
+        return HTTP_NO_ADDRESS;
+    case CURLE_COULDNT_CONNECT:
+    case CURLE_OPERATION_TIMEDOUT:
+        return HTTP_NO_CONNECTION;
+    case CURLE_PEER_FAILED_VERIFICATION: // it does not say why
+    case CURLE_SSL_CONNECT_ERROR:
+        return HTTP_NOT_SECURE;
+    default:
+        return HTTP_FAILED;
+    }
+}
+
 HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limit,
                       bool (*stop)(void *context), void *context)
 {
@@ -170,13 +186,14 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
     }
 
     long status = 0;
-    bool ok = p_curl_easy_perform(c) == CURLE_OK && get(c, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK;
+    CURLcode code = p_curl_easy_perform(c);
+    bool ok = code == CURLE_OK && get(c, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK;
     p_curl_slist_free_all(headers);
     if (ok && !r.answer.data)
         ok = (r.answer.data = malloc(1)) != NULL; // an empty answer
     if (!ok) {
         free(r.answer.data);
-        return (HttpAnswer){0};
+        return (HttpAnswer){.problem = problem_of(code)};
     }
     r.answer.data[r.answer.size] = 0;
     r.answer.status = (int)status;

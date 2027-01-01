@@ -40,7 +40,8 @@ int main(int argc, char **argv)
     CHECK(http_fetch(http, url, NULL, 10, NULL, NULL).status == 0);
     CHECK(http_fetch(http, url, NULL, 1 << 20, always, NULL).status == 0);
     CHECK(http_fetch(http, "http://github.com/robots.txt", NULL, 1 << 20, NULL, NULL).status == 0);
-    CHECK(http_fetch(http, "https://nobody.invalid/", NULL, 1 << 20, NULL, NULL).status == 0);
+    HttpAnswer nobody = http_fetch(http, "https://nobody.invalid/", NULL, 1 << 20, NULL, NULL);
+    CHECK(nobody.status == 0 && nobody.problem == HTTP_NO_ADDRESS);
     http_close(http);
     puts("ok");
     return EXIT_SUCCESS;

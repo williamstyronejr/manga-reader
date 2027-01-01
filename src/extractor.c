@@ -13,7 +13,14 @@ const char out_of_memory[] = "There is not enough memory";
 const char was_stopped[] = "Stopped";
 static const char too_many[] = "The site wants us to come back later";
 static const char has_problem[] = "The site has a problem";
-static const char not_reached[] = "The site cannot be reached";
+static const char *const not_reached[] = {
+    [HTTP_FAILED] = "The site cannot be reached",
+    [HTTP_NO_ADDRESS] = "The address of the site was not found",
+    [HTTP_NO_CONNECTION] = "The site does not answer",
+    [HTTP_WRONG_DATE] = "Its certificate is not valid today, or the clock of this computer is wrong",
+    [HTTP_NOT_TRUSTED] = "This computer does not trust its certificate",
+    [HTTP_NOT_SECURE] = "There is no secure connection to the site",
+};
 
 enum { MAX_JSON = 64 << 20, MAX_WAIT = 90 }; // the latter in seconds
 
@@ -132,8 +139,10 @@ void make_paragraph(char *text, size_t limit)
 
 bool error_is_temporary(const char *error)
 {
-    return error == was_stopped || error == too_many || error == has_problem ||
-           error == not_reached;
+    for (size_t i = 0; i < sizeof not_reached / sizeof *not_reached; i++)
+        if (error == not_reached[i])
+            return true;
+    return error == was_stopped || error == too_many || error == has_problem;
 }
 
 void session_wait(Session *session, int milliseconds)
@@ -187,7 +196,7 @@ const char *session_json(Session *session, Pace *pace, const char *url, JsonAnsw
                 break;
             postpone(pace, got.wait ? got.wait + 1 : 5);
         } else if (got.status == 0 || got.status >= 500) {
-            error = got.status ? has_problem : not_reached;
+            error = got.status ? has_problem : not_reached[got.problem];
             postpone(pace, 1 << attempt);
         } else {
             return got.status == 404   ? "The site does not have this"

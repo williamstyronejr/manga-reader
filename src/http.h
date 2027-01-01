@@ -8,8 +8,19 @@
 
 typedef struct Http Http; // connections, which are kept open; for one thread
 
+// Why there was no answer, as far as the OS says.
+typedef enum {
+    HTTP_FAILED,         // for some other reason, or it was stopped
+    HTTP_NO_ADDRESS,     // the name of the server was not found
+    HTTP_NO_CONNECTION,  // the server cannot be connected to, or takes too long
+    HTTP_WRONG_DATE,     // its certificate is not valid now, or the clock is wrong
+    HTTP_NOT_TRUSTED,    // its certificate comes from somebody the OS does not know
+    HTTP_NOT_SECURE,     // no secure connection for another reason
+} HttpProblem;
+
 typedef struct {
     int status;          // 0: there was no answer
+    HttpProblem problem; // only if there was no answer
     unsigned char *data; // malloc'ed, with a 0 after the end; NULL if status is 0
     size_t size;
     bool cached;         // the server had it at hand
