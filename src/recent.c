@@ -1,5 +1,4 @@
 #include "recent.h"
-#include "library.h"
 #include "remove.h"
 #include "store.h"
 #include "ui.h"
@@ -54,9 +53,8 @@ static void look_up(const Library *library)
     }
 }
 
-int recent_update(float width)
+int recent_update(const Library *library, float width)
 {
-    const Library *library = library_update();
     StoredRecents all;
     bool is_new = store_take_recent(&all);
     if (is_new) {
@@ -150,9 +148,8 @@ static void draw_card(DrawList *list, const StoredRecent *item, Manga *manga, Qu
     draw_progress(list, item, x, roundf(card.y + card.h - 22 * s), w);
 }
 
-int recent_draw(DrawList *list, float x, float y, int selected, float dt)
+int recent_draw(DrawList *list, Library *library, float x, float y, int selected, float dt)
 {
-    Library *library = library_update();
     float s = list->scale, top = roundf(y + CARDS * s);
     heading_draw(list, "Continue reading", x, y + LINE_1 * s, HEADING * s, theme.text, 0);
     heading_draw(list, "All manga", x, y + LINE_2 * s, HEADING * s, theme.text, 0);

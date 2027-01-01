@@ -110,10 +110,10 @@ static void find_selected(const Library *library)
 
 // Finds out how much there is above the grid. The row comes and goes, and a grid that the user
 // has scrolled down should not move then.
-static void measure_header(float width)
+static void measure_header(const Library *library, float width)
 {
     float before = v->header;
-    v->recent = v->has_tag ? 0 : recent_update(width - 2 * MARGIN);
+    v->recent = v->has_tag ? 0 : recent_update(library, width - 2 * MARGIN);
     v->header = (v->has_tag ? TAG_HEADER : HEADER) + (v->recent ? RECENT_HEIGHT : 0);
     if (v->drawn && v->scroll.position > before) {
         v->scroll.position += v->header - before;
@@ -257,7 +257,7 @@ static void draw(DrawList *list, float dt)
 
     float s = list->scale, width = (float)list->width / s;
     v->height = (float)list->height / s;
-    measure_header(width);
+    measure_header(library, width);
     float header = v->header;
     find_selected(library);
 
@@ -315,7 +315,8 @@ static void draw(DrawList *list, float dt)
     if (ui.clicked && !ui_menu_is_open())
         v->selected = v->selected_recent = -1; // unless there is something under the pointer
     if (v->recent) {
-        int card = recent_draw(list, left, HEADER * s - offset, v->selected_recent, dt);
+        int card = recent_draw(list, library, left, HEADER * s - offset,
+                               v->selected_recent, dt);
         if (card >= 0)
             app_read_on(recent_manga(card));
     }

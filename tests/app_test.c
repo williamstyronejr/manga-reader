@@ -1949,7 +1949,7 @@ static void open_first(void)
     settle();
     press(KEY_HOME);
     settle();
-    click_at(100, recent_update(WIDTH) ? 400 : 200);
+    click_at(100, recent_update(library_update(), WIDTH) ? 400 : 200);
     settle();
 }
 
@@ -2880,7 +2880,7 @@ static int recent_count(void)
 {
     app_show_library();
     settle();
-    return recent_update(WIDTH);
+    return recent_update(library_update(), WIDTH);
 }
 
 // Opens a chapter where it was left, and turns to the last of so many pages from there.
