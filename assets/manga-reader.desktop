@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Manga Reader
+Comment=Read, collect and download manga
+Exec=manga-reader
+Icon=manga-reader
+Terminal=false
+Categories=Graphics;Viewer;
+Keywords=manga;comic;cbz;
+StartupWMClass=manga-reader

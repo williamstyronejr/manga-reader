@@ -763,9 +763,24 @@ static Number on_terminate(id self, SEL name, id app)
     return 0; // NSTerminateCancel: otherwise AppKit ends the program right here
 }
 
+// A program without a bundle has no icon of its own in the Dock, unless it brings one.
+static void set_icon(void)
+{
+    extern const unsigned char app_icon_data[];
+    extern const unsigned app_icon_data_size;
+    id file = SEND(id, const void *, unsigned long)(CLASS("NSData"), NAME("dataWithBytes:length:"),
+                                                    app_icon_data, app_icon_data_size);
+    id icon = SEND(id, id)(SEND(id)(CLASS("NSImage"), NAME("alloc")), NAME("initWithData:"), file);
+    if (!icon)
+        return;
+    SEND(void, id)(w.app, NAME("setApplicationIconImage:"), icon);
+    RELEASE(icon);
+}
+
 static void on_launched(id self, SEL name, id about)
 {
     (void)self, (void)name, (void)about;
+    set_icon();
     // Before this, the menu of a program without a bundle may not react.
     SEND(void, BOOL)(w.app, NAME("activateIgnoringOtherApps:"), YES);
 }

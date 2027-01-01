@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- A page of a comic: three panels, with slanted gaps between them. -->
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#8FABFF"/>
+      <stop offset="1" stop-color="#4358D8"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="114" fill="url(#back)"/>
+  <g stroke-width="24" stroke-linejoin="round">
+    <path d="M124 92H388V238L124 284Z" fill="#1B2150" stroke="#1B2150"/>
+    <g fill="#fff" stroke="#fff">
+      <path d="M124 340L228 322L206 420H124Z"/>
+      <path d="M286 312L388 294V420H262Z"/>
+    </g>
+  </g>
+  <path d="M276 112c56 0 94 25 94 60s-38 60-94 60c-10 0-20-1-29-2l-43 24 11-38c-21-11-33-26-33-44 0-35 38-60 94-60Z" fill="#fff"/>
+</svg>
