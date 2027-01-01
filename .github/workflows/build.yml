@@ -26,7 +26,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb libwayland-dev wayland-protocols \
             libxkbcommon-dev libegl-dev xorg-dev libcurl4-openssl-dev \
-            libfontconfig-dev fonts-noto-cjk nasm
+            libfontconfig-dev fonts-noto-cjk nasm \
+            mutter dbus
 
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel
@@ -73,6 +74,20 @@ jobs:
       - name: Open a window (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a ./build/manga-reader --bench-startup
+      # The compositor of GNOME, where the app draws its own title bar. WAYLAND_DEBUG tells
+      # whether it did, instead of leaving the window to GLFW.
+      - name: Open a window (GNOME)
+        if: runner.os == 'Linux'
+        run: |
+          export XDG_RUNTIME_DIR=$RUNNER_TEMP/run XDG_CURRENT_DESKTOP=GNOME
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          mutter --version
+          timeout 60 dbus-run-session -- mutter --headless --wayland --no-x11 \
+            --virtual-monitor 1280x800 -- \
+            env WAYLAND_DEBUG=1 ./build/manga-reader --bench-startup > out.txt 2>&1 || true
+          grep -v "^\[" out.txt | tail -n 40
+          grep "first frame" out.txt
+          grep "set_window_geometry(0, -" out.txt
       - name: Open a window (Windows)
         if: runner.os == 'Windows'
         run: ./build/Release/manga-reader.exe --bench-startup | tee out.txt && grep "first frame" out.txt

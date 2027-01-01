@@ -15,6 +15,7 @@ static struct {
     struct wl_display *display;
     struct wl_registry *registry;
     struct wl_shm *shm;
+    ShmFrames frames;
 } wl;
 
 static void on_global(void *data, struct wl_registry *registry, uint32_t name,
@@ -54,18 +55,18 @@ static bool wayland_init(NativeWindow window)
         wl_proxy_set_queue((struct wl_proxy *)wl.shm, NULL);
     wl_proxy_set_queue((struct wl_proxy *)wl.registry, NULL);
     wl_event_queue_destroy(queue);
-    return wl.shm && shm_init(wl.display, wl.shm, window.window);
+    return wl.shm && shm_init(&wl.frames, wl.display, wl.shm, window.window, false);
 }
 
 static void wayland_commit(void)
 {
-    shm_commit();
+    shm_commit(&wl.frames);
     wl_display_flush(wl.display);
 }
 
 static void wayland_shutdown(void)
 {
-    shm_shutdown();
+    shm_shutdown(&wl.frames);
     wl_shm_destroy(wl.shm);
     wl_registry_destroy(wl.registry);
 }
@@ -158,7 +159,7 @@ bool present_init(NativeWindow window)
 
 uint32_t *present_acquire(int width, int height, int *stride)
 {
-    return on_wayland ? shm_acquire(width, height, stride)
+    return on_wayland ? shm_acquire(&wl.frames, width, height, stride)
                       : x11_acquire(width, height, stride);
 }
 
