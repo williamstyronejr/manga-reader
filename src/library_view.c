@@ -3,6 +3,7 @@
 #include "language.h"
 #include "library.h"
 #include "news.h"
+#include "recent.h"
 #include "remove.h"
 #include "settings.h"
 #include "settings_view.h"
@@ -24,6 +25,7 @@ typedef struct {
     char tag[256];
     int selected;       // the place in the grid, -1: none
     char selected_title[1024]; // of its folder, to find it again when the list has changed
+    int selected_recent; // the card in the row above the grid, -1: none. Never both
     bool show_selected; // scroll until the selected card is visible
     bool drawn;         // at least one frame
     bool ask_delete;    // for the selected manga, once it is in view
@@ -32,6 +34,8 @@ typedef struct {
     // From the last frame, for events.
     float height;
     int count, columns;
+    int recent;   // the cards in the row above the grid; 0: there is no row
+    float header; // all that is above the grid
     float row;
     Quad language; // the button
 
@@ -39,14 +43,14 @@ typedef struct {
     const int *only;
 } Grid;
 
-static Grid whole = {.selected = -1, .columns = 1};
-static Grid tagged = {.has_tag = true, .selected = -1, .columns = 1};
+static Grid whole = {.selected = -1, .selected_recent = -1, .columns = 1};
+static Grid tagged = {.has_tag = true, .selected = -1, .selected_recent = -1, .columns = 1};
 static Grid *v = &whole; // the one that is on screen
 
 void library_view_reset(void)
 {
     whole.scroll = (Scroll){0};
-    whole.selected = -1;
+    whole.selected = whole.selected_recent = -1;
     whole.drawn = false;
 }
 
@@ -102,6 +106,21 @@ static void find_selected(const Library *library)
     bool found = place < v->count;
     v->show_selected = v->show_selected || found;
     select_manga(library, found ? place : v->selected);
+}
+
+// Finds out how much there is above the grid. The row comes and goes, and a grid that the user
+// has scrolled down should not move then.
+static void measure_header(const Library *library, float width)
+{
+    float before = v->header;
+    v->recent = v->has_tag ? 0 : recent_update(library, width - 2 * MARGIN);
+    v->header = (v->has_tag ? TAG_HEADER : HEADER) + (v->recent ? RECENT_HEIGHT : 0);
+    if (v->drawn && v->scroll.position > before) {
+        v->scroll.position += v->header - before;
+        v->scroll.target += v->header - before;
+    }
+    if (v->selected_recent >= v->recent)
+        v->selected_recent = v->recent - 1;
 }
 
 static void open_language_menu(void)
@@ -238,7 +257,8 @@ static void draw(DrawList *list, float dt)
 
     float s = list->scale, width = (float)list->width / s;
     v->height = (float)list->height / s;
-    float header = v->has_tag ? TAG_HEADER : HEADER;
+    measure_header(library, width);
+    float header = v->header;
     find_selected(library);
 
     int columns = (int)((width - 2 * MARGIN + theme.cover_gap) / (theme.cover_size + theme.cover_gap));
@@ -251,8 +271,10 @@ static void draw(DrawList *list, float dt)
 
     if (v->show_selected && v->selected >= 0) {
         float top = header + (float)(v->selected / v->columns) * v->row;
-        v->scroll.target = fminf(v->scroll.target, v->selected < v->columns ? 0 : top - theme.cover_gap);
+        v->scroll.target = fminf(v->scroll.target, v->selected < v->columns && !v->recent ? 0 : top - theme.cover_gap);
         v->scroll.target = fmaxf(v->scroll.target, top + v->row - v->height);
+    } else if (v->show_selected && v->selected_recent >= 0) {
+        v->scroll.target = 0;
     }
     v->show_selected = false;
     float limit = fmaxf(header + (float)rows * v->row + MARGIN - theme.cover_gap - v->height, 0);
@@ -270,7 +292,7 @@ static void draw(DrawList *list, float dt)
     const char *title = v->has_tag ? v->tag : "Library";
     float right = left + step_x * (float)v->columns - roundf(theme.cover_gap * s);
     float title_w = heading_width(title, TITLE_SIZE * s);
-    float title_y = (TITLE_LINE + header - HEADER) * s - offset;
+    float title_y = (TITLE_LINE + (v->has_tag ? TAG_HEADER - HEADER : 0)) * s - offset;
     if (v->has_tag) {
         if (draw_way_back(list, offset)) {
             app_show_tags();
@@ -291,7 +313,13 @@ static void draw(DrawList *list, float dt)
     first_row = first_row < 0 ? 0 : first_row;
     last_row = last_row > rows ? rows : last_row;
     if (ui.clicked && !ui_menu_is_open())
-        v->selected = -1; // unless there is something under the pointer
+        v->selected = v->selected_recent = -1; // unless there is something under the pointer
+    if (v->recent) {
+        int card = recent_draw(list, library, left, HEADER * s - offset,
+                               v->selected_recent, dt);
+        if (card >= 0)
+            app_read_on(recent_manga(card));
+    }
     for (int i = first_row * v->columns; i < last_row * v->columns && i < v->count; i++) {
         float x = left + (float)(i % v->columns) * step_x;
         float y = top + (float)(i / v->columns) * step - offset;
@@ -316,6 +344,11 @@ static void draw(DrawList *list, float dt)
     // Load what is visible, then one screen ahead; keep two screens around.
     int screen = (last_row - first_row + 1) * v->columns;
     int first = first_row * v->columns, last = last_row * v->columns;
+    if (v->recent) {
+        const int *places;
+        int cards = recent_places(&places);
+        library_want_also(places, cards);
+    }
     int ahead = last + screen > v->count ? v->count : last + screen;
     library_want(v->only, first, ahead, first - 2 * screen < 0 ? 0 : first - 2 * screen,
                  last + 2 * screen > v->count ? v->count : last + 2 * screen);
@@ -332,11 +365,39 @@ static void select_card(int index)
     v->show_selected = true;
 }
 
+static void select_recent(int card)
+{
+    v->selected = -1;
+    v->selected_recent = card < 0 ? 0 : card >= v->recent ? v->recent - 1 : card;
+    v->show_selected = true;
+}
+
+// While a card in the row above the grid is selected. Returns whether that was all.
+static bool on_recent_key(Key key)
+{
+    int card = v->selected_recent;
+    if (key == KEY_LEFT || key == KEY_RIGHT) {
+        select_recent(card + (key == KEY_RIGHT ? 1 : -1));
+    } else if (key == KEY_DOWN) {
+        v->selected_recent = -1;
+        select_card(0);
+    } else if (key == KEY_ENTER) {
+        app_read_on(recent_manga(card));
+    } else if (key == KEY_BACK) {
+        v->selected_recent = -1;
+    } else {
+        return key == KEY_UP;
+    }
+    return true;
+}
+
 static void on_key(Key key)
 {
+    if (v->selected_recent >= 0 && on_recent_key(key))
+        return;
     // The first arrow key selects something that is on screen.
     if (key >= KEY_LEFT && key <= KEY_DOWN && v->selected < 0) {
-        int row = (int)ceilf((v->scroll.position - (v->has_tag ? TAG_HEADER : HEADER)) / fmaxf(v->row, 1));
+        int row = (int)ceilf((v->scroll.position - v->header) / fmaxf(v->row, 1));
         select_card((row < 0 ? 0 : row) * v->columns);
         return;
     }
@@ -350,6 +411,8 @@ static void on_key(Key key)
     case KEY_UP:
         if (v->selected >= v->columns)
             select_card(v->selected - v->columns);
+        else if (v->recent)
+            select_recent(v->selected * v->recent / v->columns); // about what is above it
         break;
     case KEY_DOWN:
         if (v->selected / v->columns < (v->count - 1) / v->columns)

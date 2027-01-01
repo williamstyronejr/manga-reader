@@ -90,6 +90,10 @@ Click a tag above the chapters of a manga to see everything in your library that
 "Tags" in the bar, or `T` in the library, lists all of them with the number of manga each. The
 tags come from the websites that a manga is linked to, so one that is only on disk has none.
 
+The row at the top of the library has the manga that you read last. A click there goes right to
+the page where you stopped, or to the next chapter if you had finished one. Manga of which you
+have read all that is on disk are not in it.
+
 Click a manga to see its chapters, and a chapter to read it. Escape, Backspace or
 the back button of the mouse go back.
 
@@ -296,6 +300,7 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 | `src/store.c` | The database: progress, sources, titles, tags, choices, downloads to come. Extractors hand over what they find with `store_sync` |
 | `src/download.c` | Looks up manga and downloads chapters on background threads |
 | `src/updates.c` | Finds out twice a day which manga have more chapters now, on a background thread |
+| `src/recent.c` | The row at the top of the library, to go on reading |
 | `src/news.c` | The panel that tells about new chapters |
 | `src/remove.c` | Deletes manga and chapters on a background thread, once no download is busy there |
 | `src/trash.c` | The trash of each system |

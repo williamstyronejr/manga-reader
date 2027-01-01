@@ -600,7 +600,7 @@ void book_save(Progress progress, int64_t session)
         return;
     Chapter *chapter = &b.view.chapters[b.view.reading];
     set_progress(chapter, progress);
-    store_save(b.view.title, chapter->name, progress, session);
+    store_save(b.view.title, chapter->name, progress, b.view.page_count, session);
 }
 
 void book_mark(int index, bool read)

@@ -113,6 +113,9 @@ static const char *const steps[] = {
     "  offer INTEGER PRIMARY KEY REFERENCES offer ON DELETE CASCADE,"
     "  told INTEGER NOT NULL DEFAULT 0,"
     "  asked INTEGER NOT NULL DEFAULT 0);",
+
+    // How many pages it had when it was last read. 0: not known.
+    "ALTER TABLE chapter ADD COLUMN pages INTEGER NOT NULL DEFAULT 0;",
 };
 enum { VERSION = sizeof steps / sizeof *steps };
 
@@ -133,6 +136,7 @@ typedef enum {
     LOAD_DOWNLOADS,
     LOAD_NAMES,
     LOAD_NEWS,
+    LOAD_RECENT,
     TOLD_NEWS,
     FORGET_NEWS,
 } JobKind;
@@ -140,8 +144,9 @@ typedef enum {
 typedef struct Job {
     struct Job *next;
     JobKind kind;
-    int question; // see below; for LOAD, LOAD_NAMES and LOAD_NEWS
+    int question; // see below; for all kinds of LOAD except LOAD_DOWNLOADS
     Progress progress;
+    int pages;    // for SAVE
     int64_t session;
     int64_t id;       // of a source or an offer
     NameKind names;   // for LOAD_NAMES
@@ -177,6 +182,11 @@ static struct {
         bool answered;
         StoredNews news;
     } news;
+    struct { // and for store_load_recent
+        int question;
+        bool answered;
+        StoredRecents recent;
+    } recent;
 } st = {.lock = MUTEX_INIT, .work = CONDITION_INIT};
 
 // ---------------------------------------------------------------- Memory
@@ -307,7 +317,7 @@ static sqlite3 *open_database(void)
 
 // Runs one statement. In it, ?1 is the library, ?2 the manga, ?3 the chapter,
 // ?4 the page, ?5 the place, ?6 whether it was read, ?7 the time, ?8 the session,
-// ?9 the source or offer.
+// ?9 the source or offer, ?10 the number of pages.
 // Returns the statement if there is a row to look at.
 static sqlite3_stmt *execute(sqlite3 *db, const char *sql, const char *library, const Job *job)
 {
@@ -326,6 +336,7 @@ static sqlite3_stmt *execute(sqlite3 *db, const char *sql, const char *library, 
     sqlite3_bind_int64(s, 7, job->progress.last_read);
     sqlite3_bind_int64(s, 8, job->session);
     sqlite3_bind_int64(s, 9, job->id);
+    sqlite3_bind_int(s, 10, job->pages);
     int result = sqlite3_step(s);
     if (result == SQLITE_ROW)
         return s;
@@ -548,6 +559,7 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
     case LOAD_DOWNLOADS:
     case LOAD_NAMES:
     case LOAD_NEWS:
+    case LOAD_RECENT:
         break;
     case MARK:
         // Keeps the time: marking is not reading.
@@ -557,10 +569,11 @@ static void write_job(sqlite3 *db, const char *library, const Job *job)
                 library, job);
         break;
     case SAVE:
-        execute(db, "INSERT INTO chapter(manga, name, page, place, read, last_read)"
-                    " VALUES(" MANGA ", ?3, ?4, ?5, ?6, ?7) ON CONFLICT(manga, name)"
+        execute(db, "INSERT INTO chapter(manga, name, page, place, read, last_read, pages)"
+                    " VALUES(" MANGA ", ?3, ?4, ?5, ?6, ?7, ?10) ON CONFLICT(manga, name)"
                     " DO UPDATE SET page = excluded.page, place = excluded.place,"
-                    " read = excluded.read, last_read = excluded.last_read",
+                    " read = excluded.read, last_read = excluded.last_read,"
+                    " pages = excluded.pages",
                 library, job);
         execute(db, "INSERT INTO history(chapter, started, ended)"
                     " SELECT id, ?8, ?7 FROM chapter WHERE manga = " MANGA " AND name = ?3"
@@ -953,6 +966,74 @@ static StoredNews read_news(sqlite3 *db, const char *library, const Job *job)
     return news;
 }
 
+// Is there a chapter on disk that has yet to be read? `is_read` looks one up.
+static bool has_unread(sqlite3_stmt *is_read, const char *manga, int64_t id)
+{
+    char *path = fs_join(st.library, manga);
+    FsList folder = {0};
+    bool found = false;
+    if (path && fs_list(path, &folder)) {
+        chapter_keep(&folder);
+        for (int i = folder.count - 1; i >= 0 && !found; i--) { // most often it is the last
+            sqlite3_bind_int64(is_read, 1, id);
+            sqlite3_bind_text(is_read, 2, folder.entries[i].name, -1, SQLITE_STATIC);
+            found = sqlite3_step(is_read) != SQLITE_ROW;
+            sqlite3_reset(is_read);
+        }
+        fs_list_free(&folder);
+    }
+    free(path);
+    return found;
+}
+
+// The title of the chapter in this row, as the list of chapters would show it.
+static const char *title_of_recent(sqlite3_stmt *s, Pool **texts)
+{
+    const char *name = (const char *)sqlite3_column_text(s, 2);
+    const char *title = (const char *)sqlite3_column_text(s, 6); // what the site calls it
+    Offer offer = {.title = title, .number = sqlite3_column_double(s, 7),
+                   .volume = sqlite3_column_double(s, 8)};
+    char *text = title ? offer_title(&offer) : chapter_plain_name(name ? name : "", true);
+    const char *kept = text ? pool_text(texts, text) : NULL;
+    free(text);
+    return kept;
+}
+
+static StoredRecents read_recent(sqlite3 *db, const char *library, const Job *job)
+{
+    StoredRecents recent = {0};
+    sqlite3_stmt *is_read;
+    if (sqlite3_prepare_v2(db, "SELECT 1 FROM chapter WHERE manga = ?1 AND name = ?2 AND read",
+                           -1, &is_read, NULL) != SQLITE_OK) {
+        complain(db, "database error");
+        return recent;
+    }
+    // With max(), SQLite takes the other columns from the row that has it.
+    sqlite3_stmt *s = execute(db,
+        "SELECT manga.id, manga.name, chapter.name, chapter.page, chapter.pages,"
+        " chapter.read AND chapter.page = 0 AND chapter.place = 0, offer.title,"
+        " coalesce(offer.number, -1), coalesce(offer.volume, -1), max(chapter.last_read) AS last"
+        " FROM chapter JOIN manga ON manga.id = chapter.manga"
+        " JOIN library ON library.id = manga.library LEFT JOIN offer ON offer.id = chapter.origin"
+        " WHERE library.path = ?1 AND NOT manga.deleted AND chapter.last_read > 0"
+        " GROUP BY manga.id ORDER BY last DESC LIMIT 30", // as many as there is room for
+        library, job);
+    for (bool more = s != NULL; more; more = sqlite3_step(s) == SQLITE_ROW) {
+        const char *manga = (const char *)sqlite3_column_text(s, 1);
+        StoredRecent item = {.page = sqlite3_column_int(s, 3), .pages = sqlite3_column_int(s, 4),
+                             .over = sqlite3_column_int(s, 5) != 0};
+        if (!manga || (item.over && !has_unread(is_read, manga, sqlite3_column_int64(s, 0))))
+            continue;
+        item.manga = pool_text(&recent.texts, manga);
+        item.title = title_of_recent(s, &recent.texts);
+        if (item.manga && item.title && recent.count < MAX_RECENT)
+            recent.items[recent.count++] = item;
+    }
+    sqlite3_finalize(s);
+    sqlite3_finalize(is_read);
+    return recent;
+}
+
 // Returns false if another window looks after the downloads of this library.
 static bool lock_downloads(const char *library, intptr_t *lock)
 {
@@ -1016,12 +1097,15 @@ THREAD_FUNCTION(database)
         StoredManga manga = {0};
         StoredNames names = {0};
         StoredNews news = {0};
+        StoredRecents recent = {0};
         if (db && job->kind == LOAD)
             manga = read_manga(db, library, job);
         else if (db && job->kind == LOAD_NAMES)
             names = read_names(db, library, job);
         else if (db && job->kind == LOAD_NEWS)
             news = read_news(db, library, job);
+        else if (db && job->kind == LOAD_RECENT)
+            recent = read_recent(db, library, job);
         else if (db && job->kind == LOAD_DOWNLOADS)
             tries = TRIES; // once there is nothing else to do
         else if (db)
@@ -1047,10 +1131,17 @@ THREAD_FUNCTION(database)
             mutex_unlock(&st.lock);
             plat_wake();
             mutex_lock(&st.lock);
+        } else if (job->kind == LOAD_RECENT && job->question == st.recent.question) {
+            st.recent.recent = recent;
+            st.recent.answered = true;
+            mutex_unlock(&st.lock);
+            plat_wake();
+            mutex_lock(&st.lock);
         } else {
             store_free(&manga);
             store_free_names(&names);
             store_free_news(&news);
+            store_free_recent(&recent);
         }
         free_job(job);
     }
@@ -1094,6 +1185,12 @@ static void discard_news(void) // with the lock held
     st.news.answered = false;
 }
 
+static void discard_recent(void) // with the lock held
+{
+    store_free_recent(&st.recent.recent);
+    st.recent.answered = false;
+}
+
 void store_stop(void)
 {
     if (st.running) {
@@ -1114,6 +1211,7 @@ void store_stop(void)
     for (int i = 0; i < NAME_KINDS; i++)
         discard_names((NameKind)i);
     discard_news();
+    discard_recent();
     store_free_downloads(&st.downloads);
     free(st.library);
     st.library = NULL;
@@ -1229,12 +1327,14 @@ const Offer *store_offer(const StoredManga *manga, int64_t id)
     return NULL;
 }
 
-void store_save(const char *manga, const char *chapter, Progress progress, int64_t session)
+void store_save(const char *manga, const char *chapter, Progress progress, int pages,
+                int64_t session)
 {
     Job *job = new_job(SAVE, manga, chapter);
     if (!job)
         return;
     job->progress = progress;
+    job->pages = pages;
     job->session = session;
     add_job(job);
 }
@@ -1407,6 +1507,42 @@ void store_told_news(const char *manga, int64_t offer)
 void store_forget_news(const char *manga, int64_t offer)
 {
     add_choice(FORGET_NEWS, manga, "", offer);
+}
+
+void store_load_recent(void)
+{
+    Job *job = new_job(LOAD_RECENT, "", "");
+    mutex_lock(&st.lock);
+    discard_recent();
+    st.recent.question++;
+    if (job)
+        job->question = st.recent.question;
+    mutex_unlock(&st.lock);
+    add_job(job);
+    if (!job || !st.running) { // nobody else will answer
+        mutex_lock(&st.lock);
+        st.recent.answered = true;
+        mutex_unlock(&st.lock);
+    }
+}
+
+bool store_take_recent(StoredRecents *recent)
+{
+    mutex_lock(&st.lock);
+    bool answered = st.recent.answered;
+    if (answered) {
+        *recent = st.recent.recent;
+        st.recent.recent = (StoredRecents){0};
+        st.recent.answered = false;
+    }
+    mutex_unlock(&st.lock);
+    return answered;
+}
+
+void store_free_recent(StoredRecents *recent)
+{
+    pool_free(recent->texts);
+    *recent = (StoredRecents){0};
 }
 
 // Copies all of it, because the thread gets to it later.

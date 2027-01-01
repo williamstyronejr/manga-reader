@@ -16,6 +16,7 @@
 #include "../src/names.h"
 #include "../src/news.h"
 #include "../src/picture.h"
+#include "../src/recent.h"
 #include "../src/remove.h"
 #include "../src/settings.h"
 #include "../src/render_cpu.h"
@@ -1304,7 +1305,7 @@ static void test_sources(void)
 
     CHECK(ask("SELECT count(*) FROM pragma_foreign_key_check") == 0);
     CHECK(ask("SELECT count(*) FROM offer") == 12);
-    CHECK(ask("PRAGMA user_version") == 8);
+    CHECK(ask("PRAGMA user_version") == 9);
 }
 
 static void test_json(void)
@@ -1948,7 +1949,7 @@ static void open_first(void)
     settle();
     press(KEY_HOME);
     settle();
-    click_at(100, 200);
+    click_at(100, recent_update(library_update(), WIDTH) ? 400 : 200);
     settle();
 }
 
@@ -2172,7 +2173,7 @@ static void test_remembering(const char *books)
     snprintf(folder, sizeof folder, "%s/New Adventure", books);
     snprintf(other, sizeof other, "%s/../away", books);
     CHECK(ask("SELECT count(*) FROM download") == 0); // all of those before are over
-    CHECK(ask("PRAGMA user_version") == 8);
+    CHECK(ask("PRAGMA user_version") == 9);
     char *full = fs_absolute(books);
     CHECK(full && exists(full, "New Adventure/cover.bmp")); // also in what is a full path
     free(full);
@@ -2872,6 +2873,116 @@ static int sidebar_item(void)
             found = i;
         }
     return found;
+}
+
+// How many chapters the row in the library has, which is asked for again.
+static int recent_count(void)
+{
+    app_show_library();
+    settle();
+    return recent_update(library_update(), WIDTH);
+}
+
+// Opens a chapter where it was left, and turns to the last of so many pages from there.
+static void read_pages(const char *manga, int chapter, int pages)
+{
+    open_manga(manga);
+    app_show_chapter(chapter);
+    settle();
+    for (int i = 1; i < pages; i++) {
+        press(KEY_RIGHT);
+        settle();
+    }
+    press(KEY_BACK);
+    settle();
+    pass_time(5000000);
+    SLEEP_MS(2); // the next one is read later than this
+}
+
+// Going on from the library with what was read last.
+static void test_recent(const char *root)
+{
+    const float card_x = 200, card_y = 180;
+    char books[100];
+    snprintf(books, sizeof books, "%s/recent", root);
+    for (int i = 1; i <= 3; i++) {
+        char page[10];
+        snprintf(page, sizeof page, "%d.bmp", i);
+        write_picture(inside(books, "One/Chapter 1"), page, i == 2 ? GREEN : RED);
+        write_picture(inside(books, "Two/Chapter 1"), page, BLUE);
+    }
+    write_picture(inside(books, "Two/Chapter 2"), "1.bmp", YELLOW);
+    write_picture(inside(books, "Three/Chapter 1"), "1.bmp", PINK);
+    app_start(books);
+    settle();
+    Book *book = book_update();
+    CHECK(recent_count() == 0);
+
+    // The last one comes first.
+    read_pages("One", 0, 2);
+    CHECK(recent_count() == 1 && strcmp(recent_manga(0), "One") == 0);
+    read_pages("Two", 0, 2);
+    CHECK(recent_count() == 2 && strcmp(recent_manga(0), "Two") == 0 &&
+          strcmp(recent_manga(1), "One") == 0);
+    CHECK(ask("SELECT pages FROM chapter JOIN manga ON manga.id = manga"
+              " WHERE manga.name = 'Two' AND last_read") == 3);
+
+    // A click leads right to the page, and from there the way back is the usual one.
+    click_at(card_x, card_y);
+    settle();
+    CHECK(book->reading == 0 && strcmp(book->title, "Two") == 0 && book->page_count == 3);
+    press(KEY_BACK);
+    settle();
+    CHECK(book->reading < 0 && strcmp(book->title, "Two") == 0);
+    press(KEY_BACK);
+    settle();
+    CHECK(!book->title);
+
+    // So do the keys: up from the covers, and along the row.
+    press(KEY_RIGHT);
+    press(KEY_UP);
+    press(KEY_RIGHT);
+    press(KEY_RIGHT); // there is no third
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->reading == 0 && strcmp(book->title, "One") == 0 &&
+          color_at(WIDTH / 2, HEIGHT / 2, GREEN));
+    press(KEY_BACK);
+    press(KEY_BACK);
+    settle();
+    press(KEY_RIGHT);
+    press(KEY_UP);
+    press(KEY_DOWN); // and back to the covers
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->title && book->reading < 0);
+
+    // After the end of a chapter comes the next one, if there is one.
+    read_pages("Two", 0, 2); // on from the second page
+    CHECK(recent_count() == 2 && strcmp(recent_manga(0), "Two") == 0);
+    click_at(card_x, card_y);
+    settle();
+    CHECK(book->reading == 1 && color_at(WIDTH / 2, HEIGHT / 2, YELLOW));
+    press(KEY_BACK);
+    settle();
+    CHECK(recent_count() == 1 && strcmp(recent_manga(0), "One") == 0);
+    read_pages("Three", 0, 1);
+    CHECK(recent_count() == 1);
+    write_picture(inside(books, "Three/Chapter 2"), "1.bmp", PINK); // it goes on
+    CHECK(recent_count() == 2 && strcmp(recent_manga(0), "Three") == 0);
+
+    // What is gone is not there either, also if the database does not know.
+    app_remove("One", NULL);
+    WAIT_FOR(!library_find("One"))
+    CHECK(recent_count() == 1);
+    char *from = fs_join(books, "Three"), *to = fs_join(root, "three");
+    CHECK(fs_rename(from, to));
+    free(from);
+    free(to);
+    press(KEY_F5);
+    settle();
+    CHECK(recent_count() == 0);
+    app_stop();
 }
 
 static void test_sidebar(const char *root)
@@ -4985,11 +5096,11 @@ int main(void)
     press(KEY_F5);
     library = settle();
     CHECK(library->count == 307);
-    CHECK(library->manga[0].cover.width);
+    CHECK(library_find("B 10")->cover.width); // not one of those to continue
     press(KEY_END);
     library = settle();
     CHECK(on_screen(0xC000C0)); // Z 299 is last, and its cover is there
-    CHECK(!library->manga[0].cover.width);
+    CHECK(!library_find("B 10")->cover.width);
     int loaded = 0;
     for (int i = 0; i < library->count; i++)
         loaded += library->manga[i].cover.width > 0;
@@ -5022,6 +5133,7 @@ int main(void)
     test_deleting(root);
     test_memory(root);
     test_quiet(root);
+    test_recent(root);
     test_sidebar(root);
     test_tags(root);
     test_smooth_scrolling(root);
