@@ -256,7 +256,8 @@ package `nasm`). It is optional: without it, JPEG pages take longer to load. The
 command above tells whether it was found; run it again after installing NASM later.
 
 Windows needs the Windows SDK, which Visual Studio installs along with its C++ tools. The app
-runs on Windows 10 and later. Should something be wrong with its window, `-DMANGA_GLFW=ON`
+runs on Windows 10 and later, but MangaDex takes only TLS 1.3, which Windows has since version
+11. Should something be wrong with its window, `-DMANGA_GLFW=ON`
 builds it with the former one, for now.
 
 ## How drawing works

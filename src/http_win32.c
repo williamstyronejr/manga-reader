@@ -62,6 +62,13 @@ Http *http_open(void)
     WinHttpSetTimeouts(http->session, 15000, 15000, 15000, 20000);
     DWORD unpack = WINHTTP_DECOMPRESSION_FLAG_ALL;
     WinHttpSetOption(http->session, WINHTTP_OPTION_DECOMPRESSION, &unpack, sizeof unpack);
+    // MangaDex takes nothing older than TLS 1.3. Windows 11 has it, but not for programs that do
+    // not ask for it if DefaultSecureProtocols in the registry says so. Windows 10 does not.
+    DWORD modern = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    if (!WinHttpSetOption(http->session, WINHTTP_OPTION_SECURE_PROTOCOLS, &modern, sizeof modern)) {
+        modern = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+        WinHttpSetOption(http->session, WINHTTP_OPTION_SECURE_PROTOCOLS, &modern, sizeof modern);
+    }
     WinHttpSetStatusCallback(http->session, on_status, WINHTTP_CALLBACK_FLAG_SECURE_FAILURE, 0);
     return http;
 }
