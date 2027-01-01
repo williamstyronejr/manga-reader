@@ -129,7 +129,7 @@ the back button of the mouse go back.
 | `D` | | direction: left to right, or right to left |
 | `F`, Ctrl+F | library: search | |
 | `S` | library: settings; chapters: choose the source, or find one | dual pages: move on by one, if the wrong two are together |
-| `L` | choose the language | |
+| `L` | choose the language | choose a chapter |
 | `O` | chapters: list them from the first to the last, or the other way around | |
 | `T` | library: all tags; chapters: choose the title to show | |
 | `?`, F1 | | show or hide the list of these keys |
@@ -139,15 +139,17 @@ the back button of the mouse go back.
 
 On a touch screen, lists and pages follow the finger and glide on after a flick. In the
 reader, swipe to the side to turn the page, or tap the left or right third of it; a tap in the
-middle shows and hides the title bar. Rest the finger on a chapter for a moment and lift it to
+middle shows and hides the buttons. Rest the finger on a chapter for a moment and lift it to
 get the buttons in its row. This works on Windows and Linux.
 
 In the reader, move two fingers apart or together to zoom, on a touch screen or a touchpad.
 On X11, a touchpad can do that since version 21.1 of the X server. On a touch screen, moving
 both fingers also moves the page.
 
-The view and the direction can also be changed in the bar that appears at the top
-of the reader when the pointer moves. They apply to all manga and are remembered.
+The buttons of the reader appear when the pointer moves. At the top right, they change the
+view and the direction, which apply to all manga and are remembered. A click on the name of
+the chapter, or `L`, lists all chapters to go to another one. At the bottom, drag the knob to
+go to any page; the buttons at its ends open the chapter before and the next one.
 Changing the view also resets the zoom, so that the page fits again.
 Scrolling goes in steps, or evenly for as long as an arrow key is held if "Smooth
 scrolling" is switched on in the settings (`S` in the library).

@@ -52,6 +52,10 @@ typedef enum {
     ICON_STRIP = 0xE4D5,
     ICON_FOLDER = 0xE0DC,
     ICON_ADD = 0xE140,
+    ICON_TO_START = 0xE162, // of something else
+    ICON_TO_END = 0xE163,
+    ICON_LEFTWARD = 0xE493,
+    ICON_RIGHTWARD = 0xE494,
 } Icon;
 // In a square of this size with the top left corner at x, y.
 void icon_draw(DrawList *list, Icon icon, float x, float y, float size, uint32_t color);

@@ -863,9 +863,11 @@ static void test_options(void)
     press(KEY_ENTER);
     press(KEY_HOME);
     settle();
-    point_at(WIDTH - 30, 20);
+    point_at(WIDTH - 80, 20);
     draw();
-    click_at(WIDTH - 30, 20);
+    click_at(WIDTH - 80, 20);
+    draw();
+    app_event(&(Event){.type = EVENT_POINTER_LEFT}); // or the buttons would stay
     settle();
     CHECK(settings_get()->view == VIEW_STRIP);
     CHECK(book->pages[0].state == PAGE_LOADED && book->pages[1].state == PAGE_LOADED);
@@ -3317,7 +3319,7 @@ static void test_quiet(const char *root)
     frames = frames_needed();
     CHECK(frames > 25 && frames < 55);
 
-    // The bar with the buttons stays for as long as the pointer is on it.
+    // The panels with the buttons stay for as long as the pointer is on one.
     const int button_x = 40, button_y = 20;
     point_at(button_x, button_y);
     CHECK(frames_needed() < 55 && !redraw_at); // the page number fades
@@ -3326,9 +3328,9 @@ static void test_quiet(const char *root)
     redraw = false;
     draw();
     render();
-    CHECK(!redraw && redraw_at > plat_now_ns() && !color_at(180, 5, list.background));
+    CHECK(!redraw && redraw_at > plat_now_ns() && !color_at(30, 14, list.background));
     settle();
-    CHECK(color_at(180, 5, list.background)); // gone
+    CHECK(color_at(30, 14, list.background)); // gone
     CHECK(book_update()->reading == 0);
     point_at(button_x, button_y);
     settle();
@@ -4049,7 +4051,7 @@ static void test_touch(const char *root)
     settle();
     CHECK(color_at(x, y, BLUE));
     press(KEY_D);
-    // The title bar comes and goes with a tap in the middle.
+    // The panels with the buttons come and go with a tap in the middle.
     tap(x, y);
     pass_time(3000000000u);
     CHECK(color_at(x, y, BLUE));
@@ -4058,13 +4060,13 @@ static void test_touch(const char *root)
     draw();
     draw();
     render();
-    CHECK(!color_at(180, 5, list.background));
+    CHECK(!color_at(30, 14, list.background));
     touch_down(send_event, 1, x, y, 1);
     touch_up(send_event, 1);
     for (int i = 0; i < 60; i++)
         draw();
     render();
-    CHECK(color_at(180, 5, list.background));
+    CHECK(color_at(30, 14, list.background));
 
     // The strip follows the finger, and a zoomed page does to all sides.
     press(KEY_3);
@@ -4136,6 +4138,184 @@ static Quad page_quad(int number)
 }
 
 static bool about(float a, float b) { return fabsf(a - b) < 2.5f; }
+
+static void hold_at(float x, float y)
+{
+    pass_time(1000000000);
+    app_event(&(Event){.type = EVENT_CLICK, .x = x, .y = y});
+}
+
+static void let_go(float x, float y)
+{
+    app_event(&(Event){.type = EVENT_RELEASE, .x = x, .y = y});
+}
+
+// Moves there first, because the buttons only show when the pointer moves.
+static void click_shown(float x, float y)
+{
+    point_at(x, y);
+    draw();
+    click_at(x, y);
+    settle();
+}
+
+// The buttons of the reader: going to a page, and to another chapter.
+static void test_panels(const char *root)
+{
+    // The knob goes from 204 to 696, over 5 pages, between two buttons.
+    const int x = WIDTH / 2, y = HEIGHT / 2, bottom = HEIGHT - 35, back = 155, onward = 745;
+    const float second = 327, third = 450, fourth = 573, end = 690;
+    static const uint32_t colors[] = {RED, GREEN, BLUE, YELLOW, PINK};
+    char books[100], folder[150], name[16];
+    snprintf(books, sizeof books, "%s/panels", root);
+    for (int i = 1; i <= 30; i++) {
+        snprintf(folder, sizeof folder, "%s/One/Chapter %d", books, i);
+        fs_make_dirs(folder);
+        for (int k = 0; k < 5 && i != 2; k++) { // the second has no pages
+            snprintf(name, sizeof name, "%d.bmp", k + 1);
+            write_picture(folder, name, colors[k]);
+        }
+    }
+    app_start(books);
+    settle();
+    open_manga("One");
+    Book *book = book_update();
+    CHECK(book->chapter_count == 30);
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    press(KEY_1);
+    settle();
+    CHECK(book->reading == 0 && color_at(x, y, RED));
+
+    // Dragging the knob shows the pages on the way, and nothing is saved before it is let go.
+    // The pointer may leave the panel.
+    point_at(second, bottom);
+    draw();
+    hold_at(second, bottom);
+    settle();
+    CHECK(color_at(x, y, GREEN) && book->chapters[0].progress.page == 0);
+    point_at(fourth, y);
+    settle();
+    CHECK(color_at(x, y, YELLOW) && book->chapters[0].progress.page == 0);
+    point_at(0, y);
+    settle();
+    CHECK(color_at(x, y, RED));
+    point_at(third, y);
+    let_go(third, y);
+    settle();
+    CHECK(color_at(x, y, BLUE) && book->chapters[0].progress.page == 2);
+    point_at(0, y); // no longer held
+    settle();
+    CHECK(color_at(x, y, BLUE));
+    // At the end this is like the key: the chapter was not read.
+    click_shown(end, bottom);
+    CHECK(color_at(x, y, PINK) && !book->chapters[0].progress.read);
+    // Next to the knob and the buttons nothing happens, and hidden ones do not count.
+    click_at(177, bottom);
+    settle();
+    CHECK(color_at(x, y, PINK) && book->reading == 0);
+    app_event(&(Event){.type = EVENT_POINTER_LEFT});
+    settle();
+    click_at(250, bottom); // the left third of the page
+    settle();
+    CHECK(color_at(x, y, YELLOW));
+
+    // Mirrored, so that it goes where reading goes. Two pages stay together.
+    press(KEY_D);
+    settle();
+    click_shown(second, bottom);
+    CHECK(color_at(x, y, YELLOW));
+    click_shown(end, bottom);
+    CHECK(color_at(x, y, RED));
+    press(KEY_2);
+    settle();
+    click_shown(second, bottom); // the fourth, which is the second of its pair
+    CHECK(color_at(x + 100, y, BLUE) && color_at(x - 100, y, YELLOW));
+    click_shown(210, bottom);
+    CHECK(on_screen(PINK) && !on_screen(BLUE));
+    press(KEY_D);
+    press(KEY_1);
+    settle();
+
+    // In a strip it is where the window is.
+    press(KEY_3);
+    settle();
+    click_shown(fourth, bottom);
+    int far = (1200 * 5 - HEIGHT) * 3 / 4;
+    CHECK(fabsf(page_quad(0).y - (float)(1200 * (far / 1200) - far)) < 20);
+    click_shown(700, bottom);
+    CHECK(color_at(x, 60, PINK) && color_at(x, HEIGHT - 100, PINK));
+    CHECK(!book->chapters[0].progress.read);
+    press(KEY_1);
+    settle();
+
+    // The buttons at its ends go to the other chapters that have pages. Halfway a chapter
+    // does not become read, and coming back leads to where we were.
+    click_shown(second, bottom);
+    click_shown(back, bottom);
+    CHECK(book->reading == 0 && color_at(x, y, GREEN)); // there is none before
+    click_shown(onward, bottom);
+    CHECK(book->reading == 2 && color_at(x, y, RED) && !book->chapters[0].progress.read);
+    click_shown(back, bottom);
+    CHECK(book->reading == 0 && color_at(x, y, GREEN));
+    press(KEY_END);
+    settle();
+    press(KEY_LEFT);
+    press(KEY_RIGHT);
+    settle();
+    CHECK(book->chapters[0].progress.read);
+
+    // A pointer that just lies there while the keys are used does not keep the panels.
+    point_at(second, bottom);
+    settle();
+    CHECK(!color_at(30, 14, list.background));
+    press(KEY_LEFT);
+    press(KEY_RIGHT);
+    settle();
+    CHECK(color_at(30, 14, list.background) && color_at(x, y, PINK));
+    point_at(x, 200);
+    draw();
+
+    // All chapters, below the name of this one. A click next to them only closes the list.
+    click_shown(120, 35);
+    CHECK(ui_menu_is_open());
+    click_at(WIDTH - 100, y);
+    settle();
+    CHECK(!ui_menu_is_open() && book->reading == 0 && color_at(x, y, PINK));
+    click_shown(120, 35);
+    press(KEY_RIGHT); // not for the pages
+    press(KEY_DOWN);
+    press(KEY_DOWN);
+    press(KEY_DOWN);
+    press(KEY_ENTER);
+    settle();
+    CHECK(!ui_menu_is_open() && book->reading == 3 && color_at(x, y, RED));
+    press(KEY_L);
+    settle();
+    CHECK(ui_menu_is_open());
+    press(KEY_END);
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->reading == 29);
+    press(KEY_L);
+    press(KEY_BACK); // closes the list, not the chapter
+    settle();
+    CHECK(!ui_menu_is_open() && book->reading == 29);
+    click_shown(onward, bottom);
+    CHECK(book->reading == 29);
+
+    // A finger on the knob moves it, and does not swipe.
+    press(KEY_HOME);
+    settle();
+    touch_down(send_event, 1, x, y, 1); // shows it
+    touch_up(send_event, 1);
+    draw();
+    draw();
+    drag_finger(208, bottom, fourth - 208, -100, true);
+    settle();
+    CHECK(book->reading == 29 && color_at(x, y, YELLOW));
+    app_stop();
+}
 
 static void test_pinching(const char *root)
 {
@@ -5320,6 +5500,7 @@ int main(void)
     test_last_frame();
     test_touch(root);
     test_pinching(root);
+    test_panels(root);
     test_covers(root);
     test_lost_pictures(root);
     test_archives(root);

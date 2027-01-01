@@ -26,6 +26,7 @@ static const struct {
     {{ARROW_UP, ARROW_DOWN}, "Scroll, then turn the page"},
     {{"Page Up", "Page Down", "Space"}, "Scroll by a screen"},
     {{"Home", "End"}, "First and last page"},
+    {{"L"}, "Choose a chapter"},
     {{"1", "2", "3"}, "Single page, dual pages, strip"},
     {{"D"}, "Left to right, or right to left"},
     {{"S"}, "Dual pages: move on by one"},
