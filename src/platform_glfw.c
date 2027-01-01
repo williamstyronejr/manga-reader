@@ -1,6 +1,5 @@
-// Window backend for Windows, macOS, X11 and the Wayland compositors that the
-// native backend does not support. Draws with OpenGL, or with the CPU if that
-// is not available.
+// The former window of every system, in case something is wrong with the native ones: see
+// MANGA_GLFW in CMakeLists.txt. Draws with OpenGL, or with the CPU if that is not available.
 #include "platform_internal.h"
 #include "present.h"
 #include "render_cpu.h"

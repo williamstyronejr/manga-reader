@@ -1,6 +1,9 @@
 #include "platform_internal.h"
 #include "thread.h"
 
+#include <stdio.h>
+#include <stdlib.h>
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -184,11 +187,14 @@ int plat_run(const AppDesc *app)
     exit_code = win32_run();
 #elif defined(HAVE_MACOS_BACKEND)
     exit_code = macos_run();
+#elif defined(HAVE_LINUX_BACKENDS)
+    if (!wayland_run(&exit_code) && !x11_run(&exit_code)) {
+        fprintf(stderr, "manga-reader: could not open a window. This takes X11, or Wayland with "
+                        "fractional scaling\n");
+        exit_code = EXIT_FAILURE;
+    }
 #else
-#ifdef HAVE_WAYLAND_BACKEND
-    if (!wayland_run(&exit_code))
-#endif
-        exit_code = glfw_run();
+    exit_code = glfw_run();
 #endif
     draw_list_free(&plat.list);
     return exit_code;

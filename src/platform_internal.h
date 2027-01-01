@@ -37,5 +37,8 @@ int macos_run(void);
 // Native Wayland backend. Returns false, with nothing opened, if this is not a
 // Wayland session or the compositor lacks something the backend relies on.
 bool wayland_run(int *exit_code);
+// The same for X11. Also for Wayland compositors that the above does not support, as long as
+// they run programs for X11.
+bool x11_run(int *exit_code);
 
 #endif

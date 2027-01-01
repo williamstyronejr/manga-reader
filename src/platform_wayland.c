@@ -3,9 +3,11 @@
 //
 // Most compositors draw title bars themselves (Hyprland, KDE, Sway, ...). For others, such as
 // that of GNOME, wayland_frame.c does. Relies on those that offer fractional scaling; on others
-// wayland_run() declines and the GLFW backend is used.
+// wayland_run() declines, and the window for X11 may still work.
 #include "gnome_settings.h"
+#include "gpu_egl.h"
 #include "last_frame.h"
+#include "linux_keys.h"
 #include "platform_internal.h"
 #include "render_cpu.h"
 #include "render_gl.h"
@@ -15,17 +17,14 @@
 #include "wayland_shm.h"
 #include "wayland_text.h"
 
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-#include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <wayland-client.h>
 #include <wayland-egl.h>
@@ -48,10 +47,6 @@ enum {
     SECOND_BUTTON = 0x111,
     SIDE_BUTTON = 0x113, // BTN_SIDE and BTN_BACK: mice differ in what they send
     BACK_BUTTON = 0x116,
-    KEY_CODE_A = 30,
-    KEY_CODE_D = 32,
-    KEY_CODE_F = 33,
-    KEY_CODE_V = 47,
     MAX_PASTE = 64 * 1024,
     SHIFT = 1,           // bits for these keys, the same in every keyboard layout
     CONTROL = 4
@@ -97,6 +92,8 @@ static struct {
     struct xdg_toplevel *toplevel;
     struct zxdg_toplevel_decoration_v1 *decoration; // NULL if we have to draw it
     ShmFrames frames; // drawn by the CPU
+    struct wl_egl_window *egl_window; // what the GPU draws to
+    int egl_width, egl_height;        // of that, in pixels
     struct wl_callback *frame; // set until the compositor wants another frame
 
     int width, height; // logical units, without our own title bar
@@ -138,149 +135,29 @@ static struct {
     int wake[2]; // written to by other threads to interrupt poll()
 } w;
 
-// ---------------------------------------------------------------- GPU loading
+// ---------------------------------------------------------------- GPU
 
-// Loaded at runtime: linking to EGL would load the driver before main().
-#define EGL_FUNCTIONS(X)                                                                  \
-    X(eglGetProcAddress)                                                                  \
-    X(eglGetPlatformDisplay)                                                              \
-    X(eglInitialize)                                                                      \
-    X(eglTerminate)                                                                       \
-    X(eglBindAPI)                                                                         \
-    X(eglChooseConfig)                                                                    \
-    X(eglCreateContext)                                                                   \
-    X(eglMakeCurrent)                                                                     \
-    X(eglCreateWindowSurface)                                                             \
-    X(eglDestroySurface)                                                                  \
-    X(eglSwapBuffers)                                                                     \
-    X(eglSwapInterval)
-#define DECLARE(name) __typeof__(&name) name;
-
-typedef enum { GPU_NONE, GPU_LOADING, GPU_LOADED, GPU_ACTIVE } GpuState;
-
-static struct {
-    GpuState state;
-    pthread_t thread;
-    int wake[2]; // the thread writes one byte when it is done
-    struct {
-        EGL_FUNCTIONS(DECLARE)
-    } egl;
-    EGLDisplay display;
-    EGLConfig config;
-    EGLContext context;
-    EGLSurface surface;
-    struct wl_egl_window *window;
-    int width, height; // of window, in pixels
-} gpu;
-
-static bool gpu_load(void)
+static void *get_display(void)
 {
-    void *lib = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL);
-    if (!lib)
-        return false;
-#define LOAD(name)                                                                        \
-    *(void **)&gpu.egl.name = dlsym(lib, #name);                                          \
-    if (!gpu.egl.name)                                                                    \
-        return false;
-    EGL_FUNCTIONS(LOAD)
-
-    gpu.display = gpu.egl.eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, w.display, NULL);
-    if (!gpu.display || !gpu.egl.eglInitialize(gpu.display, NULL, NULL))
-        return false;
-
-    const EGLint config[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 0, EGL_NONE,
-    };
-    const EGLint context[] = {
-        EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3,
-        EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE,
-    };
-    EGLint count = 0;
-    if (!gpu.egl.eglBindAPI(EGL_OPENGL_API) ||
-        !gpu.egl.eglChooseConfig(gpu.display, config, &gpu.config, 1, &count) || count == 0)
-        return false;
-    gpu.context = gpu.egl.eglCreateContext(gpu.display, gpu.config, EGL_NO_CONTEXT, context);
-    if (!gpu.context ||
-        !gpu.egl.eglMakeCurrent(gpu.display, EGL_NO_SURFACE, EGL_NO_SURFACE, gpu.context))
-        return false;
-
-    bool ok = gl_init((GlLoader)gpu.egl.eglGetProcAddress);
-    // Let go of the context, so the main thread can take it.
-    gpu.egl.eglMakeCurrent(gpu.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    return ok;
+    return w.display;
 }
 
-static void *gpu_thread(void *arg)
+static void finish_loading(void)
 {
-    (void)arg;
-    char ok = (char)gpu_load();
-    while (write(gpu.wake[1], &ok, 1) < 0 && errno == EINTR)
-        ;
-    return NULL;
-}
-
-static void gpu_start(void)
-{
-    if (pipe(gpu.wake) != 0)
-        return;
-    if (pthread_create(&gpu.thread, NULL, gpu_thread, NULL) != 0) {
-        close(gpu.wake[0]);
-        close(gpu.wake[1]);
-        return;
-    }
-    gpu.state = GPU_LOADING;
-}
-
-// Collects the result of the loading thread, waiting for it if necessary.
-static void gpu_finish_loading(void)
-{
-    char ok = 0;
-    pthread_join(gpu.thread, NULL);
-    if (read(gpu.wake[0], &ok, 1) != 1)
-        ok = 0;
-    close(gpu.wake[0]);
-    close(gpu.wake[1]);
-    gpu.state = ok ? GPU_LOADED : GPU_NONE;
-    if (!ok)
-        fprintf(stderr, "manga-reader: no OpenGL 3.3, drawing with the CPU instead\n");
+    gpu_finish_loading();
     w.next_frame = 0;
     plat.dirty = true;
 }
 
 // Moves the window from CPU to GPU drawing.
-static bool gpu_take_over(int width, int height)
+static void take_over(int width, int height)
 {
-    gpu.window = wl_egl_window_create(w.surface, width, height);
-    if (gpu.window)
-        gpu.surface = gpu.egl.eglCreateWindowSurface(gpu.display, gpu.config,
-                                                     (EGLNativeWindowType)gpu.window, NULL);
-    // The API is chosen per thread, so it has to be chosen here again.
-    if (!gpu.surface || !gpu.egl.eglBindAPI(EGL_OPENGL_API) ||
-        !gpu.egl.eglMakeCurrent(gpu.display, gpu.surface, gpu.surface, gpu.context)) {
-        fprintf(stderr, "manga-reader: OpenGL cannot draw to the window, using the CPU\n");
-        return false;
-    }
-    // Never block in eglSwapBuffers: it would hang while the window is hidden.
-    // w.frame paces us instead.
-    gpu.egl.eglSwapInterval(gpu.display, 0);
-    gpu.width = width;
-    gpu.height = height;
-    return true;
-}
-
-static void gpu_shutdown(void)
-{
-    if (gpu.state == GPU_LOADING)
-        gpu_finish_loading();
-    if (!gpu.display)
-        return;
-    gpu.egl.eglMakeCurrent(gpu.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    if (gpu.surface)
-        gpu.egl.eglDestroySurface(gpu.display, gpu.surface);
-    if (gpu.window)
-        wl_egl_window_destroy(gpu.window);
-    gpu.egl.eglTerminate(gpu.display);
+    w.egl_window = wl_egl_window_create(w.surface, width, height);
+    // Never block in gpu_swap: it would hang while the window is hidden. w.frame paces us
+    // instead.
+    gpu_take_over((EGLNativeWindowType)w.egl_window, false);
+    w.egl_width = width;
+    w.egl_height = height;
 }
 
 // ---------------------------------------------------------------- Drawing
@@ -315,8 +192,8 @@ static void draw_frame(void)
     int height = (w.height * w.scale + SCALE_ONE / 2) / SCALE_ONE;
     plat_build_frame(width, height, (float)w.scale / SCALE_ONE);
     w.resized = false;
-    w.next_frame = gpu.state == GPU_LOADING ? plat_now_ns() + LOADING_FRAME_NS : 0;
-    if (gpu.state == GPU_ACTIVE && last_frame_is(&w.last, &plat.list)) {
+    w.next_frame = gpu_state() == GPU_LOADING ? plat_now_ns() + LOADING_FRAME_NS : 0;
+    if (gpu_state() == GPU_ACTIVE && last_frame_is(&w.last, &plat.list)) {
         w.next_frame = plat_now_ns() + SAME_FRAME_NS;
         if (frame_changed()) {
             if (!frame_draw(w.width, w.height, w.scale))
@@ -327,9 +204,9 @@ static void draw_frame(void)
         return;
     }
 
-    bool take_over = gpu.state == GPU_LOADED;
-    if (take_over)
-        gpu.state = gpu_take_over(width, height) ? GPU_ACTIVE : GPU_NONE;
+    bool first = gpu_state() == GPU_LOADED;
+    if (first)
+        take_over(width, height);
 
     // All of this takes effect together with the commit below.
     if (!frame_draw(w.width, w.height, w.scale)) {
@@ -340,11 +217,11 @@ static void draw_frame(void)
     w.frame = wl_surface_frame(w.surface);
     wl_callback_add_listener(w.frame, &frame_listener, NULL);
 
-    if (gpu.state == GPU_ACTIVE) {
-        if (gpu.width != width || gpu.height != height) {
-            wl_egl_window_resize(gpu.window, width, height, 0, 0);
-            gpu.width = width;
-            gpu.height = height;
+    if (gpu_state() == GPU_ACTIVE) {
+        if (w.egl_width != width || w.egl_height != height) {
+            wl_egl_window_resize(w.egl_window, width, height, 0, 0);
+            w.egl_width = width;
+            w.egl_height = height;
         }
         if (gl_render(&plat.list)) {
             last_frame_set(&w.last, &plat.list);
@@ -352,11 +229,11 @@ static void draw_frame(void)
             last_frame_forget(&w.last);
             plat.dirty = true;
         }
-        if (!gpu.egl.eglSwapBuffers(gpu.display, gpu.surface)) {
+        if (!gpu_swap()) {
             fail("the GPU stopped responding");
             return;
         }
-        if (take_over)
+        if (first)
             shm_shutdown(&w.frames);
     } else {
         int stride;
@@ -370,7 +247,7 @@ static void draw_frame(void)
     }
     wl_display_flush(w.display);
     if (plat.app->presented)
-        plat.app->presented(gpu.state == GPU_ACTIVE, gpu.state != GPU_LOADING);
+        plat.app->presented(gpu_state() == GPU_ACTIVE, gpu_state() != GPU_LOADING);
 }
 
 // ---------------------------------------------------------------- Events
@@ -780,51 +657,6 @@ static const struct wl_touch_listener touch_listener = { // up to SEAT_VERSION
     .cancel = on_touch_cancel,
 };
 
-// Codes from linux/input-event-codes.h. These keys mean the same in every
-// keyboard layout, so the layout does not have to be loaded before something is
-// typed.
-static Key translate_key(uint32_t code)
-{
-    switch (code) {
-    case 105: return KEY_LEFT;
-    case 106: return KEY_RIGHT;
-    case 103: return KEY_UP;
-    case 108: return KEY_DOWN;
-    case 104: return KEY_PAGE_UP;
-    case 57: // space
-    case 109: return KEY_PAGE_DOWN;
-    case 102: return KEY_HOME;
-    case 107: return KEY_END;
-    case 96: // on the number pad
-    case 28: return KEY_ENTER;
-    case 14: return KEY_BACKSPACE;
-    case 111: return KEY_DELETE;
-    case 1: return KEY_BACK;
-    case 59: return KEY_HELP; // F1
-    case 63: return KEY_F5;
-    // These are places on the keyboard, named after the US layout. For zooming,
-    // the number pad works in every layout.
-    case 2: return KEY_1;
-    case 3: return KEY_2;
-    case 4: return KEY_3;
-    case KEY_CODE_A: return KEY_A;
-    case KEY_CODE_D: return KEY_D;
-    case KEY_CODE_F: return KEY_F;
-    case 38: return KEY_L;
-    case 24: return KEY_O;
-    case 19: return KEY_R;
-    case 31: return KEY_S;
-    case 20: return KEY_T;
-    case 13:
-    case 78: return KEY_ZOOM_IN;
-    case 12:
-    case 74: return KEY_ZOOM_OUT;
-    case 11:
-    case 82: return KEY_ZOOM_RESET;
-    default: return KEY_NONE;
-    }
-}
-
 static void on_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int32_t fd,
                       uint32_t size)
 {
@@ -862,23 +694,12 @@ static bool press_key(uint32_t code, bool repeated)
             return true;
         }
     }
-    if (w.control) { // go by the letter that is on the key
-        static const struct {
-            char letter;
-            uint32_t code;
-        } letters[] = {{'a', KEY_CODE_A}, {'d', KEY_CODE_D}, {'f', KEY_CODE_F}, {'v', KEY_CODE_V}};
-        char letter = wayland_text_letter(code);
-        uint32_t place = code;
-        for (size_t i = 0; letter && i < sizeof letters / sizeof *letters; i++)
-            if (letters[i].code == place)
-                code = 0; // unless that letter really is there
-        for (size_t i = 0; letter && i < sizeof letters / sizeof *letters; i++)
-            if (letters[i].letter == letter)
-                code = letters[i].code;
+    if (w.control) {
+        code = linux_key_by_letter(code, wayland_text_letter(code));
         if (code == KEY_CODE_V && !repeated)
             plat_paste();
     }
-    Key key = translate_key(code);
+    Key key = linux_key(code);
     if (w.shift && !w.control && wayland_text_is_question_mark(code))
         key = KEY_HELP;
     if (key)
@@ -893,7 +714,7 @@ static void on_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, ui
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED) {
         if (code == w.held)
             w.held = 0;
-        Key key = translate_key(code);
+        Key key = linux_key(code);
         if (key)
             plat_event((Event){.type = EVENT_KEY_RELEASE, .key = key});
         return;
@@ -1235,7 +1056,7 @@ static bool wait_events(void)
 
     struct pollfd fds[5] = {
         {.fd = wl_display_get_fd(w.display), .events = POLLIN},
-        {.fd = gpu.state == GPU_LOADING ? gpu.wake[0] : -1, .events = POLLIN},
+        {.fd = gpu_wait_fd(), .events = POLLIN},
         {.fd = w.wake[0], .events = POLLIN},
         {.fd = w.paste, .events = POLLIN},
         {.fd = w.settings, .events = POLLIN},
@@ -1253,7 +1074,7 @@ static bool wait_events(void)
             return false;
     }
     if (ready > 0 && fds[1].revents)
-        gpu_finish_loading();
+        finish_loading();
     if (ready > 0 && fds[2].revents) {
         char drain[64];
         while (read(w.wake[0], drain, sizeof drain) > 0)
@@ -1325,7 +1146,7 @@ bool wayland_run(int *exit_code)
         w.settings = gnome_settings_start();
     wl_display_flush(w.display); // let the compositor work while we continue
     if (!plat.app->cpu_only)
-        gpu_start();
+        gpu_start(EGL_PLATFORM_WAYLAND_KHR, get_display, 0);
     if (!shm_init(&w.frames, w.display, w.shm, w.surface, false))
         fail("could not set up window buffers");
 
@@ -1360,9 +1181,11 @@ bool wayland_run(int *exit_code)
     xdg_surface_destroy(w.xdg_surface);
     wl_display_flush(w.display);
 
-    if (gpu.state != GPU_ACTIVE)
+    if (gpu_state() != GPU_ACTIVE)
         shm_shutdown(&w.frames);
     gpu_shutdown();
+    if (w.egl_window)
+        wl_egl_window_destroy(w.egl_window);
     frame_close();
     cursor_shutdown();
     last_frame_free(&w.last);
