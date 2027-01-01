@@ -9,8 +9,8 @@
 #define NARROW 68.0f
 #define BELOW_BUTTONS 80.0f // the same, if those of the window are above it
 #define ICON 20.0f
-#define EDGE 10.0f // around it, if it is made of glass
-#define EDGE_BUTTONS 4.0f // the same: its corner goes around the first button of the window
+#define EDGE 10.0f // around it, if it is made of glass and floats
+#define BEYOND 30.0f // how far glass that does not goes past the window, to hide its other edges
 
 static const struct {
     const char *name;
@@ -25,22 +25,16 @@ static bool is_wide(const DrawList *list)
     return (float)list->width >= WIDE_WINDOW * list->scale;
 }
 
-// Are the buttons of the window on top of it?
-static bool has_buttons(const DrawList *list)
-{
-    return list->title_bar && !theme.sidebar_right;
-}
-
 static float edge(const DrawList *list)
 {
-    return theme.glass ? roundf((has_buttons(list) ? EDGE_BUTTONS : EDGE) * list->scale) : 0;
+    return theme.glass && !list->full_bars ? roundf(EDGE * list->scale) : 0;
 }
 
 float sidebar_width(const DrawList *list)
 {
     if (theme.sidebar_size == SIDEBAR_HIDDEN)
         return 0;
-    float narrow = has_buttons(list) ? BELOW_BUTTONS : NARROW;
+    float narrow = list->title_bar && !theme.sidebar_right ? BELOW_BUTTONS : NARROW;
     return roundf((is_wide(list) ? WIDE : narrow) * list->scale) + edge(list);
 }
 
@@ -53,12 +47,18 @@ static float lower(const DrawList *list)
     return fmaxf((float)list->title_bar - roundf((is_wide(list) ? 20 : 12) * list->scale), 0);
 }
 
-// Covers the height of the window. Glass floats at the edge, and there is nothing behind it
+// Covers the height of the window. Glass usually floats at the edge. There is nothing behind it
 // but the background, so it shows a reflection of what is next to it.
 static void draw_bar(DrawList *list, float w)
 {
     Quad bar = {.w = w, .h = (float)list->height, .color = theme.sidebar};
-    if (theme.glass) {
+    if (theme.glass && list->full_bars) {
+        float beyond = roundf(BEYOND * list->scale);
+        bar.x = theme.sidebar_right ? 0 : -beyond;
+        bar.y = -beyond;
+        bar.w += beyond;
+        bar.h += 2 * beyond;
+    } else if (theme.glass) {
         bar.y = edge(list);
         bar.h -= 2 * bar.y;
         bar.radius = theme_radius(12 * list->scale);

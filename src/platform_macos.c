@@ -290,6 +290,7 @@ static void measure(void)
     w.height = height;
     w.scale = (float)scale;
     plat.list.title_bar = title_bar_height(points.height, scale);
+    plat.list.full_bars = true;
 }
 
 // The window has a color of its own, which may show for a moment while its size changes. The

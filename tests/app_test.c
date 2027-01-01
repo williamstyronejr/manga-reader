@@ -5689,19 +5689,23 @@ static void test_title_bar(const char *root)
     settle();
     CHECK(sidebar_width(&list) == SIDEBAR);
 
-    // Glass goes around the buttons.
+    // Glass fills the edge of the window as well, and only the side next to the screen shows.
     list.title_bar = bar;
-    write_config("config", "theme = Glass\n");
-    wait_for_config();
-    CHECK(sidebar_width(&list) == 80 + 4);
-    int glass = 0;
-    while (glass < list.count && list.quads[glass].kind != QUAD_GLASS)
-        glass++;
-    CHECK(glass < list.count && list.quads[glass].x == 4 && list.quads[glass].y == 4);
-    CHECK(list.quads[glass].y + list.quads[glass].h == HEIGHT - 4);
-    write_config("config", "theme = Glass\nsidebar-side = right\n"); // where there are none
-    wait_for_config();
-    CHECK(sidebar_width(&list) == SIDEBAR + 10);
+    list.full_bars = true;
+    for (int right = 0; right < 2; right++) {
+        write_config("config", right ? "theme = Glass\nsidebar-side = right\n" : "theme = Glass\n");
+        wait_for_config();
+        float w = right ? SIDEBAR : 80, width = (float)list.width;
+        CHECK(sidebar_width(&list) == w);
+        int glass = 0;
+        while (glass < list.count && list.quads[glass].kind != QUAD_GLASS)
+            glass++;
+        CHECK(glass < list.count);
+        Quad q = list.quads[glass];
+        CHECK(q.radius == 0 && q.y < -10 && q.y + q.h > HEIGHT + 10);
+        CHECK(right ? q.x == width - w && q.x + q.w > width + 10 : q.x < -10 && q.x + q.w == w);
+    }
+    list.full_bars = false;
     write_config("config", NULL);
     wait_for_config();
     list.title_bar = 0;
