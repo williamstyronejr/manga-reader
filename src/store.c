@@ -184,6 +184,7 @@ static struct {
     } news;
     struct { // and for store_load_recent
         int question;
+        bool loading;
         bool answered;
         StoredRecents recent;
     } recent;
@@ -1133,6 +1134,7 @@ THREAD_FUNCTION(database)
             mutex_lock(&st.lock);
         } else if (job->kind == LOAD_RECENT && job->question == st.recent.question) {
             st.recent.recent = recent;
+            st.recent.loading = false;
             st.recent.answered = true;
             mutex_unlock(&st.lock);
             plat_wake();
@@ -1188,7 +1190,7 @@ static void discard_news(void) // with the lock held
 static void discard_recent(void) // with the lock held
 {
     store_free_recent(&st.recent.recent);
-    st.recent.answered = false;
+    st.recent.loading = st.recent.answered = false;
 }
 
 void store_stop(void)
@@ -1515,15 +1517,25 @@ void store_load_recent(void)
     mutex_lock(&st.lock);
     discard_recent();
     st.recent.question++;
+    st.recent.loading = true;
     if (job)
         job->question = st.recent.question;
     mutex_unlock(&st.lock);
     add_job(job);
     if (!job || !st.running) { // nobody else will answer
         mutex_lock(&st.lock);
+        st.recent.loading = false;
         st.recent.answered = true;
         mutex_unlock(&st.lock);
     }
+}
+
+bool store_is_loading_recent(void)
+{
+    mutex_lock(&st.lock);
+    bool loading = st.recent.loading;
+    mutex_unlock(&st.lock);
+    return loading;
 }
 
 bool store_take_recent(StoredRecents *recent)

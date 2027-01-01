@@ -459,6 +459,7 @@ static Library *settle(void)
             loading = loading || book->pages[k].state == PAGE_LOADING;
         for (int k = 0; k < book->chapter_count; k++)
             loading = loading || book->chapters[k].pages < 0;
+        loading = loading || store_is_loading_recent();
         // The next look for new chapters is not worth waiting for.
         bool soon = redraw_at && redraw_at < plat_now_ns() + 60000000000u;
         quiet = news || redraw || soon || loading ? 0 : quiet + 1;
@@ -2993,6 +2994,66 @@ static void test_recent(const char *root)
     app_stop();
 }
 
+// Is the cover of the first manga in the grid in the last frame, however faint?
+static bool grid_shows(void)
+{
+    const Image *cover = &library_update()->manga[0].cover;
+    bool found = false;
+    for (int i = 0; i < list.count; i++)
+        found = found || (list.quads[i].image == cover && list.quads[i].h > 150);
+    return found;
+}
+
+// A database that takes its time. The covers should not show before it is known whether there
+// is a row above them, but not wait forever either.
+static void test_late_recent(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/late", root);
+    for (int i = 1; i <= 3; i++) {
+        char page[10];
+        snprintf(page, sizeof page, "%d.bmp", i);
+        write_picture(inside(books, "One/Chapter 1"), page, GREEN);
+    }
+    app_start(books);
+    settle();
+    read_pages("One", 0, 2);
+    app_stop();
+
+    char *folder = fs_data_dir(), *path = fs_join(folder, "library.db");
+    for (int forever = 0; forever < 2; forever++) {
+        sqlite3 *db; // keeps others out
+        CHECK(sqlite3_open(path, &db) == SQLITE_OK);
+        CHECK(sqlite3_exec(db, "PRAGMA locking_mode = EXCLUSIVE; BEGIN IMMEDIATE; COMMIT", NULL,
+                           NULL, NULL) == SQLITE_OK);
+        library_view_reset();
+        app_start(books);
+        WAIT_FOR(library_update()->count == 1)
+        draw(); // asks for the cover
+        for (int i = 0; library_update()->manga[0].state != MANGA_LOADED; i++) {
+            CHECK(i < 20000);
+            SLEEP_MS(1);
+        }
+        for (int i = 0; i < 10; i++) { // less than it waits; each is 16 ms
+            draw();
+            CHECK(!grid_shows());
+        }
+        for (int i = 0; forever && i < 10; i++)
+            draw();
+        CHECK(store_is_loading_recent() && grid_shows() == forever);
+        sqlite3_close(db);
+        for (int i = 0; store_is_loading_recent(); i++) {
+            CHECK(i < 20000);
+            SLEEP_MS(1);
+        }
+        draw(); // both together
+        CHECK(grid_shows() && recent_update(library_update(), WIDTH) == 1);
+        app_stop();
+    }
+    free(path);
+    free(folder);
+}
+
 static void test_sidebar(const char *root)
 {
     char books[100];
@@ -5249,6 +5310,7 @@ int main(void)
     test_memory(root);
     test_quiet(root);
     test_recent(root);
+    test_late_recent(root);
     test_sidebar(root);
     test_tags(root);
     test_smooth_scrolling(root);

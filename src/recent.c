@@ -15,8 +15,12 @@
 #define LINE_2 (RECENT_HEIGHT - 16.0f) // the baseline of the heading for what is below
 #define PAD 10.0f
 
+#define PATIENCE 0.3f // seconds to wait for the first answer
+
 static struct {
     StoredRecents all;
+    bool answered;      // at least once for this library
+    uint64_t patience;  // until when to wait for that; 0: nobody does yet
     int serial; // of the library that these are for:
     int known[MAX_RECENT], known_count;       // items that are in the library
     int known_places[MAX_RECENT];             // and where
@@ -35,6 +39,8 @@ void recent_load(void)
 void recent_stop(void)
 {
     store_free_recent(&r.all);
+    r.answered = false;
+    r.patience = 0;
     r.serial = -1;
     r.known_count = r.count = 0;
 }
@@ -60,6 +66,7 @@ int recent_update(const Library *library, float width)
     if (is_new) {
         store_free_recent(&r.all);
         r.all = all;
+        r.answered = true;
     }
     if (is_new || r.serial != library->serial)
         look_up(library);
@@ -76,6 +83,18 @@ int recent_update(const Library *library, float width)
         r.places[r.count++] = r.known_places[i];
     }
     return r.count;
+}
+
+bool recent_is_unknown(void)
+{
+    if (r.answered)
+        return false;
+    if (!r.patience)
+        r.patience = ui_seconds_from_now(PATIENCE);
+    if (plat_now_ns() >= r.patience)
+        return false;
+    plat_redraw_at(r.patience);
+    return true;
 }
 
 int recent_places(const int **places)

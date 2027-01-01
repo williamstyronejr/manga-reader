@@ -320,7 +320,8 @@ static void draw(DrawList *list, float dt)
         if (card >= 0)
             app_read_on(recent_manga(card));
     }
-    for (int i = first_row * v->columns; i < last_row * v->columns && i < v->count; i++) {
+    bool wait = !v->has_tag && recent_is_unknown(); // covers load in the meantime
+    for (int i = first_row * v->columns; !wait && i < last_row * v->columns && i < v->count; i++) {
         float x = left + (float)(i % v->columns) * step_x;
         float y = top + (float)(i / v->columns) * step - offset;
         Manga *manga = manga_at(library, i);
@@ -338,7 +339,8 @@ static void draw(DrawList *list, float dt)
         }
         draw_card(list, manga, i, x, y, w, h, going, dt);
     }
-    ui_scroll_bar(list, &v->scroll, limit);
+    if (!wait)
+        ui_scroll_bar(list, &v->scroll, limit);
     draw_menu(list);
 
     // Load what is visible, then one screen ahead; keep two screens around.
@@ -353,7 +355,7 @@ static void draw(DrawList *list, float dt)
     library_want(v->only, first, ahead, first - 2 * screen < 0 ? 0 : first - 2 * screen,
                  last + 2 * screen > v->count ? v->count : last + 2 * screen);
 
-    v->drawn = true;
+    v->drawn = !wait;
 }
 
 static void select_card(int index)
