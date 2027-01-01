@@ -236,9 +236,15 @@ void ui_make_glass(Quad *quad, float opacity)
 
 void ui_panel(DrawList *list, float x, float y, float w, float h, float radius, float opacity)
 {
+    ui_panel_above(list, x, y, w, h, radius, 24, opacity);
+}
+
+void ui_panel_above(DrawList *list, float x, float y, float w, float h, float radius, float height,
+                    float opacity)
+{
     float line = fmaxf(floorf(list->scale), 1);
     if (!theme.glass) {
-        ui_shadow(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = radius}, 24, opacity);
+        ui_shadow(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = radius}, height, opacity);
         draw_quad(list, (Quad){.x = x - line, .y = y - line, .w = w + 2 * line, .h = h + 2 * line,
                                .radius = radius + line,
                                .color = ui_opacity(theme.panel_border, opacity)});
