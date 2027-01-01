@@ -310,6 +310,7 @@ CPU. `--cpu` forces that.
 | `src/text.c` | Letters, from the built-in font and those of the system |
 | `src/system_font.c` | Finds fonts of the system that have a letter |
 | `src/draw.h` | The list of shapes |
+| `src/last_frame.c` | Tells whether a frame would look like the last one, so that it need not be drawn |
 | `src/platform.h` | The only OS interface the app sees |
 | `src/platform_wayland.c` | Native Wayland window |
 | `src/wayland_text.c` | What the keys type, for that |
@@ -325,7 +326,9 @@ CPU. `--cpu` forces that.
 | `experiments/` | Prototypes, built with `-DMANGA_EXPERIMENTS=ON` |
 
 To move a system to Vulkan, Metal or Direct3D, add a renderer next to
-`render_gl.c` and use it from that system's window code. The app does not change.
+`render_gl.c` and use it from that system's window code. The app does not change. That code
+should also skip frames that change nothing, as `platform_wayland.c` does with
+`last_frame.c`; the window of GLFW draws them all.
 
 ## What is kept where
 

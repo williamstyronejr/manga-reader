@@ -3,6 +3,7 @@
 #ifndef DRAW_H
 #define DRAW_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 // A picture. Belongs to the app; all of this is for the main thread only.
@@ -15,6 +16,7 @@ typedef struct {
 void image_free(Image *image);
 // For renderers: the next texture that nobody uses any more, or 0.
 uint32_t image_next_dead_texture(void);
+bool image_has_dead_texture(void); // whether there is one
 
 // Letters drawn so far, packed into one square picture of 8-bit coverage.
 typedef struct {
@@ -67,6 +69,7 @@ typedef struct {
 } DrawList;
 
 void draw_quad(DrawList *list, Quad quad);
+bool draw_same_quad(const Quad *a, const Quad *b);
 // The size of the squares, in pixels, that what is behind glass is averaged over before the
 // blur. A power of two, so that it is a mipmap level.
 int draw_glass_cell(float scale);
