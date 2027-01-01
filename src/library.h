@@ -13,6 +13,9 @@
 
 typedef enum { MANGA_UNLOADED, MANGA_LOADING, MANGA_LOADED } MangaState;
 
+// A picture of the cover that is so small that only its colors are left.
+enum { GLOW_W = 4, GLOW_H = 6 };
+
 typedef struct {
     char *title;        // the name of its folder, which tells it from the others
     const char *chosen; // what the user wants to see instead, or NULL
@@ -23,6 +26,7 @@ typedef struct {
     int chapters;
     Image cover;      // empty if there is none
     uint64_t picture; // the file that the cover is from, see cover_id
+    uint32_t glow[GLOW_W * GLOW_H]; // the colors of that picture, as long as it is not 0
     float fade;   // for the view: 0 when a cover arrives, 1 once it is fully shown
     float grow;   // for the view: 1 while the pointer is on the card
 } Manga;

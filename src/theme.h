@@ -15,7 +15,7 @@ typedef struct {
     uint32_t background, text, accent;
     uint32_t text_normal, text_dim, text_faint, text_selected;
     uint32_t accent_hover, accent_text;
-    uint32_t card, card_hover, card_active, card_selected;
+    uint32_t surface, card, card_hover, card_active, card_selected;
     uint32_t sidebar, sidebar_hover, sidebar_selected;
     uint32_t panel, panel_border, panel_selected;
     uint32_t reader_background, shade, scroll_bar;
@@ -41,6 +41,8 @@ extern const int built_in_theme_count;
 
 // Rounds the corners of something as the theme wants it. `usual` is with the usual radius.
 float theme_radius(float usual);
+
+bool theme_is_light(void); // dark text on something bright
 
 // Goes from one color to the other, by so many thousandths. Below 0 it goes away from it.
 uint32_t theme_mix(uint32_t from, uint32_t to, int part);

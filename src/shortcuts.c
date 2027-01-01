@@ -1,5 +1,4 @@
 #include "shortcuts.h"
-#include "text.h"
 #include "ui.h"
 
 #include <math.h>
@@ -47,8 +46,8 @@ void shortcuts_draw(DrawList *list)
     float w = roundf(WIDTH * s), h = roundf(high * s);
     float x = roundf((width - w) / 2), y = roundf((height - h) / 2);
     draw_quad(list, (Quad){.w = width, .h = height, .color = theme.shade});
-    ui_panel(list, x, y, w, h, theme_radius(12 * s), 1);
-    text_draw(list, "Shortcuts", x + PAD * s, y + 38 * s, 18 * s, theme.text, 0);
+    ui_panel(list, x, y, w, h, theme_radius(16 * s), 1);
+    heading_draw(list, "Shortcuts", x + PAD * s, y + 38 * s, 18 * s, theme.text, 0);
 
     for (int i = 0; i < ROWS; i++) {
         float top = y + (TITLE + ROW * (float)i) * s, left = x + PAD * s;

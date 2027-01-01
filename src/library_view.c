@@ -7,7 +7,6 @@
 #include "settings.h"
 #include "settings_view.h"
 #include "tags.h"
-#include "text.h"
 #include "ui.h"
 
 #include <math.h>
@@ -15,10 +14,9 @@
 #include <string.h>
 
 // Logical units.
-#define MARGIN 28.0f
-#define HEADER 84.0f
+#define HEADER 88.0f
 #define TAG_HEADER 122.0f // with the way back above it
-#define CAPTION 46.0f
+#define CAPTION 48.0f
 
 typedef struct {
     Scroll scroll;
@@ -119,15 +117,15 @@ static float draw_buttons(DrawList *list, float right, float offset)
     float s = list->scale, gap = roundf(8 * s);
     const char *name = language_name(settings_get()->language);
     float w = ui_menu_button_width("Language", name, s);
-    v->language = (Quad){.x = roundf(right - w), .y = roundf(26 * s) - offset, .w = w,
+    v->language = (Quad){.x = roundf(right - w), .y = roundf(28 * s) - offset, .w = w,
                         .h = roundf(MENU_BUTTON * s)};
     if (ui_menu_button(list, "Language", name, v->language.x, v->language.y))
         open_language_menu();
     const char *add = "Add from copied link";
-    float add_x = v->language.x - gap - ui_button_width(add, s);
+    float add_x = v->language.x - gap - ui_button_width(ICON_LINK, add, s);
     if (add_x < 200 * s)
         return right - v->language.x; // Ctrl+V does the same
-    if (ui_button(list, add, add_x, v->language.y))
+    if (ui_button(list, ICON_LINK, add, add_x, v->language.y))
         app_paste(false);
     return right - add_x;
 }
@@ -150,6 +148,8 @@ static void draw_message(DrawList *list, const Library *library)
     char where[1200];
     if (library->state == LIBRARY_SCANNING)
         return; // almost always over before anyone could read a message
+    float icon = roundf(40 * s);
+    icon_draw(list, ICON_LIBRARY, ((float)list->width - icon) / 2, y - 96 * s, icon, theme.text_faint);
     ui_centered(list, library->state == LIBRARY_MISSING ? "No library folder yet"
                                                         : "Your library is empty",
                 y - 22 * s, 22 * s, theme.text);
@@ -163,15 +163,24 @@ static void draw_message(DrawList *list, const Library *library)
 // With a tag, above its name. Returns whether it was clicked.
 static bool draw_way_back(DrawList *list, float offset)
 {
-    float s = list->scale, x = (MARGIN - 10) * s, y = 22 * s - offset, h = 34 * s;
-    const char *text = "\xE2\x86\x90  Tags";
-    float w = text_width(text, 14 * s) + 20 * s;
-    bool hover = ui_hover(x, y, w, h);
-    if (hover)
-        draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(8 * s), .color = theme.card});
-    text_draw(list, text, x + 10 * s, ui_baseline(y, h, 14 * s), 14 * s,
-              hover ? theme.text : theme.text_normal, 0);
-    return ui_clicked(x, y, w, h);
+    float s = list->scale;
+    return ui_back(list, "Tags", MARGIN * s, BACK_TOP * s - offset, 200 * s);
+}
+
+// How many chapters are new, on top of the cover.
+static void draw_news(DrawList *list, int count, Quad card)
+{
+    float s = list->scale, size = 12 * s, edge = roundf(8 * s);
+    char text[24];
+    snprintf(text, sizeof text, "%d new", count);
+    float w = roundf(heading_width(text, size) + 16 * s), h = roundf(22 * s);
+    if (!count || w + 2 * edge > card.w)
+        return;
+    Quad badge = {.x = card.x + card.w - w - edge, .y = card.y + edge, .w = w, .h = h,
+                  .radius = h / 2, .color = theme.accent};
+    draw_quad(list, badge);
+    heading_draw(list, text, badge.x + 8 * s, ui_baseline(badge.y, h, size), size,
+                 theme.accent_text, 0);
 }
 
 static void draw_card(DrawList *list, Manga *manga, int index, float x, float y, float w, float h,
@@ -185,33 +194,24 @@ static void draw_card(DrawList *list, Manga *manga, int index, float x, float y,
         manga->fade = v->drawn ? ui_approach(manga->fade, 1, 10, dt, 0.01f) : 1;
 
     float g = roundf(manga->grow * 4 * s);
-    Quad card = {.x = x - g, .y = y - g, .w = w + 2 * g, .h = h + 2 * g, .radius = theme_radius(8 * s),
+    Quad card = {.x = x - g, .y = y - g, .w = w + 2 * g, .h = h + 2 * g, .radius = theme_radius(10 * s),
                  .color = theme.card};
-    if (selected) {
-        float ring = roundf(3 * s);
-        draw_quad(list, (Quad){.x = card.x - ring, .y = card.y - ring, .w = card.w + 2 * ring,
-                               .h = card.h + 2 * ring, .radius = card.radius + ring,
-                               .color = theme.accent});
-    }
+    if (manga->grow > 0)
+        ui_shadow(list, card, 20, manga->grow);
+    if (selected)
+        ui_ring(list, card);
     ui_cover(list, card, &manga->cover, manga->fade,
              manga->known ? manga_name(manga) : NULL);
+    if (!going)
+        draw_news(list, news_count(manga->title), card);
 
-    text_draw(list, manga_name(manga), x, y + h + 22 * s, 14 * s,
-              hover || selected ? theme.text : theme.text_normal, w);
-    if (going) {
-        text_draw(list, "Deleting", x, y + h + 39 * s, 12 * s, theme.text_dim, w);
-    } else if (manga->known) {
-        char chapters[32];
-        snprintf(chapters, sizeof chapters, manga->chapters == 1 ? "%d chapter" : "%d chapters",
+    text_draw(list, manga_name(manga), x, y + h + 24 * s, 14 * s, theme.text, w);
+    char about[32] = "Deleting";
+    if (!going)
+        snprintf(about, sizeof about, manga->chapters == 1 ? "%d chapter" : "%d chapters",
                  manga->chapters);
-        text_draw(list, chapters, x, y + h + 39 * s, 12 * s, theme.text_dim, w);
-        int news = news_count(manga->title);
-        float before = text_width(chapters, 12 * s) + 8 * s;
-        if (news && before < w) {
-            snprintf(chapters, sizeof chapters, "%d new", news);
-            text_draw(list, chapters, x + before, y + h + 39 * s, 12 * s, theme.accent, w - before);
-        }
-    }
+    if (going || manga->known)
+        text_draw(list, about, x, y + h + 42 * s, 12 * s, theme.text_dim, w);
 }
 
 static void draw(DrawList *list, float dt)
@@ -269,7 +269,8 @@ static void draw(DrawList *list, float dt)
     snprintf(count, sizeof count, "%d manga", v->count);
     const char *title = v->has_tag ? v->tag : "Library";
     float right = left + step_x * (float)v->columns - roundf(theme.cover_gap * s);
-    float title_w = text_width(title, 28 * s), title_y = (header - 32) * s - offset;
+    float title_w = heading_width(title, TITLE_SIZE * s);
+    float title_y = (TITLE_LINE + header - HEADER) * s - offset;
     if (v->has_tag) {
         if (draw_way_back(list, offset)) {
             app_show_tags();
@@ -281,7 +282,7 @@ static void draw(DrawList *list, float dt)
     }
     float count_x = left + title_w + 14 * s;
     if (left + title_w <= right)
-        text_draw(list, title, left, title_y, 28 * s, theme.text, title_w + 1);
+        heading_draw(list, title, left, title_y, TITLE_SIZE * s, theme.text, title_w + 1);
     if (count_x + text_width(count, 14 * s) < right)
         text_draw(list, count, count_x, title_y, 14 * s, theme.text_dim, 0);
 

@@ -138,15 +138,18 @@ static float width_of(const TextBox *box, int from, int to, float size)
     return text_width(part, size);
 }
 
-void textbox_draw(DrawList *list, TextBox *box, const char *hint, float x, float y, float w,
-                  float h)
+void textbox_draw(DrawList *list, TextBox *box, Icon icon, const char *hint, float x, float y,
+                  float w, float h)
 {
-    float s = list->scale, size = 16 * s, pad = roundf(14 * s), room = w - 2 * pad;
-    float edge = fmaxf(roundf(s), 1), left = x + pad, baseline = ui_baseline(y, h, size);
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(10 * s),
-                           .color = box->idle ? theme.text_faint : theme.accent});
+    float s = list->scale, size = 16 * s, pad = roundf(14 * s);
+    float before_text = icon ? roundf(28 * s) : 0, room = w - 2 * pad - before_text;
+    float edge = fmaxf(roundf(s), 1), left = x + pad + before_text, baseline = ui_baseline(y, h, size);
+    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(11 * s),
+                           .color = box->idle ? theme.card_hover : theme.accent});
     draw_quad(list, (Quad){.x = x + edge, .y = y + edge, .w = w - 2 * edge, .h = h - 2 * edge,
-                           .radius = theme_radius(10 * s) - edge, .color = theme.card});
+                           .radius = theme_radius(11 * s) - edge, .color = theme.card});
+
+    icon_draw(list, icon, x + pad - s, y + (h - roundf(18 * s)) / 2, roundf(18 * s), theme.text_dim);
 
     // The part of a long text that is visible follows the cursor.
     int end = (int)strlen(box->text);

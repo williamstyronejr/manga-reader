@@ -6,22 +6,23 @@
 #include "library.h"
 #include "remove.h"
 #include "settings.h"
-#include "text.h"
 #include "ui.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Logical units.
-#define MARGIN 28.0f
-#define TOP 72.0f
-#define ROW 44.0f
+#define TOP 76.0f
+#define ROW 46.0f
 #define WIDE 640.0f // from here on, the cover gets a column of its own
 #define MAX_LIST 900.0f
-#define OTHER_NAMES 22.0f // the line with these, if there are any
+#define OTHER_NAMES 24.0f // the line with these, if there are any
 #define STATE 134.0f // room for draw_state...
 #define DELETE_WIDTH 30.0f // ...and the button next to it
+#define LIST_TITLE 46.0f // above the chapters
+#define GLOW 460.0f // how far down the colors of the cover reach
 #define ROOMY 400.0f // rows narrower than this do not have that button
 
 enum { MAX_ITEMS = 100 }; // in a menu
@@ -169,7 +170,7 @@ static bool draw_continue(DrawList *list, const Book *book, float x, float y, fl
     v.next = book->listed ? book_next(book, &started) : -1;
     if (!book->listed || book->chapter_count == 0)
         return false;
-    float s = list->scale, h = roundf(40 * s);
+    float s = list->scale, h = roundf(42 * s);
     x = roundf(x * s);
     y = roundf(y * s);
     w = roundf(w * s);
@@ -189,29 +190,92 @@ static bool draw_continue(DrawList *list, const Book *book, float x, float y, fl
         text = started ? "Download next" : "Download first";
         started = true; // to show which
     }
-    bool hover = ui_hover(x, y, w, h);
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(9 * s),
-                           .color = hover ? theme.accent_hover : theme.accent});
-    text_draw(list, text, x + (w - text_width(text, 15 * s)) / 2, ui_baseline(y, h, 15 * s),
-              15 * s, theme.accent_text, 0);
+    bool clicked = ui_main_button(list, chapter->path ? ICON_PLAY : ICON_DOWNLOAD, text,
+                                  (Quad){.x = x, .y = y, .w = w, .h = h});
     if (started)
-        text_draw(list, chapter->title, x, y + h + 22 * s, 13 * s, theme.text_dim, w);
-    return ui_clicked(x, y, w, h);
+        text_draw(list, chapter->title, x, y + h + 22 * s, 13 * s, theme.text_normal, w);
+    return clicked;
 }
 
-// A small trash can around this point.
-static void draw_can(DrawList *list, float x, float y, uint32_t color)
+// ---------------------------------------------------------------- Glow
+
+// The colors of the cover, as if it shone on the background. So small that it takes no time
+// to make, because whoever draws it makes it larger and smooth.
+enum { LIGHT_W = 96, LIGHT_H = 64 };
+static struct {
+    Image image;
+    uint32_t colors[GLOW_W * GLOW_H], background; // that it is made of
+} light;
+
+static float smooth(float x)
 {
-    float s = list->scale, line = fmaxf(roundf(1.5f * s), 1);
-    x = roundf(x);
-    y = roundf(y);
-    float half = roundf(6 * s), top = y - roundf(5 * s);
-    draw_quad(list, (Quad){.x = x - roundf(2 * s), .y = top - line, .w = 2 * roundf(2 * s),
-                           .h = line, .color = color});
-    draw_quad(list, (Quad){.x = x - half, .y = top, .w = 2 * half, .h = line, .color = color});
-    float in = half - roundf(1 * s), body = top + 2 * line;
-    draw_quad(list, (Quad){.x = x - in, .y = body, .w = 2 * in, .h = roundf(9 * s),
-                           .radius = 2 * s, .color = color});
+    return x * x * (3 - 2 * x);
+}
+
+// One of the three parts of the color at this place, from 0 to 1 in both directions.
+static float light_at(const uint32_t *colors, float x, float y, int shift)
+{
+    x *= GLOW_W - 1;
+    y *= GLOW_H - 1;
+    int left = (int)fminf(x, GLOW_W - 2), top = (int)fminf(y, GLOW_H - 2);
+    float right = smooth(x - (float)left), down = smooth(y - (float)top), sum = 0;
+    for (int i = 0; i < 4; i++) {
+        uint32_t color = colors[(top + i / 2) * GLOW_W + left + i % 2];
+        sum += (float)(color >> shift & 255) * (i % 2 ? right : 1 - right) * (i / 2 ? down : 1 - down);
+    }
+    return sum;
+}
+
+static void make_light(const uint32_t *colors)
+{
+    float middle[3] = {0}; // small things of another color must not become stains
+    for (int i = 0; i < GLOW_W * GLOW_H * 3; i++)
+        middle[i % 3] += (float)(colors[i / 3] >> (16 - 8 * (i % 3)) & 255) / (GLOW_W * GLOW_H);
+    image_free(&light.image);
+    light.image = (Image){0};
+    memcpy(light.colors, colors, sizeof light.colors);
+    light.background = theme.background;
+    uint32_t *pixels = malloc(LIGHT_W * LIGHT_H * sizeof *pixels);
+    if (!pixels)
+        return;
+    bool bright = theme_is_light();
+    for (int i = 0; i < LIGHT_W * LIGHT_H; i++) {
+        float x = (float)(i % LIGHT_W) / (LIGHT_W - 1), y = (float)(i / LIGHT_W) / (LIGHT_H - 1);
+        float part[3], gray = 0;
+        for (int k = 0; k < 3; k++)
+            gray += (part[k] = 0.4f * light_at(colors, x, y, 16 - 8 * k) + 0.6f * middle[k]) / 3;
+        // Text has to stay readable on top of it, whatever the cover looks like.
+        float limited = bright ? fmaxf(gray, 150) : fminf(gray, 120);
+        float strength = (bright ? 0.4f : 0.5f) * smooth(1 - y);
+        uint32_t color = 0;
+        for (int k = 0; k < 3; k++) {
+            float c = fmaxf(0, fminf(limited + (part[k] - gray) * 1.3f, 255));
+            float below = (float)(theme.background >> (16 - 8 * k) & 255);
+            color = color << 8 | (uint32_t)(below + (c - below) * strength + 0.5f);
+        }
+        pixels[i] = color;
+    }
+    light.image = (Image){.width = LIGHT_W, .height = LIGHT_H, .pixels = pixels};
+}
+
+static void draw_light(DrawList *list, const char *title, float up)
+{
+    const Manga *manga = library_find(title);
+    uint32_t any = 0;
+    for (int i = 0; manga && i < GLOW_W * GLOW_H; i++)
+        any |= manga->glow[i];
+    if (!any || v.fade <= 0)
+        return;
+    if (memcmp(light.colors, manga->glow, sizeof light.colors) != 0 ||
+        light.background != theme.background)
+        make_light(manga->glow);
+    if (light.image.width)
+        // Also below the sidebar, which may be made of glass.
+        draw_quad(list, (Quad){.x = -300 * list->scale, .y = -up,
+                               .w = (float)list->width + 600 * list->scale,
+                               .h = roundf(GLOW * list->scale),
+                               .color = ui_opacity(0, v.fade), .kind = QUAD_IMAGE,
+                               .image = &light.image});
 }
 
 // The right end of a row: how far the user is, or while the pointer is there, buttons to
@@ -224,6 +288,8 @@ static float draw_state(DrawList *list, const Book *book, int index, DownloadInf
     float s = list->scale, size = 13 * s;
     char text[48] = "";
     uint32_t color = theme.text_dim;
+    Icon icon = ICON_NONE;
+    float part = 0; // of the pages
     bool loading = info.state == DOWNLOAD_WAITING || info.state == DOWNLOAD_RUNNING;
     bool failed = info.state == DOWNLOAD_FAILED;
     bool going = remove_is_going(book->title, chapter->name);
@@ -234,17 +300,21 @@ static float draw_state(DrawList *list, const Book *book, int index, DownloadInf
         color = theme.error;
     } else if (info.total > 0) {
         snprintf(text, sizeof text, "Page %d of %d", info.done, info.total);
+        part = (float)info.done / (float)info.total;
         color = theme.accent;
     } else if (loading) {
         snprintf(text, sizeof text, info.state == DOWNLOAD_RUNNING ? "Starting" : "Waiting");
         color = theme.accent;
     } else if ((progress->page > 0 || progress->place > 0) && chapter->pages > 0) {
         snprintf(text, sizeof text, "Page %d of %d", progress->page + 1, chapter->pages);
+        part = (float)(progress->page + 1) / (float)chapter->pages;
         color = theme.accent;
     } else if (progress->read) {
         snprintf(text, sizeof text, "Read");
+        icon = ICON_CHECK;
     } else if (!chapter->path) {
-        snprintf(text, sizeof text, "Not downloaded");
+        snprintf(text, sizeof text, "Download");
+        icon = ICON_DOWNLOAD;
     } else if (chapter->pages >= 0) {
         snprintf(text, sizeof text, chapter->pages == 1 ? "%d page" : "%d pages", chapter->pages);
     }
@@ -276,14 +346,27 @@ static float draw_state(DrawList *list, const Book *book, int index, DownloadInf
         if (hover)
             draw_quad(list, (Quad){.x = x, .y = y + 6 * s, .w = can, .h = h - 12 * s,
                                    .radius = theme_radius(6 * s), .color = theme.card_hover});
-        draw_can(list, x + can / 2, y + h / 2, hover ? theme.text : theme.text_dim);
+        float can_size = roundf(16 * s);
+        icon_draw(list, ICON_DELETE, x + (can - can_size) / 2, y + (h - can_size) / 2, can_size,
+                  hover ? theme.text : theme.text_dim);
         if (ui_clicked(x, y, can, h))
             open_chapter_menu(book, MENU_DELETE_CHAPTER, index, x, y + 6 * s, can, h - 12 * s);
         return w + can;
     }
-    float w = text_width(text, size);
-    text_draw(list, text, right - 12 * s - w, ui_baseline(y, h, size), size, color, 0);
-    return w + 12 * s;
+    float w = text_width(text, size), x = right - 12 * s - w, icon_size = roundf(15 * s);
+    text_draw(list, text, x, ui_baseline(y, h - (part > 0 ? 7 * s : 0), size), size, color, 0);
+    if (part > 0) {
+        Quad bar = {.x = roundf(x), .y = roundf(y + h / 2 + 8 * s), .w = roundf(w), .h = roundf(3 * s),
+                    .radius = 1.5f * s, .color = ui_card(true)};
+        draw_quad(list, bar);
+        bar.w = roundf(fmaxf(bar.w * fminf(part, 1), bar.h));
+        bar.color = theme.accent;
+        draw_quad(list, bar);
+    }
+    if (!icon)
+        return w + 12 * s;
+    icon_draw(list, icon, x - icon_size - 6 * s, y + (h - icon_size) / 2, icon_size, color);
+    return w + icon_size + 18 * s;
 }
 
 // The site that a chapter is from. Where there is a choice, a button to change it.
@@ -322,21 +405,21 @@ static bool draw_offer(DrawList *list, const Book *book, int index, float right,
 static float draw_tags(DrawList *list, const Book *book, float left, float y, float room,
                        const char **clicked)
 {
-    float s = list->scale, h = roundf(24 * s), gap = roundf(6 * s), size = 12 * s;
-    float x = left, bottom = 0, more = text_width("+99", size) + 18 * s;
+    float s = list->scale, h = roundf(26 * s), gap = roundf(6 * s), size = 12 * s;
+    float x = left, bottom = 0, more = text_width("+99", size) + 22 * s;
     int row = 0;
     for (int i = 0; i < book->stored.tag_count; i++) {
         const char *tag = book->stored.tags[i];
         bool is_rest = false;
         char rest[16];
-        float w = roundf(fminf(text_width(tag, size) + 18 * s, room));
+        float w = roundf(fminf(text_width(tag, size) + 22 * s, room));
         bool last = i == book->stored.tag_count - 1;
         if (x > left && x + w + (row && !last && !v.all_tags ? gap + more : 0) > left + room) {
             if (row && !v.all_tags) {
                 is_rest = true;
                 snprintf(rest, sizeof rest, "+%d", book->stored.tag_count - i);
                 tag = rest;
-                w = roundf(text_width(tag, size) + 18 * s);
+                w = roundf(text_width(tag, size) + 22 * s);
                 i = book->stored.tag_count;
             } else {
                 row++;
@@ -346,9 +429,9 @@ static float draw_tags(DrawList *list, const Book *book, float left, float y, fl
         }
         bool hover = ui_hover(x, y, w, h);
         draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = h / 2,
-                               .color = hover ? theme.card_hover : theme.card});
-        text_draw(list, tag, x + 9 * s, ui_baseline(y, h, size), size,
-                  hover ? theme.text : theme.text_normal, w - 17 * s);
+                               .color = ui_card(hover)});
+        text_draw(list, tag, x + 11 * s, ui_baseline(y, h, size), size,
+                  hover ? theme.text : theme.text_normal, w - 21 * s);
         if (ui_clicked(x, y, w, h) && is_rest) {
             v.all_tags = true;
             plat_request_redraw();
@@ -398,8 +481,7 @@ static void open_title_menu(void)
 static void draw_other_names(DrawList *list, const Book *book, const char *name, float x, float y,
                              float room)
 {
-    static const char arrow[] = "\xE2\x8C\x84";
-    float s = list->scale, size = 14 * s, arrow_w = text_width(arrow, size) + 8 * s;
+    float s = list->scale, size = 14 * s, arrow = roundf(15 * s), arrow_w = arrow + 6 * s;
     char text[1000] = "Other titles";
     size_t used = 0;
     // The name of the folder comes last.
@@ -418,14 +500,14 @@ static void draw_other_names(DrawList *list, const Book *book, const char *name,
     }
     float w = fminf(text_width(text, size), fmaxf(room - arrow_w, 1)) + arrow_w;
     Quad box = {.x = x - 8 * s, .y = y - 17 * s, .w = w + 16 * s, .h = 24 * s, .radius = theme_radius(6 * s),
-                .color = theme.card};
+                .color = ui_card(false)};
     v.buttons[MENU_TITLE] = box;
     bool hover = ui_hover(box.x, box.y, box.w, box.h);
     if (hover)
         draw_quad(list, box);
-    uint32_t color = hover ? theme.text : theme.text_dim;
+    uint32_t color = hover ? theme.text : theme.text_normal;
     text_draw(list, text, x, y, size, color, w - arrow_w + 1);
-    text_draw(list, arrow, x + w - arrow_w + 8 * s, y, size, color, 0);
+    icon_draw(list, ICON_OPEN, x + w - arrow, y - 12 * s, arrow, color);
     if (ui_clicked(box.x, box.y, box.w, box.h))
         open_title_menu();
 }
@@ -456,9 +538,10 @@ static float draw_buttons(DrawList *list, const Book *book, float left, float y,
     const char *text = only_here ? "Find more chapters"
                        : busy    ? "Stop downloading"
                        : missing ? "Download all" : NULL;
+    Icon icon = only_here ? ICON_SEARCH : busy ? ICON_CLOSE : ICON_DOWNLOAD;
     if (text) {
-        Quad box = place(&next, ui_button_width(text, s));
-        bool clicked = ui_button(list, text, box.x, box.y);
+        Quad box = place(&next, ui_button_width(icon, text, s));
+        bool clicked = ui_button(list, icon, text, box.x, box.y);
         if (clicked && only_here) {
             app_show_search(library_name(book->title), true);
             return 0;
@@ -471,33 +554,39 @@ static float draw_buttons(DrawList *list, const Book *book, float left, float y,
             plat_request_redraw();
         }
     }
-    Quad box = v.buttons[MENU_DELETE] = place(&next, ui_button_width("Delete", s));
-    if (ui_button(list, "Delete", box.x, box.y)) {
+    Quad box = v.buttons[MENU_DELETE] = place(&next, ui_button_width(ICON_DELETE, "Delete", s));
+    if (ui_button(list, ICON_DELETE, "Delete", box.x, box.y)) {
         v.menu = MENU_DELETE;
         ui_menu_open(box.x, box.y, box.w, box.h);
     }
     return next.y - y + box.h + 2 * roundf(8 * s);
 }
 
-// By what the chapters are sorted, with an arrow for the order. A click turns it around.
-// Ends at `right`; returns the width. In physical pixels; `y` is the baseline.
-static float draw_order(DrawList *list, const Book *book, float right, float y)
+// Above the chapters: by what they are sorted, with an arrow for the
+// order. A click on that turns it around. In physical pixels.
+static void draw_list_title(DrawList *list, const Book *book, float x, float y, float right)
 {
-    if (!book->listed || book->chapter_count < 2)
-        return 0;
-    float s = list->scale, size = 14 * s;
-    const char *text = settings_get()->last_first ? "Number \xE2\x86\x93"
-                                                  : "Number \xE2\x86\x91";
-    float w = roundf(text_width(text, size)), pad = 8 * s;
-    Quad box = {.x = roundf(right - w) - pad, .y = y - 17 * s, .w = w + 2 * pad, .h = 24 * s,
-                .radius = theme_radius(6 * s), .color = theme.card};
+    if (!book->listed || book->chapter_count == 0)
+        return;
+    float s = list->scale, size = 13 * s, baseline = y + 26 * s;
+    heading_draw(list, "Chapters", x, baseline, 18 * s, theme.text, 0);
+    if (book->chapter_count < 2)
+        return;
+    const char *text = "Number";
+    float w = text_width(text, size), icon = roundf(14 * s), pad = 9 * s;
+    Quad box = {.w = w + icon + 4 * s + 2 * pad, .h = roundf(28 * s), .radius = theme_radius(7 * s),
+                .color = ui_card(false)};
+    box.x = roundf(right - box.w + pad);
+    box.y = roundf(baseline - 19 * s);
     bool hover = ui_hover(box.x, box.y, box.w, box.h);
     if (hover)
         draw_quad(list, box);
-    text_draw(list, text, box.x + pad, y, size, hover ? theme.text : theme.text_normal, 0);
+    uint32_t color = hover ? theme.text : theme.text_normal;
+    text_draw(list, text, box.x + pad, ui_baseline(box.y, box.h, size), size, color, 0);
+    icon_draw(list, settings_get()->last_first ? ICON_DOWN : ICON_UP, box.x + pad + w + 4 * s,
+              box.y + (box.h - icon) / 2, icon, color);
     if (ui_clicked(box.x, box.y, box.w, box.h))
         turn_order();
-    return box.w + pad;
 }
 
 static const char *title_language(const char *code)
@@ -668,7 +757,7 @@ static void describe(const Book *book, char *text, size_t size)
         snprintf(text + used, size - (size_t)used, "  \xC2\xB7  %d read", read);
 }
 
-void detail_view_draw(DrawList *list, float dt)
+static void draw(DrawList *list, float dt)
 {
     list->background = theme.background;
     Book *book = book_update();
@@ -706,30 +795,23 @@ void detail_view_draw(DrawList *list, float dt)
 
     // In a wide window only the right column moves.
     float still = wide ? 0 : offset;
-    float back_x = (MARGIN - 10) * s, back_y = 22 * s - still, back_h = 34 * s;
-    char back_text[300];
-    snprintf(back_text, sizeof back_text, "\xE2\x86\x90  %s", app_manga_is_from());
-    float back_w = fminf(text_width(back_text, 14 * s), 240 * s) + 20 * s; // tags can be long
-    bool back = ui_hover(back_x, back_y, back_w, back_h);
-    if (back)
-        draw_quad(list, (Quad){.x = back_x, .y = back_y, .w = back_w, .h = back_h,
-                               .radius = theme_radius(8 * s), .color = theme.card});
-    text_draw(list, back_text, back_x + 10 * s, ui_baseline(back_y, back_h, 14 * s),
-              14 * s, back ? theme.text : theme.text_normal, back_w - 19 * s);
-    if (ui_clicked(back_x, back_y, back_w, back_h)) {
+    draw_light(list, book->title, still);
+    if (ui_back(list, app_manga_is_from(), MARGIN * s, BACK_TOP * s - still, 260 * s)) { // tags can be long
         app_leave_manga();
         return;
     }
 
+    Quad frame = {.x = roundf(MARGIN * s), .y = roundf(TOP * s) - still, .w = roundf(cover_w * s),
+                  .h = roundf(cover_h * s), .radius = theme_radius(12 * s)};
+    ui_shadow(list, frame, 28, 1);
     ui_cover(list, (Quad){.x = roundf(MARGIN * s), .y = roundf(TOP * s) - still,
-                          .w = roundf(cover_w * s), .h = roundf(cover_h * s), .radius = theme_radius(10 * s),
-                          .color = theme.card},
+                          .w = roundf(cover_w * s), .h = roundf(cover_h * s), .radius = frame.radius, .color = theme.card},
              cover, v.fade, name);
 
     float names = has_other_names(book, name) ? OTHER_NAMES : 0;
     // Below the cover, or in a narrow window, next to it.
-    bool go = wide ? draw_continue(list, book, MARGIN, TOP + cover_h + 18, cover_w)
-                   : draw_continue(list, book, text_left, TOP + 72 + names - offset / s,
+    bool go = wide ? draw_continue(list, book, MARGIN, TOP + cover_h + 20, cover_w)
+                   : draw_continue(list, book, text_left, TOP + 74 + names - offset / s,
                                    fminf(width - text_left - MARGIN, 220));
     if (go) {
         app_show_chapter(v.next);
@@ -739,16 +821,13 @@ void detail_view_draw(DrawList *list, float dt)
     char about[128];
     describe(book, about, sizeof about);
     float room = (width - text_left - MARGIN) * s, x = roundf(text_left * s);
-    text_draw(list, name, x, (TOP + 26) * s - offset, 28 * s, theme.text, room);
+    heading_draw(list, name, x, (TOP + 28) * s - offset, (wide ? 34 : 26) * s, theme.text, room);
     if (names > 0)
-        draw_other_names(list, book, name, x, (TOP + 51) * s - offset, room);
-    float about_y = (TOP + 54 + names) * s - offset;
-    // Above the right end of the list.
-    float order_w = draw_order(list, book, fminf(x + room, (list_left + list_width) * s), about_y);
-    text_draw(list, about, x, about_y, 14 * s, theme.text_dim, fmaxf(room - order_w, 1));
+        draw_other_names(list, book, name, x, (TOP + 54) * s - offset, room);
+    text_draw(list, about, x, (TOP + 56 + names) * s - offset, 14 * s, theme.text_normal, room);
 
     float head_x = roundf(list_left * s), head_w = list_width * s;
-    float head = roundf((wide ? TOP + 72 + names : TOP + cover_h + 18) * s);
+    float head = roundf((wide ? TOP + 74 + names : TOP + cover_h + 24) * s);
     const char *tag = NULL;
     head += draw_tags(list, book, head_x, head - offset, head_w, &tag);
     if (tag) {
@@ -756,7 +835,8 @@ void detail_view_draw(DrawList *list, float dt)
         return;
     }
     head += draw_buttons(list, book, head_x, head - offset, head_w);
-    list_top = head / s + (wide ? 12 : 2);
+    draw_list_title(list, book, head_x, head + 4 * s - offset, head_x + head_w);
+    list_top = head / s + LIST_TITLE;
     if (list_top != v.list_top)
         plat_request_redraw(); // to scroll by the right amount
     v.list_top = list_top;
@@ -784,10 +864,12 @@ void detail_view_draw(DrawList *list, float dt)
         bool hover = ui_hover(left, y, row_w, row), selected = i == v.selected;
         if (hover || selected)
             draw_quad(list, (Quad){.x = left, .y = y + s, .w = row_w, .h = row - 2 * s,
-                                   .radius = theme_radius(8 * s), .color = theme.card});
+                                   .radius = theme_radius(9 * s), .color = ui_card(false)});
         if (selected)
             draw_quad(list, (Quad){.x = left, .y = y + 11 * s, .w = 3 * s, .h = row - 22 * s,
                                    .radius = 1.5f * s, .color = theme.accent});
+        if (k && !hover && !selected)
+            ui_line(list, left + 12 * s, y, row_w - 24 * s);
         // A finger must not hit buttons that were not there before it.
         bool buttons = hover && (!ui.tapped || i + 1 == pointed);
         if (buttons)
@@ -825,6 +907,13 @@ void detail_view_draw(DrawList *list, float dt)
     }
     ui_scroll_bar(list, &v.scroll, limit);
     draw_menu(list, book);
+}
+
+void detail_view_draw(DrawList *list, float dt)
+{
+    ui.on_light = true;
+    draw(list, dt);
+    ui.on_light = false;
 }
 
 static void select_row(int row)

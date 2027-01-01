@@ -5,7 +5,6 @@
 #include "language.h"
 #include "library.h"
 #include "settings.h"
-#include "text.h"
 #include "textbox.h"
 #include "ui.h"
 
@@ -15,8 +14,9 @@
 #include <string.h>
 
 // Logical units.
-#define MARGIN 28.0f
-#define COLUMN 820.0f // the widest that everything gets
+#define COLUMN 860.0f // the widest that everything gets
+#define INSIDE 20.0f  // from the edge of a card to what is on it
+#define ABOVE 7.0f    // and above a row
 
 // What the arrow keys go through.
 typedef enum {
@@ -79,7 +79,7 @@ static void select_row(Row row)
 // click or key.
 static bool draw_row(DrawList *list, Row row, float x, float y, float w, float h)
 {
-    float s = list->scale, more = 14 * s;
+    float s = list->scale, more = 12 * s;
     bool hover = ui_hover(x - more, y, w + 2 * more, h), clicked = hover && ui.clicked;
     if (clicked)
         select_row(row);
@@ -93,15 +93,13 @@ static bool draw_row(DrawList *list, Row row, float x, float y, float w, float h
         plat_request_redraw();
     }
     bool selected = v.selected == row;
-    if (selected)
+    if (selected || hover)
         draw_quad(list, (Quad){.x = x - more, .y = y, .w = w + 2 * more, .h = h,
-                               .radius = theme_radius(10 * s), .color = theme.accent});
-    if (selected || hover) {
-        float edge = selected ? fmaxf(roundf(s), 1) : 0;
-        draw_quad(list, (Quad){.x = x - more + edge, .y = y + edge, .w = w + 2 * (more - edge),
-                               .h = h - 2 * edge, .radius = theme_radius(10 * s) - edge,
-                               .color = hover ? theme.card : theme.background});
-    }
+                               .radius = theme_radius(9 * s),
+                               .color = ui_opacity(theme.text, hover ? 0.07f : 0.05f)});
+    if (selected)
+        draw_quad(list, (Quad){.x = x - more, .y = y + 14 * s, .w = 3 * s, .h = h - 28 * s,
+                               .radius = 1.5f * s, .color = theme.accent});
     bool enter = selected && v.enter;
     v.enter = v.enter && !enter;
     return clicked || enter;
@@ -115,52 +113,89 @@ static bool draw_switch(DrawList *list, Row row, const char *title, const char *
     float s = list->scale, room = fmaxf(w - 64 * s, 1), top = roundf((*y - v.scroll.position) * s);
     int lines = ui_lines(NULL, about, s, 0, 0, room, 0, 9);
     int warning_lines = ui_lines(NULL, warning, s, 0, 0, room, 0, 9);
-    float h = 46 + LINE * (float)(lines + warning_lines);
+    float h = 42 + LINE * (float)(lines + warning_lines);
     bool chosen = draw_row(list, row, x, top, w, roundf(h * s));
     *y += h;
-    text_draw(list, title, x, top + 26 * s, 16 * s, theme.text, room);
-    ui_lines(list, about, s, x, top + 48 * s, room, theme.text_dim, 9);
-    ui_lines(list, warning, s, x, top + (48 + LINE * (float)lines) * s, room, theme.warning, 9);
-    float knob = roundf(16 * s), edge = roundf(3 * s);
-    float track_w = roundf(40 * s), track_h = knob + 2 * edge;
-    float track_x = x + w - track_w, track_y = roundf(top + 12 * s);
+    text_draw(list, title, x, top + 25 * s, 15 * s, theme.text, room);
+    ui_lines(list, about, s, x, top + 46 * s, room, theme.text_dim, 9);
+    ui_lines(list, warning, s, x, top + (46 + LINE * (float)lines) * s, room, theme.warning, 9);
+    float knob = roundf(18 * s), edge = roundf(3 * s);
+    float track_w = roundf(42 * s), track_h = knob + 2 * edge;
+    float track_x = x + w - track_w, track_y = roundf(top + (h * s - track_h) / 2);
     draw_quad(list, (Quad){.x = track_x, .y = track_y, .w = track_w, .h = track_h,
                            .radius = track_h / 2, .color = on ? theme.accent : theme.text_faint});
     draw_quad(list, (Quad){.x = on ? track_x + track_w - edge - knob : track_x + edge,
                            .y = track_y + edge, .w = knob, .h = knob, .radius = knob / 2,
-                           .color = on ? theme.accent_text : theme.text_normal});
+                           .color = on                 ? theme.accent_text
+                                    : theme_is_light() ? theme.background : theme.text});
     return chosen;
+}
+
+// A card with a title above it. What is drawn until end_card lies on it. Both move y on;
+// logical units.
+typedef struct {
+    int quad; // the position in the list, because it gets its height at the end; -1: not there
+} Card;
+
+static Card begin_card(DrawList *list, const char *title, float x, float *y, float w)
+{
+    float s = list->scale;
+    heading_draw(list, title, x, roundf((*y + 17 - v.scroll.position) * s), 15 * s, theme.text_normal, w);
+    *y += 30;
+    Card card = {list->count};
+    draw_quad(list, (Quad){.x = x, .y = roundf((*y - v.scroll.position) * s), .w = w, .h = 10000 * s,
+                           .radius = theme_radius(14 * s), .color = theme.surface});
+    if (list->count == card.quad)
+        card.quad = -1; // below the window
+    *y += ABOVE;
+    return card;
+}
+
+static void end_card(DrawList *list, Card card, float *y)
+{
+    float s = list->scale;
+    *y += ABOVE;
+    if (card.quad >= 0)
+        list->quads[card.quad].h = roundf((*y - v.scroll.position) * s) - list->quads[card.quad].y;
+    *y += 28;
+}
+
+// Between two rows on the same card.
+static void draw_line(DrawList *list, float x, float y, float w)
+{
+    ui_line(list, x, roundf((y - v.scroll.position) * list->scale), w);
 }
 
 // Something with a menu to choose from. Returns whether that was opened just now.
 static bool draw_choice(DrawList *list, Row row, const char *title, const char *about,
                         const char *value, bool has_menu, float x, float *y, float w)
 {
-    float s = list->scale, top = roundf((*y - v.scroll.position) * s);
+    float s = list->scale, top = roundf((*y - v.scroll.position) * s), button_y;
     float button_w = ui_menu_button_width("", value, s), button_x = roundf(x + w - button_w);
     float room = fmaxf(w - button_w - 24 * s, 1);
     int lines = ui_lines(NULL, about, s, 0, 0, room, 0, 9);
-    float h = 46 + LINE * (float)lines;
+    float h = 42 + LINE * (float)lines;
     bool chosen = draw_row(list, row, x, top, w, roundf(h * s));
     *y += h;
-    text_draw(list, title, x, top + 26 * s, 16 * s, theme.text, room);
-    ui_lines(list, about, s, x, top + 48 * s, room, theme.text_dim, 9);
+    button_y = roundf(top + (h - MENU_BUTTON) / 2 * s);
+    text_draw(list, title, x, top + 25 * s, 15 * s, theme.text, room);
+    ui_lines(list, about, s, x, top + 46 * s, room, theme.text_dim, 9);
     if (has_menu)
-        ui_menu_button(list, "", value, button_x, top + 9 * s);
+        ui_menu_button(list, "", value, button_x, button_y);
     else
         text_draw(list, value, x + w - text_width(value, 13 * s),
-                  ui_baseline(top + 9 * s, MENU_BUTTON * s, 13 * s), 13 * s, theme.text_dim, 0);
+                  ui_baseline(button_y, MENU_BUTTON * s, 13 * s), 13 * s, theme.text_dim, 0);
     if (!chosen || !has_menu)
         return false;
-    ui_menu_open(button_x, top + roundf(9 * s), button_w, roundf(MENU_BUTTON * s));
+    ui_menu_open(button_x, button_y, button_w, roundf(MENU_BUTTON * s));
     return true;
 }
 
 static void draw_language(DrawList *list, float x, float *y, float w)
 {
     if (draw_choice(list, ROW_LANGUAGE, "Preferred language",
-                    "Chapters show and download in this language. A manga can have its own, which "
-                    "is chosen above its chapters.",
+                    "Of the chapters that show and download. A manga can have its own, which is "
+                    "chosen on its page.",
                     language_name(settings_get()->language), true, x, y, w))
         v.menu = ROW_LANGUAGE;
 }
@@ -169,8 +204,8 @@ static void draw_theme(DrawList *list, float x, float *y, float w)
 {
     char about[1400];
     snprintf(about, sizeof about, config_picks_theme()
-                 ? "The colors of the app. Your config file chooses them: %s"
-                 : "The colors of the app. This file can change single ones, and more: %s",
+                 ? "Your config file chooses it: %s"
+                 : "To change single colors, and more, edit %s",
              v.config);
     if (!draw_choice(list, ROW_THEME, "Theme", about, config_theme(), !config_picks_theme(), x, y,
                      w))
@@ -242,99 +277,101 @@ void settings_view_draw(DrawList *list, float dt)
     list->background = theme.background;
     float s = list->scale;
     float column = fmaxf(fminf((float)list->width / s - 2 * MARGIN, COLUMN), 60);
-    float left = roundf(((float)list->width / s - column) / 2 * s), w = roundf(column * s);
+    float left = roundf(MARGIN * s), w = roundf(column * s);
 
-    const char *back = "\xE2\x86\x90  Library";
     ui_scroll(&v.scroll, v.limit, dt);
     float up = roundf(v.scroll.position * s);
-    float x = left - 10 * s, y = 22 * s - up, h = 34 * s, back_w = text_width(back, 14 * s) + 20 * s;
-    bool hover = ui_hover(x, y, back_w, h);
-    if (hover)
-        draw_quad(list, (Quad){.x = x, .y = y, .w = back_w, .h = h, .radius = theme_radius(8 * s),
-                               .color = theme.card});
-    text_draw(list, back, left, ui_baseline(y, h, 14 * s), 14 * s,
-              hover ? theme.text : theme.text_normal, 0);
-    if (ui_clicked(x, y, back_w, h)) {
-        app_show_library();
-        return;
+    if (theme.sidebar_size == SIDEBAR_HIDDEN) { // otherwise that leads back
+        if (ui_back(list, "Library", left, roundf(28 * s) - up, w)) {
+            app_show_library();
+            return;
+        }
+    } else {
+        heading_draw(list, "Settings", left, TITLE_LINE * s - up, TITLE_SIZE * s, theme.text, w);
     }
 
-    text_draw(list, "Settings", left, 104 * s - up, 28 * s, theme.text, w);
-    text_draw(list, "Library folder", left, 146 * s - up, 16 * s, theme.text, w);
-    text_draw(list, "Your manga are in here, and this is where downloads go.", left,
-              168 * s - up, 13 * s, theme.text_normal, w);
-    if (ui_clicked(left, roundf(184 * s) - up, w, roundf(44 * s)))
+    float y = 82, x = left + roundf(INSIDE * s), room = w - 2 * roundf(INSIDE * s); // y: logical units
+    Card card = begin_card(list, "Library", left, &y, w);
+    float top = roundf(y * s) - up, box_y = top + roundf(58 * s), box_h = roundf(44 * s);
+    text_draw(list, "Folder", x, top + 25 * s, 15 * s, theme.text, room);
+    text_draw(list, "Your manga are in here, and this is where downloads go.", x, top + 46 * s,
+              13 * s, theme.text_dim, room);
+    const char *use = "Use this folder";
+    float use_w = ui_button_width(ICON_FOLDER, use, s);
+    bool beside = room > 420 * s; // the button goes next to the box
+    float box_w = beside ? room - use_w - roundf(10 * s) : room;
+    float use_x = beside ? x + box_w + roundf(10 * s) : x;
+    float use_y = beside ? box_y + roundf((box_h - roundf(MENU_BUTTON * s)) / 2) : box_y + roundf(54 * s);
+    if (ui_clicked(x, box_y, box_w, box_h))
         select_row(ROW_FOLDER);
     if (v.selected == ROW_FOLDER && v.show_selected)
         v.scroll.target = 0;
-    textbox_draw(list, &v.box, v.usual, left, roundf(184 * s) - up, w, roundf(44 * s));
-    if (ui_button(list, "Use this folder", left, roundf(240 * s) - up)) {
+    textbox_draw(list, &v.box, ICON_NONE, v.usual, x, box_y, box_w, box_h);
+    if (ui_button(list, ICON_FOLDER, use, use_x, use_y)) {
         use_folder();
         return; // maybe another screen shows now
     }
-    if (v.error) {
-        float error_x = left + ui_button_width("Use this folder", s) + 14 * s;
-        text_draw(list, v.error, error_x,
-                  ui_baseline(roundf(240 * s) - up, MENU_BUTTON * s, 13 * s), 13 * s, theme.warning,
-                  fmaxf(left + w - error_x, 1));
-    }
+    y += beside ? 112 : 154;
+    char about[1500];
+    snprintf(about, sizeof about, "Leave it empty for the usual one, %s. This moves no files: to take "
+             "your manga along, move their folder first and choose it here after that.", v.usual);
+    const char *note = v.error ? v.error : about;
+    y += LINE * (float)ui_lines(list, note, s, x, roundf((y + 12) * s) - up, room,
+                                v.error ? theme.warning : theme.text_dim, 9) + 12;
+    draw_line(list, x, y, room);
+    draw_language(list, x, &y, room);
+    end_card(list, card, &y);
 
-    char usual[1300];
-    snprintf(usual, sizeof usual, "Leave it empty for the usual one, %s", v.usual);
-    const char *const notes[] = {
-        usual,
-        "This moves no files. To take your manga along, move their folder first and choose it "
-        "here after that.",
-        "Downloads that are not finished go on when you come back to the folder they are for.",
-    };
-    for (int i = 0; i < 3; i++)
-        text_draw(list, notes[i], left, (300 + LINE * (float)i) * s - up, 13 * s, theme.text_dim, w);
-
-    float row_y = 364; // logical units
-    draw_language(list, left, &row_y, w);
     Settings settings = *settings_get();
     bool changed = false;
+    card = begin_card(list, "New chapters", left, &y, w);
     if (draw_switch(list, ROW_UPDATES, "Look for new chapters",
-                    "The app asks the websites of all manga in your library when you open it, and "
-                    "twice a day while it stays open. F5 in the library does that at any time.",
-                    "", !settings.no_updates, left, &row_y, w)) {
+                    "When you open the app, and twice a day while it stays open. F5 in the library "
+                    "does that at any time.",
+                    "", !settings.no_updates, x, &y, room)) {
         settings.no_updates = !settings.no_updates;
         changed = true;
     }
+    draw_line(list, x, y, room);
     if (draw_switch(list, ROW_FETCH, "Download new chapters",
-                    "On: chapters that come out are downloaded without asking.\n"
-                    "Off: the app only tells you about them.",
-                    "", settings.fetch_new, left, &row_y, w)) {
+                    "Without asking. Otherwise the app only tells you about them.",
+                    "", settings.fetch_new, x, &y, room)) {
         settings.fetch_new = !settings.fetch_new;
         changed = true;
     }
+    end_card(list, card, &y);
+
+    card = begin_card(list, "Reading", left, &y, w);
     if (draw_switch(list, ROW_SMOOTH, "Smooth scrolling",
-                    "While reading, the arrow keys move the page evenly for as long as you hold "
-                    "them, and it glides to a stop.",
-                    "", settings.smooth_scrolling, left, &row_y, w)) {
+                    "The arrow keys move the page evenly for as long as you hold them, and it "
+                    "glides to a stop.",
+                    "", settings.smooth_scrolling, x, &y, room)) {
         settings.smooth_scrolling = !settings.smooth_scrolling;
         changed = true;
     }
+    draw_line(list, x, y, room);
     if (draw_switch(list, ROW_LIMIT, "Limit pages in memory",
-                    "On: only the pages around the one you are reading are loaded. They take about "
-                    "256 MB at most.\n"
-                    "Off: the whole chapter is loaded and stays until you leave it. Most pages take "
-                    "5 to 15 MB, so expect 200 to 600 MB for a chapter of 40. Long strips take up "
-                    "to 200 MB per page, so a chapter can need several GB.",
-                    "Leave this on if your PC has 8 GB of memory or less. Without enough of it "
-                    "everything gets slow, and the system may close the app.",
-                    !settings.whole_chapter, left, &row_y, w)) {
+                    "Loads only the pages around the one you are reading, which take about 256 MB at "
+                    "most. Without it the whole chapter stays loaded: 200 to 600 MB for most, and "
+                    "several GB for long strips.",
+                    settings.whole_chapter ? "Switch this on if your PC has 8 GB of memory or less. "
+                                             "Without enough of it everything gets slow, and the "
+                                             "system may close the app." : "",
+                    !settings.whole_chapter, x, &y, room)) {
         settings.whole_chapter = !settings.whole_chapter;
         changed = true;
     }
+    end_card(list, card, &y);
     if (changed) {
         settings_set(settings);
         plat_request_redraw();
     }
-    draw_theme(list, left, &row_y, w);
+    card = begin_card(list, "Appearance", left, &y, w);
+    draw_theme(list, x, &y, room);
+    end_card(list, card, &y);
     v.enter = false;
 
-    float limit = fmaxf(row_y + 24 - (float)list->height / s, 0);
+    float limit = fmaxf(y + 4 - (float)list->height / s, 0);
     if (limit != v.limit)
         plat_request_redraw();
     v.limit = limit;

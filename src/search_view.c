@@ -8,7 +8,6 @@
 #include "names.h"
 #include "search.h"
 #include "settings.h"
-#include "text.h"
 #include "textbox.h"
 #include "ui.h"
 
@@ -17,9 +16,8 @@
 #include <string.h>
 
 // Logical units.
-#define MARGIN 28.0f
-#define COLUMN 820.0f // the widest that everything gets
-#define HEADER 124.0f // stays while the rest scrolls
+#define COLUMN 860.0f // the widest that everything gets
+#define HEADER 138.0f // stays while the rest scrolls
 #define LABEL 38.0f
 #define MATCH 40.0f   // a row of something in the library
 #define ROW 132.0f    // of something on the site; more when it is selected
@@ -154,21 +152,11 @@ static bool use_result(const SearchResult *result) // true: another screen shows
 static void draw_highlight(DrawList *list, float x, float y, float w, float h, bool selected)
 {
     float s = list->scale;
-    draw_quad(list, (Quad){.x = x, .y = y + s, .w = w, .h = h - 2 * s, .radius = theme_radius(8 * s),
-                           .color = theme.card});
+    draw_quad(list, (Quad){.x = x, .y = y + s, .w = w, .h = h - 2 * s, .radius = theme_radius(11 * s),
+                           .color = theme.surface});
     if (selected)
         draw_quad(list, (Quad){.x = x, .y = y + 11 * s, .w = 3 * s, .h = h - 22 * s,
                                .radius = 1.5f * s, .color = theme.accent});
-}
-
-static bool draw_action(DrawList *list, const char *text, float x, float y, float w)
-{
-    float s = list->scale, h = roundf(28 * s);
-    draw_quad(list, (Quad){.x = x, .y = y, .w = w, .h = h, .radius = theme_radius(8 * s),
-                           .color = ui_hover(x, y, w, h) ? theme.accent_hover : theme.accent});
-    text_draw(list, text, x + 12 * s, ui_baseline(y, h, 13 * s), 13 * s, theme.accent_text,
-              0);
-    return ui_clicked(x, y, w, h);
 }
 
 // Returns whether it was clicked, not counting the button.
@@ -184,7 +172,7 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
         result->fade = ui_approach(result->fade, 1, 10, dt, 0.01f);
     ui_cover(list, (Quad){.x = roundf(x + PAD * s), .y = roundf(y + PAD * s),
                           .w = roundf(COVER * s), .h = roundf(COVER * 1.5f * s), .radius = theme_radius(6 * s),
-                          .color = hover || selected ? theme.card_selected : theme.card},
+                          .color = hover || selected ? theme.card_hover : theme.card},
              &result->cover, result->fade, about->cover ? NULL : about->title);
 
     bool here = linked_to(result) != NULL;
@@ -197,17 +185,19 @@ static bool draw_result(DrawList *list, SearchResult *result, bool selected, flo
         button_w = text_width("Adding...", 13 * s);
         text_draw(list, "Adding...", x + w - PAD * s - button_w, y + 27 * s, 13 * s, theme.accent, 0);
     } else {
-        button_w = ui_button_width(action, s);
+        Icon icon = here || v.for_open_manga ? ICON_NONE : ICON_ADD;
+        button_w = ui_button_width(icon, action, s) + roundf(4 * s);
         float button_x = roundf(x + w - PAD * s - button_w), button_y = roundf(y + 8 * s);
         if (hover || selected)
-            *use = draw_action(list, action, button_x, button_y, button_w);
+            *use = ui_main_button(list, icon, action, (Quad){.x = button_x, .y = button_y, .w = button_w,
+                                                             .h = roundf(MENU_BUTTON * s)});
         else
             text_draw(list, state, x + w - PAD * s - text_width(state, 13 * s), y + 27 * s, 13 * s,
                       theme.text_dim, 0);
         button_w = fmaxf(button_w, text_width(state, 13 * s));
     }
 
-    text_draw(list, about->title, left, y + 27 * s, 16 * s, theme.text,
+    heading_draw(list, about->title, left, y + 27 * s, 17 * s, theme.text,
               fmaxf(room - button_w - 16 * s, 1));
     float top = about_top(result);
     if (top > 80)
@@ -243,8 +233,9 @@ static float draw_switch(DrawList *list, float right)
     float s = list->scale;
     Settings settings = *settings_get();
     const char *text = settings.erotica ? "Erotica: shown" : "Erotica: hidden";
-    float w = ui_button_width(text, s);
-    if (ui_button(list, text, roundf(right - w), roundf(24 * s))) {
+    Icon icon = settings.erotica ? ICON_SHOWN : ICON_HIDDEN;
+    float w = ui_button_width(icon, text, s);
+    if (ui_button(list, icon, text, roundf(right - w), roundf(28 * s))) {
         settings.erotica = !settings.erotica;
         settings_set(settings);
         v.searched[0] = 0; // the same words find something else now
@@ -262,23 +253,22 @@ static void draw_header(DrawList *list, float left, float w)
     if (v.scroll.position > 0)
         ui_make_glass(&top, 1);
     draw_quad(list, top);
-    const Book *book = v.for_open_manga ? book_update() : NULL;
-    char text[200];
-    snprintf(text, sizeof text, "\xE2\x86\x90  %.150s", book && book->title ? library_name(book->title) : "Library");
-    float x = left - 10 * s, y = 22 * s, h = 34 * s;
     float room = fmaxf(w - draw_switch(list, left + w) - 30 * s, 1);
-    float text_w = fminf(text_width(text, 14 * s), room), back_w = text_w + 20 * s;
-    bool hover = ui_hover(x, y, back_w, h);
-    if (hover)
-        draw_quad(list, (Quad){.x = x, .y = y, .w = back_w, .h = h, .radius = theme_radius(8 * s),
-                               .color = theme.card});
-    text_draw(list, text, x + 10 * s, ui_baseline(y, h, 14 * s), 14 * s,
-              hover ? theme.text : theme.text_normal, text_w + 1);
+    bool back = false;
+    if (v.for_open_manga) {
+        const Book *book = book_update();
+        back = ui_back(list, book->title ? library_name(book->title) : "Library", left,
+                       roundf(28 * s), room);
+    } else if (theme.sidebar_size == SIDEBAR_HIDDEN) { // otherwise that leads back
+        back = ui_back(list, "Library", left, roundf(28 * s), room);
+    } else {
+        heading_draw(list, "Search", left, TITLE_LINE * s, TITLE_SIZE * s, theme.text, room);
+    }
     char hint[100];
     snprintf(hint, sizeof hint, v.for_open_manga ? "Search %s" : "Search your library and %s",
              extractors[0]->name);
-    textbox_draw(list, &v.box, hint, left, roundf(66 * s), w, roundf(44 * s));
-    if (ui_clicked(x, y, back_w, h))
+    textbox_draw(list, &v.box, ICON_SEARCH, hint, left, roundf(78 * s), w, roundf(46 * s));
+    if (back)
         go_back();
 }
 
@@ -303,7 +293,7 @@ void search_view_draw(DrawList *list, float dt)
 
     float s = list->scale, width = (float)list->width / s;
     float column = fmaxf(fminf(width - 2 * MARGIN, COLUMN), 60);
-    float left = roundf((width - column) / 2 * s), w = roundf(column * s);
+    float left = roundf(MARGIN * s), w = roundf(column * s);
     v.height = (float)list->height / s;
 
     NameMatch matches[MAX_MATCHES];

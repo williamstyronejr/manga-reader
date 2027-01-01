@@ -59,6 +59,8 @@ static const Option options[] = {
     {"accent-text", BASE(accent_text), // see finish
      .about = "Text on top of the accent. Unless it is set, this is the background or the text, "
                "whichever is easier to read"},
+    {"surface", FOLLOWS(surface, background, text, 32),
+     .about = "Behind settings that belong together"},
     {"card", FOLLOWS(card, background, text, 65),
      .about = "Buttons, text boxes, tags, and covers that are missing"},
     {"card-hover", FOLLOWS(card_hover, card, text, 115),

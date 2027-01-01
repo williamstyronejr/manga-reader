@@ -5,7 +5,6 @@
 #include "library.h"
 #include "settings.h"
 #include "shortcuts.h"
-#include "text.h"
 #include "ui.h"
 
 #include <limits.h>
@@ -473,17 +472,21 @@ static void leave(void)
 // ---------------------------------------------------------------- Title bar
 
 // Its right end is at x, which moves to its left end. Returns whether it was clicked.
-static bool button(DrawList *list, const char *text, float *x, bool on, float opacity, bool live)
+static bool button(DrawList *list, Icon icon, const char *text, float *x, bool on, float opacity,
+                   bool live)
 {
-    float s = v.s, w = roundf(text_width(text, 13 * s) + 20 * s), h = 30 * s;
-    float y = (BAR * s - h) / 2;
+    float s = v.s, h = roundf(30 * s), y = roundf((BAR * s - h) / 2), size = roundf(16 * s);
+    float icon_w = !icon ? 0 : text[0] ? size + 6 * s : size;
+    float w = roundf(text_width(text, 13 * s) + icon_w + 20 * s);
     *x -= w;
     bool hover = ui_hover(*x, 0, w, BAR * s);
     if (on || hover)
-        draw_quad(list, (Quad){.x = *x, .y = y, .w = w, .h = h, .radius = theme_radius(7 * s),
-                               .color = ui_opacity(on ? theme.accent : theme.card_hover, opacity)});
-    text_draw(list, text, *x + 10 * s, ui_baseline(y, h, 13 * s), 13 * s,
-              ui_opacity(on ? theme.accent_text : hover ? theme.text : theme.text_normal, opacity), 0);
+        draw_quad(list, (Quad){.x = *x, .y = y, .w = w, .h = h, .radius = theme_radius(8 * s),
+                               .color = ui_opacity(theme.text, (on ? 0.16f : 0.08f) * opacity)});
+    uint32_t color = ui_opacity(on || hover ? theme.text : theme.text_normal, opacity);
+    icon_draw(list, icon, *x + 10 * s, y + (h - size) / 2, size,
+              on ? ui_opacity(theme.accent, opacity) : color);
+    text_draw(list, text, *x + 10 * s + icon_w, ui_baseline(y, h, 13 * s), 13 * s, color, 0);
     return live && ui_clicked(*x, 0, w, BAR * s);
 }
 
@@ -524,31 +527,33 @@ static void draw_title_bar(DrawList *list, const Book *book, float opacity)
     draw_quad(list, bar);
 
     const Settings settings = *settings_get();
-    const char *back = "\xE2\x86\x90  Back";
-    float left = 10 * s + roundf(text_width(back, 13 * s) + 20 * s), right = v.window_w - 10 * s;
+    const char *back = "Back";
+    float left = 10 * s + roundf(text_width(back, 13 * s) + roundf(16 * s) + 26 * s);
+    float right = v.window_w - 10 * s;
     float x = left;
-    bool leaving = button(list, back, &x, false, opacity, live);
+    bool leaving = button(list, ICON_BACK, back, &x, false, opacity, live);
 
     static const char *const views[] = {"Single", "Dual", "Strip"}; // by ReaderView
+    static const Icon icons[] = {ICON_SINGLE, ICON_DUAL, ICON_STRIP};
     int view = -1;
     for (int i = 2; i >= 0; i--, right -= 2 * s)
-        if (button(list, views[i], &right, settings.view == (ReaderView)i, opacity, live))
+        if (button(list, icons[i], views[i], &right, settings.view == (ReaderView)i, opacity, live))
             view = i;
     bool turned = false;
     if (settings.view != VIEW_STRIP) { // which only goes down
         right -= 10 * s;
-        turned = button(list, settings.right_to_left ? "Right to left" : "Left to right", &right,
-                        false, opacity, live);
+        turned = button(list, ICON_NONE, settings.right_to_left ? "Right to left" : "Left to right",
+                        &right, false, opacity, live);
     }
     right -= 10 * s;
-    bool helping = button(list, "?", &right, v.help, opacity, live);
+    bool helping = button(list, ICON_HELP, "", &right, v.help, opacity, live);
 
     float room = right - left - 24 * s, baseline = ui_baseline(0, h, 14 * s);
     const char *chapter = book->chapters[book->reading].title;
     if (room > 40 * s) {
-        float chapter_w = fminf(text_width(chapter, 14 * s), room);
-        text_draw(list, chapter, left + 12 * s, baseline, 14 * s, ui_opacity(theme.text, opacity),
-                  room);
+        float chapter_w = fminf(heading_width(chapter, 14 * s), room);
+        heading_draw(list, chapter, left + 12 * s, baseline, 14 * s, ui_opacity(theme.text, opacity),
+                     room);
         room -= chapter_w + 14 * s;
         // The manga, then who made it available.
         char about[400] = "";

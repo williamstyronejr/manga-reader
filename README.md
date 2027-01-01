@@ -55,7 +55,7 @@ open, only the first does that.
 The app looks for new chapters of all manga in your library when you open it, and twice a day
 while it stays open. If there are any that you do not have, a panel in the corner says so until
 you close it, with its cross or with Escape in the library. Click a manga in it to open it, or
-"Download" to get all of them. The library shows how many are new below the cover, until you
+"Download" to get all of them. The library shows how many are new on the cover, until you
 open the manga. While you read, the panel waits.
 
 - What the app finds later on, while it stays open, also shows up as a notification of your
@@ -289,7 +289,7 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 | `src/settings_view.c` | The settings screen |
 | `src/touch.c` | Tells taps, scrolling and flicks of a finger, and pinches of two, apart |
 | `src/textbox.c` | One line of text to type in |
-| `src/ui.c` | What the screens share: animation, scrolling, menus |
+| `src/ui.c` | What the screens share: animation, scrolling, buttons, menus, shadows |
 | `src/library.c` | Finds manga and loads covers on background threads |
 | `src/names.c` | By which titles the manga in the library are known, to search them and to recognize them on websites |
 | `src/tags.c` | Which manga in the library have which tags |
@@ -315,7 +315,7 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 | `src/zip.c` | Reads files inside of ZIP files |
 | `src/cover.c` | Makes covers, keeps small copies in the cache folder |
 | `src/picture.c` | Decodes picture files, right into the pixels that the renderers take |
-| `src/text.c` | Letters, from the built-in font and those of the system |
+| `src/text.c` | Letters and icons, from the built-in fonts and those of the system |
 | `src/system_font.c` | Finds fonts of the system that have a letter |
 | `src/draw.h` | The list of shapes |
 | `src/last_frame.c` | Tells whether a frame would look like the last one, so that it need not be drawn |
@@ -347,6 +347,18 @@ To move a system to Vulkan, add a renderer next to `render_gl.c`, with the
 steps that `render_gpu.h` asks for, and use it from that system's window code. The app does not
 change. For `render_test`, describe it as `tests/render_test_gl.c` does. The window code should
 also skip frames that change nothing, as `platform_wayland.c` does with `last_frame.c`.
+
+### Icons
+
+They are letters of a font, `third_party/lucide/icons.ttf`, which only has those that the app
+uses. For another one, look up its code in `font/info.json` of the npm package `lucide-static`
+(0.468.0), make the file again from the font next to that, with all codes that are in `Icon` in
+`src/text.h` and the new one, and add it there:
+
+    pyftsubset lucide.ttf --unicodes=E105,E154,... --no-hinting --notdef-outline --output-file=icons.ttf
+
+The font for titles is made with the same program from `InterDisplay-SemiBold.ttf` of Inter 4.1:
+`--unicodes='*' --layout-features='' --no-layout-closure --no-hinting --notdef-outline`.
 
 ## What is kept where
 
@@ -395,5 +407,5 @@ not there yet fade in later, and the database is only opened with the first mang
 [SQLite](https://sqlite.org) 3.55.0 (public domain), the decoder of
 [libwebp](https://developers.google.com/speed/webp) 1.6.0, that of
 [libjpeg-turbo](https://libjpeg-turbo.org) 3.2.2 and the
-[Inter](https://rsms.me/inter/) font; see `third_party/` for the licenses. This software is
+[Inter](https://rsms.me/inter/) font, and icons of [Lucide](https://lucide.dev); see `third_party/` for the licenses. This software is
 based in part on the work of the Independent JPEG Group.

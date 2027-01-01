@@ -401,7 +401,7 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
 
 // ---------------------------------------------------------------- Helpers
 
-enum { WIDTH = 900, HEIGHT = 700, FIRST_ROW = 224 }; // of the chapters, without a source
+enum { WIDTH = 900, HEIGHT = 700, FIRST_ROW = 267 }; // of the chapters, without a source
 enum { SIDEBAR = 68 };
 static uint32_t pixels[WIDTH * HEIGHT]; // without the sidebar
 static uint32_t window[(WIDTH + SIDEBAR) * HEIGHT];
@@ -791,11 +791,11 @@ static void test_options(void)
     // The list of shortcuts is on top, and gets the keys and clicks.
     press(KEY_HELP);
     settle();
-    CHECK(color_at(x, y - 200, 0x2B2B35) && !color_at(left - 100, y, RED));
+    CHECK(color_at(x, y - 200, 0x1F1F24) && !color_at(left - 100, y, RED));
     press(KEY_RIGHT);
     scroll(500, false, false);
     settle();
-    CHECK(color_at(x, y - 200, 0x2B2B35));
+    CHECK(color_at(x, y - 200, 0x1F1F24));
     press(KEY_HELP);
     settle();
     CHECK(color_at(left, y, RED) && color_at(right, y, GREEN));
@@ -1178,10 +1178,10 @@ static void test_sources(void)
     CHECK(!settings_get()->last_first && book->reading == 1);
     press(KEY_BACK);
     settle();
-    click_at(850, 122);
+    click_at(850, 261);
     settle();
     CHECK(settings_get()->last_first && book->reading < 0);
-    click_at(850, 122);
+    click_at(850, 261);
     settle();
     CHECK(!settings_get()->last_first);
 
@@ -1194,13 +1194,13 @@ static void test_sources(void)
 
     // One chapter from elsewhere, chosen with the pointer: its button, then the
     // third entry, which is Team A.
-    const float row_y = 72 + 72 + 30 + 6 + 30 + 16 + 12 + 2 * 44 + 22, button_x = 690;
+    const float row_y = 76 + 74 + 38 + 48 + 46 + 2 * 46 + 23, button_x = 690;
     point_at(button_x, row_y);
     draw();
     click_at(button_x, row_y);
     draw();
     CHECK(ui_menu_is_open() && book->reading == -1);
-    const float item_y = row_y + 16 + 4 + 6 + 2 * 32 + 16;
+    const float item_y = row_y + 17 + 4 + 6 + 2 * 34 + 17;
     point_at(button_x, item_y);
     draw();
     click_at(button_x, item_y);
@@ -1437,8 +1437,31 @@ static void test_textbox(void)
         list.count = 0;
         list.scale = 1;
         key_to(&box, width % 2 ? KEY_HOME : KEY_END, false);
-        textbox_draw(&list, &box, "hint", 0, 0, (float)width, 44);
+        textbox_draw(&list, &box, width % 2 ? ICON_SEARCH : ICON_NONE, "hint", 0, 0, (float)width, 44);
     }
+}
+
+// The font for icons only has those that are used, so one is easily forgotten.
+static void test_icons(void)
+{
+    static const Icon icons[] = {
+        ICON_LIBRARY, ICON_SEARCH, ICON_TAGS, ICON_SETTINGS, ICON_BACK, ICON_UP, ICON_DOWN, ICON_OPEN,
+        ICON_DELETE, ICON_DOWNLOAD, ICON_CHECK, ICON_CLOSE, ICON_LINK, ICON_PLAY, ICON_HELP,
+        ICON_SHOWN, ICON_HIDDEN, ICON_SINGLE, ICON_DUAL, ICON_STRIP, ICON_FOLDER, ICON_ADD};
+    list.scale = 1;
+    list.width = list.height = 100;
+    for (int i = 0; i < (int)(sizeof icons / sizeof *icons); i++) {
+        list.count = 0;
+        icon_draw(&list, icons[i], 0, 0, 20, 0xFF000000);
+        CHECK(list.count == 1); // what the font lacks is a gap at first
+    }
+    list.count = 0;
+    icon_draw(&list, ICON_NONE, 0, 0, 20, 0);
+    CHECK(list.count == 0);
+    icon_draw(&list, ICON_SEARCH, 10, 10, 20, 0xFF000000);
+    CHECK(list.count == 1 && list.quads[0].x >= 10 && list.quads[0].y >= 10 &&
+          list.quads[0].x + list.quads[0].w <= 30 && list.quads[0].y + list.quads[0].h <= 30);
+    CHECK(heading_width("Library", 30) > 0 && heading_width("Library", 30) != text_width("Library", 30));
 }
 
 static void test_words(void)
@@ -1583,11 +1606,11 @@ static void test_search(const char *books)
 
     // The switch looks for the same once more.
     CHECK(!counted(&web.erotica) && !settings_get()->erotica);
-    click_at(840, 38);
+    click_at(840, 44);
     WAIT_FOR(counted(&web.searches) == before + 2)
     WAIT_FOR(search->state == SEARCH_DONE)
     CHECK(counted(&web.erotica) && settings_get()->erotica && search->count == 2);
-    click_at(840, 38);
+    click_at(840, 44);
     WAIT_FOR(counted(&web.searches) == before + 3)
     WAIT_FOR(search->state == SEARCH_DONE)
     CHECK(!counted(&web.erotica) && !settings_get()->erotica);
@@ -1733,7 +1756,7 @@ static void test_search(const char *books)
     CHECK(typing);
     scroll(-5000, false, false);
     settle();
-    click_at(820, 184); // its button
+    click_at(820, 200); // its button
     WAIT_FOR(!typing)
     WAIT_FOR(book->stored.source_count == 1)
     settle();
@@ -1890,7 +1913,7 @@ static void test_downloads(const char *books)
     CHECK(strcmp(book->chapters[2].title, "Vol. 2 Chapter 1: Again") == 0);
     CHECK(book->stored.languages[0].chapters == 3);
     // All of it, with the button.
-    click_at(610, 217); // below the line with its other title
+    click_at(660, 228); // below the line with its other title
     WAIT_FOR(book->chapters[0].path && book->chapters[1].path && book->chapters[2].path)
     CHECK(exists(books, "Volumes/Vol. 2 Chapter 1/003.bmp"));
     press(KEY_F5); // finds the folders again by their names
@@ -2216,9 +2239,9 @@ static void test_remembering(const char *books)
         WAIT_FOR(download_info(manga, odd).total == 3)
         settle();
         if (i == 0)
-            click_at(825, 458); // in the row
+            click_at(825, 513); // in the row
         else
-            click_at(670, 217); // above the chapters
+            click_at(660, 228); // above the chapters
         settle();
         CHECK(!download_busy(manga));
     }
@@ -2227,7 +2250,7 @@ static void test_remembering(const char *books)
     press(KEY_ENTER);
     WAIT_FOR(download_info(manga, odd).state == DOWNLOAD_FAILED)
     settle();
-    click_at(825, 458);
+    click_at(825, 513);
     settle();
     CHECK(download_info(manga, odd).state == DOWNLOAD_NONE);
     WEB(web.down = false);
@@ -2521,7 +2544,7 @@ static void test_deleting(const char *root)
     // With the mouse: the button in the row of the first chapter.
     point_at(700, FIRST_ROW + 20);
     settle();
-    float right = 872 + 12, can = 0;
+    float right = 868 + 12, can = 0;
     can = right - text_width("Mark as unread", 13) - 24 - 15;
     click_at(can, FIRST_ROW + 20);
     draw();
@@ -2844,7 +2867,7 @@ static int sidebar_item(void)
 {
     int found = -1;
     for (int i = 0; i < SIDE_COUNT; i++)
-        if (near_color(window[(18 + 62 * i + 5) * list.width + 12], 0x2B2B35)) {
+        if (near_color(window[(18 + 62 * i + 5) * list.width + 12], 0x222228)) {
             CHECK(found < 0);
             found = i;
         }
@@ -2864,7 +2887,7 @@ static void test_sidebar(const char *root)
     CHECK(sidebar_item() == SIDE_SEARCH && typing);
     type("one");
     settle();
-    click_at(300, 176); // what is there of it
+    click_at(300, 196); // what is there of it
     settle();
     CHECK(book->title && sidebar_item() == SIDE_SEARCH);
     click_sidebar(SIDE_SEARCH); // back to the search, not to where the click is on the screen
@@ -2999,26 +3022,20 @@ static void test_tags(const char *root)
 
     // Those above the chapters. The rest shows after a click on their number.
     open_manga("Zed");
-    click_at(325, 156);
+    click_at(310, 163);
     settle();
     CHECK(!book->title && strcmp(library_view_tag(), "Action") == 0 && on_screen(RED));
     open_manga("One");
-    int x = WIDTH, before = 0;
-    for (int i = 144 * WIDTH + 280; i < 300 * WIDTH; i++)
-        before += near_color(pixels[i], 0x24242C);
-    do {
-        x -= 6;
-        CHECK(x > 280);
-        point_at((float)x, 186);
-        settle();
-    } while (!color_at(x, 177, 0x3A3A46));
-    click_at((float)x, 186);
+    Quad last = {0}; // in the second row
+    for (int i = 0; i < list.count; i++)
+        if (list.quads[i].h == 26 && list.quads[i].y == 150 + 32 && list.quads[i].x > last.x)
+            last = list.quads[i];
+    int before = list.count;
+    CHECK(last.w > 0);
+    click_at(last.x + last.w / 2 - (float)side(), last.y + 13);
     settle();
-    int after = 0;
-    for (int i = 144 * WIDTH + 280; i < 300 * WIDTH; i++)
-        after += near_color(pixels[i], 0x24242C);
-    CHECK(book->title && after > before);
-    click_at(290, 156);
+    CHECK(book->title && list.count > before);
+    click_at(290, 163);
     settle();
     CHECK(!book->title && strcmp(library_view_tag(), "Action") == 0);
 
@@ -3167,7 +3184,7 @@ static void test_smooth_scrolling(const char *root)
     press(KEY_S);
     settle();
     CHECK(!settings_get()->smooth_scrolling && strcmp(settings_get()->language, "en") == 0);
-    click_at(300, 390); // the language, first by hand
+    click_at(300, 309); // the language, first by hand
     settle();
     CHECK(ui_menu_is_open());
     type("x"); // not meant for the box
@@ -3182,10 +3199,10 @@ static void test_smooth_scrolling(const char *root)
     press(KEY_ENTER);
     settle();
     CHECK(!ui_menu_is_open() && strcmp(settings_get()->language, "en") == 0);
-    click_at(300, 455); // looking for new chapters, which is off in these tests, and...
+    click_at(300, 441); // looking for new chapters, which is off in these tests, and...
     settle();
-    CHECK(!settings_get()->no_updates && color_at(830, 443, 0x7C9CFF));
-    click_at(300, 455);
+    CHECK(!settings_get()->no_updates && color_at(815, 441, 0x7C9CFF));
+    click_at(300, 441);
     settle();
     press(KEY_DOWN); // ...downloading them
     press(KEY_ENTER);
@@ -3194,9 +3211,9 @@ static void test_smooth_scrolling(const char *root)
     press(KEY_ENTER);
     settle();
     CHECK(!settings_get()->fetch_new && !settings_get()->smooth_scrolling);
-    click_at(300, 619);
+    click_at(300, 633);
     settle();
-    CHECK(settings_get()->smooth_scrolling && color_at(830, 607, 0x7C9CFF));
+    CHECK(settings_get()->smooth_scrolling && color_at(815, 633, 0x7C9CFF));
     press(KEY_ENTER); // now it has the keyboard
     settle();
     CHECK(!settings_get()->smooth_scrolling && typing);
@@ -3336,7 +3353,7 @@ static void test_config(const char *root)
     app_start(books);
     settle();
     CHECK(strcmp(config_theme(), "Dark") == 0 && !config_picks_theme() && !config_error(0));
-    CHECK(memcmp(&theme, &theme_usual, sizeof theme) == 0 && on_screen(0x16161C));
+    CHECK(memcmp(&theme, &theme_usual, sizeof theme) == 0 && on_screen(0x101013));
 
     // It is there as soon as it is saved. What is not set follows what is.
     write_config("config", "\xEF\xBB\xBF# mine\r\n\r\n background=#203040 # as a comment\r\n"
@@ -3360,7 +3377,7 @@ static void test_config(const char *root)
     CHECK(theme.sidebar_right && theme.accent == theme_usual.accent);
 
     // The bar on the other side, or none.
-    CHECK(near_color(window[(18 + 5) * list.width + WIDTH + 12], 0x2B2B35));
+    CHECK(near_color(window[(18 + 5) * list.width + WIDTH + 12], 0x222228));
     app_event(&(Event){.type = EVENT_CLICK, .x = WIDTH + 30, .y = 18 + 62 * SIDE_SETTINGS + 30});
     settle();
     CHECK(typing);
@@ -3373,7 +3390,7 @@ static void test_config(const char *root)
     write_config("config", "theme = Light\ntext = #000000\n");
     wait_for_config();
     CHECK(config_picks_theme() && strcmp(config_theme(), "Light") == 0 && !config_error(0));
-    CHECK(theme.background == 0xFFF6F6F9 && theme.text == 0xFF000000);
+    CHECK(theme.background == 0xFFF7F7F9 && theme.text == 0xFF000000);
     CHECK(theme.panel >= theme.background && theme_contrast(theme.error, theme.background) >= 3);
     write_config("themes/My own", "background = #102030\ntheme = Light\ntext = #ffffff\n");
     write_config("config", "theme = My own\ntext = #eeeeee\n");
@@ -3404,11 +3421,11 @@ static void test_config(const char *root)
     press(KEY_DOWN);
     press(KEY_ENTER);
     settle();
-    CHECK(strcmp(config_theme(), "Light") == 0 && on_screen(0xF6F6F9));
+    CHECK(strcmp(config_theme(), "Light") == 0 && on_screen(0xF7F7F9));
     app_stop();
     app_start(books);
     settle();
-    CHECK(strcmp(config_theme(), "Light") == 0 && on_screen(0xF6F6F9));
+    CHECK(strcmp(config_theme(), "Light") == 0 && on_screen(0xF7F7F9));
 
     // The file that the last item of the menu makes changes nothing.
     press(KEY_S);
@@ -3669,7 +3686,7 @@ static void test_system_glass(const char *root)
     write_config("config", "theme = Light Apple Glass\napple-glass-style = clear\n"
                            "apple-glass-tint = 55\n");
     wait_for_config();
-    CHECK(!config_error(0) && theme.background == 0xFFF6F6F9);
+    CHECK(!config_error(0) && theme.background == 0xFFF7F7F9);
     CHECK(list.system_glass == SYSTEM_GLASS_CLEAR && fabsf(list.system_tint - 0.55f) < 0.001f);
     // A menu over the library: the sidebar comes first, and is not drawn again for it.
     CHECK(glass_split(&cut, &list) && cut.count == 1);
@@ -3751,7 +3768,7 @@ static void test_touch(const char *root)
     drag_finger(500, 600, 0, -300, true);
     settle();
     CHECK(book->reading < 0);
-    // 270: the first tenth was needed to tell. A row is 40 high.
+    // 270: the first tenth was needed to tell. A row is 46 high.
     int moved = 270;
     tap(500, FIRST_ROW + 10);
     int row = book->reading;
@@ -3780,7 +3797,7 @@ static void test_touch(const char *root)
     drag_finger(500, 100, 0, 550, false);
     settle();
     CHECK(!book->chapters[2].progress.read);
-    const float button_x = 850, button_y = FIRST_ROW + 2 * 40 + 20;
+    const float button_x = 850, button_y = FIRST_ROW + 2 * 46;
     pass_time(1000000000);
     touch_down(send_event, 1, button_x, button_y, 1);
     pass_time(700000000);
@@ -4554,10 +4571,10 @@ static void test_chosen_titles(const char *root)
     settle();
     CHECK(book->stored.source_count == 1 && book->stored.title_count == 2);
     // With the pointer: the line below the title, then the second entry.
-    click_at(320, 72 + 48);
+    click_at(320, 76 + 48);
     draw();
     CHECK(ui_menu_is_open());
-    click_at(320, 72 + 58 + 4 + 6 + 32 + 16);
+    click_at(320, 76 + 61 + 4 + 6 + 34 + 17);
     settle();
     WAIT_FOR(strcmp(library_name("Bee"), "Wasp") == 0 && chapter_called("Wasp"))
     // The first entry is the folder.
@@ -4867,6 +4884,7 @@ int main(void)
     test_order();
     test_offers();
     test_json();
+    test_icons();
     test_words();
     test_textbox();
     test_fonts();
