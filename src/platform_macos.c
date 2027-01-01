@@ -38,7 +38,11 @@ typedef struct {
 static const Range NOWHERE = {(Number)(~0UL >> 1), 0}; // NSNotFound
 
 enum { SHIFT = 1 << 17, CONTROL = 1 << 18, OPTION = 1 << 19, COMMAND = 1 << 20 }; // event flags
-enum { TITLED = 1, CLOSABLE = 2, MINIATURIZABLE = 4, RESIZABLE = 8 };            // window style
+enum { TITLED = 1, CLOSABLE = 2, MINIATURIZABLE = 4, RESIZABLE = 8,              // window style
+       FULL_SCREEN = 1 << 14, BELOW_TITLE_BAR = 1 << 15 };
+// On the title bar, the pointer is not for the app down to here, in points. The title bar is a
+// little higher, but there the buttons of the app begin.
+#define TITLE_BAR_ONLY 24.0f
 
 typedef enum { GPU_NONE, GPU_LOADING, GPU_LOADED, GPU_ACTIVE } GpuState;
 
@@ -57,7 +61,7 @@ static struct {
     LastFrame last;
     GlassLayers glass;
     bool has_glass; // the window shows that of the system
-    uint32_t title_color; // 0xFFRRGGBB, behind the title bar. 0: not set yet
+    uint32_t color; // 0xFFRRGGBB, of the window itself. 0: not set yet
 
     GpuState state;
     Thread loading;
@@ -266,6 +270,16 @@ static void present_cpu(void)
     present_commit(w.width, w.height);
 }
 
+// The app draws below the title bar as well. In full screen that is only there while the pointer
+// is at the top edge.
+static int title_bar_height(CGFloat height, CGFloat scale)
+{
+    if (SEND(Number)(w.window, NAME("styleMask")) & FULL_SCREEN)
+        return 0;
+    CGRect rest = SEND_FOR_STRUCT(CGRect)(w.window, NAME("contentLayoutRect")); // from the bottom
+    return (int)fmax(lround((height - rest.origin.y - rest.size.height) * scale), 0);
+}
+
 static void measure(void)
 {
     CGSize points = SEND_FOR_STRUCT(CGRect)(w.view, NAME("bounds")).size;
@@ -275,16 +289,17 @@ static void measure(void)
     w.width = width;
     w.height = height;
     w.scale = (float)scale;
+    plat.list.title_bar = title_bar_height(points.height, scale);
 }
 
-// The title bar is transparent, so it looks like the rest if the window has the same color. Its
-// text follows the theme as well, not the system.
-static void color_title_bar(uint32_t color)
+// The window has a color of its own, which may show for a moment while its size changes. The
+// buttons in the title bar, which is transparent, follow the theme as well, not the system.
+static void color_window(uint32_t color)
 {
     color |= 0xFF000000;
-    if (color == w.title_color)
+    if (color == w.color)
         return;
-    w.title_color = color;
+    w.color = color;
     SEND(void, id)(w.window, NAME("setAppearance:"), glass_appearance(color));
     SEND(void, id)(w.window, NAME("setBackgroundColor:"),
                    SEND(id, CGFloat, CGFloat, CGFloat, CGFloat)(
@@ -311,7 +326,7 @@ static bool draw_contents(void)
         }
     }
     plat_build_frame(w.width, w.height, w.scale);
-    color_title_bar(plat.list.background);
+    color_window(plat.list.background);
     w.next_frame = w.state == GPU_LOADING ? start + LOADING_FRAME_NS
                    : w.state == GPU_NONE ? start + FRAME_NS : 0;
     if (w.state != GPU_ACTIVE) {
@@ -633,20 +648,45 @@ static void find_pointer(id event)
     w.y = (float)w.height - (float)at.y * w.scale;
 }
 
-// - (void)mouseMoved:(NSEvent *)event, and while a button is held
-static void on_mouse_move(id self, SEL name, id event)
-{
-    (void)self, (void)name;
-    find_pointer(event);
-    w.inside = true;
-    plat_event((Event){.type = EVENT_POINTER, .x = w.x, .y = w.y});
-}
-
 static void pointer_left(void)
 {
     if (w.inside)
         plat_event((Event){.type = EVENT_POINTER_LEFT});
     w.inside = false;
+}
+
+static bool on_title_bar(void)
+{
+    return plat.list.title_bar && w.y < TITLE_BAR_ONLY * w.scale;
+}
+
+// What the title bar usually does by itself.
+static void click_title_bar(id event)
+{
+    if (SEND(long)(event, NAME("clickCount")) != 2) {
+        SEND(void, id)(w.window, NAME("performWindowDragWithEvent:"), event);
+        return;
+    }
+    id defaults = SEND(id)(CLASS("NSUserDefaults"), NAME("standardUserDefaults"));
+    id chosen = SEND(id, id)(defaults, NAME("stringForKey:"), text_of("AppleActionOnDoubleClick"));
+    const char *action = chosen ? SEND(const char *)(chosen, NAME("UTF8String")) : "Maximize";
+    if (strcmp(action, "Minimize") == 0)
+        SEND(void, id)(w.window, NAME("performMiniaturize:"), NULL);
+    else if (strcmp(action, "None") != 0)
+        SEND(void, id)(w.window, NAME("performZoom:"), NULL);
+}
+
+// - (void)mouseMoved:(NSEvent *)event, and while a button is held
+static void on_mouse_move(id self, SEL name, id event)
+{
+    (void)self, (void)name;
+    find_pointer(event);
+    if (!w.pressed && on_title_bar()) {
+        pointer_left();
+        return;
+    }
+    w.inside = true;
+    plat_event((Event){.type = EVENT_POINTER, .x = w.x, .y = w.y});
 }
 
 static void on_mouse_exit(id self, SEL name, id event)
@@ -660,6 +700,10 @@ static void on_mouse_down(id self, SEL name, id event)
 {
     (void)self, (void)name;
     find_pointer(event);
+    if (on_title_bar()) {
+        click_title_bar(event);
+        return;
+    }
     w.pressed = true;
     plat_event((Event){.type = EVENT_CLICK, .x = w.x, .y = w.y});
 }
@@ -734,10 +778,24 @@ static void on_display(id self, SEL name)
         draw_frame();
 }
 
-static void on_change(id self, SEL name, id about) // of the size
+static void on_change(id self, SEL name, id about) // of the size, or what the title bar covers
 {
     (void)self, (void)name, (void)about;
     plat.dirty = true;
+}
+
+// While the title bar of a full screen shows, it lies on top of the app, so then it is solid.
+static void on_full_screen(id self, SEL name, id about)
+{
+    (void)self, (void)name, (void)about;
+    SEND(void, BOOL)(w.window, NAME("setTitlebarAppearsTransparent:"), NO);
+    plat.dirty = true;
+}
+
+static void on_full_screen_ends(id self, SEL name, id about)
+{
+    (void)self, (void)name, (void)about;
+    SEND(void, BOOL)(w.window, NAME("setTitlebarAppearsTransparent:"), YES);
 }
 
 static void on_scale(id self, SEL name)
@@ -873,6 +931,9 @@ static id new_delegate(void) // of both the app and the window
         {"applicationSupportsSecureRestorableState:", (IMP)say_yes_to, "B@:@"},
         {"windowShouldClose:", (IMP)on_close, "B@:@"},
         {"windowDidResize:", (IMP)on_change, "v@:@"},
+        {"windowDidEnterFullScreen:", (IMP)on_full_screen, "v@:@"},
+        {"windowWillExitFullScreen:", (IMP)on_full_screen_ends, "v@:@"},
+        {"windowDidExitFullScreen:", (IMP)on_change, "v@:@"}, // the title bar is back
         {"windowDidResignKey:", (IMP)on_focus_lost, "v@:@"},
         {"windowDidChangeOcclusionState:", (IMP)on_visibility, "v@:@"},
     };
@@ -948,7 +1009,7 @@ static void set_default(const char *name, BOOL value)
 
 static bool open_window(void)
 {
-    const Number style = TITLED | CLOSABLE | MINIATURIZABLE | RESIZABLE;
+    const Number style = TITLED | CLOSABLE | MINIATURIZABLE | RESIZABLE | BELOW_TITLE_BAR;
     CGRect inside = CGRectMake(0, 0, plat.app->width, plat.app->height);
     id screen = SEND(id)(CLASS("NSScreen"), NAME("mainScreen"));
     if (screen) { // without the menu and the Dock
@@ -971,6 +1032,7 @@ static bool open_window(void)
     SEND(void, Number)(w.window, NAME("setCollectionBehavior:"), 1 << 7); // can fill the screen
     SEND(void, id)(w.window, NAME("setTitle:"), text_of(plat.app->title));
     SEND(void, BOOL)(w.window, NAME("setTitlebarAppearsTransparent:"), YES);
+    SEND(void, long)(w.window, NAME("setTitleVisibility:"), 1); // hidden, but not in menus
     if (SEND(BOOL, SEL)(w.window, NAME("respondsToSelector:"), NAME("setTitlebarSeparatorStyle:")))
         SEND(void, long)(w.window, NAME("setTitlebarSeparatorStyle:"), 1); // none
     // Both renderers give these, and the glass asks the window.

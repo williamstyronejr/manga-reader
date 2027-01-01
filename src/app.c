@@ -53,6 +53,7 @@ static bool link_to_open; // see app_paste; for the next EVENT_PASTE
 static bool open_added;   // open the next manga that gets added
 static bool reading_on;   // see app_read_on; the chapters have yet to be listed
 static int frames;        // drawn so far, up to 3
+static float above;       // the screen, in the last frame: see draw_screen
 static char *folder;      // of the library
 static bool pretend;      // see app_pretend
 static UpdatesInfo checked; // the last check, if...
@@ -799,35 +800,44 @@ static void go_to(SidebarItem item)
         app_show_settings();
 }
 
-static void move_quads(DrawList *list, int first, float x)
+static void move_quads(DrawList *list, int first, float x, float y)
 {
-    for (int i = first; x != 0 && i < list->count; i++)
+    for (int i = first; (x != 0 || y != 0) && i < list->count; i++) {
         list->quads[i].x += x;
+        list->quads[i].y += y;
+    }
 }
 
 // The screen gets what is next to the sidebar, and does not have to know about it. Neither
-// has to know which one is on the left.
+// has to know which one is on the left. The reader gets what is below the title bar. The other
+// screens have some room at the top anyway, and what scrolls there can be seen behind it.
 static void draw_screen(DrawList *list, float dt)
 {
     const Screen *drawn = screen;
     float side = screen == &reader_screen ? 0 : sidebar_width(list);
     float screen_x = theme.sidebar_right ? 0 : side;
     float side_x = theme.sidebar_right ? (float)list->width - side : 0;
+    int lower = screen == &reader_screen ? list->title_bar : 0;
+    above = (float)lower;
     list->width -= (int)side;
+    list->height -= lower;
     ui.pointer_x -= screen_x;
+    ui.pointer_y -= (float)lower;
     screen->draw(list, dt);
     if (screen == drawn)
         ui_draw_message(list, side > 0 ? 24 : 110); // above what the reader has there
     list->width += (int)side;
+    list->height += lower;
     ui.pointer_x += screen_x;
-    move_quads(list, 0, screen_x);
+    ui.pointer_y += (float)lower;
+    move_quads(list, 0, screen_x, (float)lower);
     if (side <= 0 || screen != drawn)
         return;
     int first = list->count;
     ui.pointer_x -= side_x;
     int item = sidebar_draw(list, current_item());
     ui.pointer_x += side_x;
-    move_quads(list, first, side_x);
+    move_quads(list, first, side_x, 0);
     if (item >= 0)
         go_to((SidebarItem)item);
 }
@@ -905,6 +915,17 @@ void app_draw(DrawList *list)
         frames = 3;
 }
 
+static void send_event(Event event)
+{
+    float lower = screen == &reader_screen ? above : 0;
+    event.y -= lower;
+    if (event.type == EVENT_CLICK && event.y < 0)
+        return; // on the title bar
+    ui.pointer_y -= lower;
+    screen->event(&event);
+    ui.pointer_y += lower;
+}
+
 void app_event(const Event *event)
 {
     // The second half of a double click is not meant for the screen that the
@@ -920,10 +941,9 @@ void app_event(const Event *event)
         return;
     }
     Event changed = *event;
-    if (event->type == EVENT_KEY && event->key == KEY_BACKSPACE && !screen->types) {
+    if (event->type == EVENT_KEY && event->key == KEY_BACKSPACE && !screen->types)
         changed.key = KEY_BACK;
-        event = &changed;
-    }
+    event = &changed;
     if (event->type == EVENT_KEY && event->key == KEY_BACK && screen == &library_screen &&
         !ui_menu_is_open() && news_waiting()) {
         news_told(); // there is nowhere else to go back to
@@ -932,7 +952,7 @@ void app_event(const Event *event)
     if (event->type == EVENT_PASTE)
         on_paste(event);
     else if (!ui_menu_event(event))
-        screen->event(event);
+        send_event(changed);
 }
 
 void app_pretend(void)
@@ -960,5 +980,6 @@ void app_stop(void)
     config_stop();
     screen = &library_screen;
     frames = 0;
+    above = 0;
     plat_text_input(false);
 }
