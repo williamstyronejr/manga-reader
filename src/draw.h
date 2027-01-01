@@ -1,5 +1,5 @@
 // What the app wants on screen, described without saying how it gets there.
-// Renderers (render_gl.c, render_cpu.c) must produce the same picture from it.
+// Renderers (render_*.c) must produce the same picture from it.
 #ifndef DRAW_H
 #define DRAW_H
 

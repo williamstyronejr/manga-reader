@@ -1,4 +1,4 @@
-// Fingers on the touchpad of a Mac.
+// Fingers on the touchpad of a Mac, for the window of GLFW.
 #ifndef GESTURES_MACOS_H
 #define GESTURES_MACOS_H
 

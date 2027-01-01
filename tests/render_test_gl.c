@@ -1,17 +1,14 @@
-// OpenGL for render_test.c. On Linux it draws to memory, so there is no need for a screen.
+// OpenGL for render_test.c. It draws to memory, so there is no need for a screen.
 #include "../src/render_gl.h"
 #include "render_test.h"
 
-#ifdef __linux__ // before glad, which has some of the same definitions
+// Before glad, which has some of the same definitions.
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
-#endif
 #include <glad/gl.h>
 #include <stdio.h>
 
 static int width, height;
-
-#ifdef __linux__
 static EGLDisplay display;
 
 static bool open_context(void)
@@ -47,33 +44,6 @@ static void gl_close(void)
 {
     eglTerminate(display);
 }
-#else // macOS, until it has a renderer of its own
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
-
-static bool open_context(void)
-{
-    if (!glfwInit())
-        return false;
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
-    glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER, GLFW_FALSE);
-    GLFWwindow *window = glfwCreateWindow(width, height, "render_test", NULL, NULL);
-    if (!window)
-        return false;
-    glfwMakeContextCurrent(window);
-    return gl_init(glfwGetProcAddress);
-}
-
-static void gl_close(void)
-{
-    glfwTerminate();
-}
-#endif
 
 static bool gl_open(int w, int h)
 {

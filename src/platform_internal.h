@@ -32,6 +32,7 @@ int plat_wait_limit(void);
 
 int glfw_run(void);
 int win32_run(void);
+int macos_run(void);
 
 // Native Wayland backend. Returns false, with nothing opened, if this is not a
 // Wayland session or the compositor lacks something the backend relies on.

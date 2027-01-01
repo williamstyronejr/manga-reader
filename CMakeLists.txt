@@ -10,8 +10,8 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # Static CRT on Windows: one self-contained exe, fewer DLLs to load at startup.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-# GLFW is temporary: only src/platform_glfw.c uses it, and render_test on macOS.
-if(WIN32)
+# GLFW is temporary: only src/platform_glfw.c uses it.
+if(WIN32 OR APPLE)
   option(MANGA_GLFW "Use the window of GLFW and OpenGL instead of the native window" OFF)
 else()
   set(MANGA_GLFW ON)
@@ -239,9 +239,26 @@ if(WIN32)
     target_link_options(manga-reader PRIVATE /ENTRY:mainCRTStartup)
   endif()
 elseif(APPLE)
-  target_sources(manga-reader PRIVATE src/gestures_macos.c src/glass_macos.c src/present_macos.c)
+  # The shaders become part of the program as text, because only Xcode could compile them here.
+  set(metal_source ${CMAKE_CURRENT_BINARY_DIR}/metal_source.c)
+  add_custom_command(
+    OUTPUT ${metal_source}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/src/render_metal.metal
+            -DOUTPUT=${metal_source} -DNAME=metal_source
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+    DEPENDS src/render_metal.metal cmake/embed.cmake VERBATIM)
+  set(metal_libraries "-framework Metal" "-framework CoreGraphics" "-framework CoreFoundation"
+    "-framework Foundation" objc)
+
+  target_sources(manga-reader PRIVATE src/glass_macos.c src/present_macos.c)
+  if(MANGA_GLFW)
+    target_sources(manga-reader PRIVATE src/gestures_macos.c)
+  else()
+    target_sources(manga-reader PRIVATE src/platform_macos.c src/render_metal.c ${metal_source})
+    target_compile_definitions(manga-reader PRIVATE HAVE_MACOS_BACKEND)
+  endif()
   target_link_libraries(manga-reader PRIVATE
-    "-framework CoreGraphics" "-framework QuartzCore" "-framework Foundation" objc)
+    "-framework AppKit" "-framework QuartzCore" ${metal_libraries})
 else()
   find_package(PkgConfig REQUIRED)
   # EGL is only needed for its headers; the library is loaded at runtime.
@@ -346,14 +363,13 @@ add_executable(render_test tests/render_test.c src/draw.c src/render_cpu.c src/r
 if(WIN32)
   target_sources(render_test PRIVATE tests/render_test_d3d11.c src/render_d3d11.c ${shaders})
   target_include_directories(render_test PRIVATE ${shader_dir})
+elseif(APPLE)
+  target_sources(render_test PRIVATE tests/render_test_metal.c src/render_metal.c ${metal_source})
+  target_link_libraries(render_test PRIVATE ${metal_libraries})
 else()
   target_sources(render_test PRIVATE tests/render_test_gl.c src/render_gl.c)
   target_include_directories(render_test SYSTEM PRIVATE third_party/glad ${EGL_INCLUDE_DIRS})
-  if(APPLE)
-    target_link_libraries(render_test PRIVATE glfw)
-  else()
-    target_link_libraries(render_test PRIVATE ${EGL_LINK_LIBRARIES})
-  endif()
+  target_link_libraries(render_test PRIVATE ${EGL_LINK_LIBRARIES})
 endif()
 if(MSVC)
   target_compile_options(render_test PRIVATE /W4)

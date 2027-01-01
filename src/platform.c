@@ -182,6 +182,8 @@ int plat_run(const AppDesc *app)
     int exit_code = 0;
 #ifdef HAVE_WIN32_BACKEND
     exit_code = win32_run();
+#elif defined(HAVE_MACOS_BACKEND)
+    exit_code = macos_run();
 #else
 #ifdef HAVE_WAYLAND_BACKEND
     if (!wayland_run(&exit_code))
