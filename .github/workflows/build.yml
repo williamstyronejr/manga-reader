@@ -55,9 +55,19 @@ jobs:
           "$program" --screenshot shot.png --size 900x600 books | grep Drawn
           test -s shot.png
 
+      # With these, Direct3D says what the app does wrong, and the next step fails.
+      - name: Get the checks of Direct3D
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+
+      # With the GPU and with the processor. There is no GPU here, but drivers that do without.
       - name: Compare the renderers
-        if: runner.os == 'Linux'
-        run: ./build/render_test
+        if: runner.os != 'macOS'
+        run: |
+          test_program=build/render_test
+          if [ "$RUNNER_OS" = Windows ]; then test_program=build/Release/render_test.exe; fi
+          "$test_program"
 
       # Opens a real window, draws one frame and exits; fails if any step fails.
       - name: Open a window (Linux)

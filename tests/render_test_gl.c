@@ -47,7 +47,7 @@ static void gl_close(void)
 {
     eglTerminate(display);
 }
-#else // until these systems have renderers of their own
+#else // macOS, until it has a renderer of its own
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
