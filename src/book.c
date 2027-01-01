@@ -787,6 +787,18 @@ static bool make_room(int index, size_t largest, bool closest, size_t *used)
     return true;
 }
 
+void book_pictures_lost(void)
+{
+    for (int i = 0; i < b.view.page_count; i++) {
+        Page *page = &b.view.pages[i];
+        bool lost = false;
+        for (int part = 0; part < page->part_count; part++)
+            lost = lost || page->parts[part].texture;
+        if (lost)
+            free_page(page);
+    }
+}
+
 void book_want(int first, int last, int before, int after)
 {
     size_t largest = 0, used = 0;

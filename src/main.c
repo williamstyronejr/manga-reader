@@ -30,6 +30,28 @@ static void report_startup(bool gpu, bool settled)
         plat_quit();
 }
 
+#ifdef _WIN32
+// Acts as if the driver of the GPU crashed, often enough to end up without the GPU, and prints
+// how long it takes each time until the window is drawn again.
+static void report_recovery(bool gpu, bool settled)
+{
+    static int crashes;
+    if (!settled)
+        return;
+    if (crashes)
+        printf("recovered:   %.2f ms\n", (double)(plat_now_ns() - start_ns) / 1e6);
+    fflush(stdout);
+    if (!gpu || crashes++ == 5) {
+        puts(gpu ? "done" : "no GPU");
+        plat_quit();
+        return;
+    }
+    start_ns = plat_now_ns();
+    plat_lose_gpu();
+    plat_request_redraw();
+}
+#endif
+
 int main(int argc, char **argv)
 {
     start_ns = plat_now_ns();
@@ -46,6 +68,7 @@ int main(int argc, char **argv)
         .draw = app_draw,
         .event = app_event,
         .work = app_work,
+        .pictures_lost = app_pictures_lost,
     };
     const char *folder = NULL, *picture = NULL, *screen = "library";
     int width = app.width, height = app.height;
@@ -54,6 +77,10 @@ int main(int argc, char **argv)
         // Print the time from main() to the first frame, then exit.
         if (strcmp(argv[i], "--bench-startup") == 0) {
             app.presented = report_startup;
+#ifdef _WIN32
+        } else if (strcmp(argv[i], "--bench-recovery") == 0) {
+            app.presented = report_recovery;
+#endif
         } else if (strcmp(argv[i], "--cpu") == 0) {
             app.cpu_only = true;
         } else if (strcmp(argv[i], "--show-config") == 0) {

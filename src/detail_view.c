@@ -258,6 +258,14 @@ static void make_light(const uint32_t *colors)
     light.image = (Image){.width = LIGHT_W, .height = LIGHT_H, .pixels = pixels};
 }
 
+void detail_view_pictures_lost(void)
+{
+    if (!light.image.texture)
+        return;
+    image_free(&light.image);
+    memset(light.colors, 0, sizeof light.colors); // so that it is made again
+}
+
 static void draw_light(DrawList *list, const char *title, float up)
 {
     const Manga *manga = library_find(title);

@@ -34,6 +34,7 @@ void search_for(const Extractor *site, const char *words, const char *language, 
 void search_more(void);                       // adds to the results, unless it is at it already
 void search_want_covers(int first, int last); // the results from first up to last
 const Search *search_update(void);            // takes in what has arrived
+void search_pictures_lost(void);             // see AppDesc
 void search_stop(void);
 
 #endif

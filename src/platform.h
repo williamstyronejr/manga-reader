@@ -78,6 +78,9 @@ typedef struct {
     // Optional, called on plat_wake and when the time of plat_redraw_at has come. Also while
     // the window is hidden, when some systems let nobody draw.
     void (*work)(void);
+    // Optional: the GPU has lost its copies of all pictures, because its driver has crashed or
+    // was replaced. An Image with a texture has nothing else left, so free it and load it again.
+    void (*pictures_lost)(void);
     // Optional, called after each frame goes to the OS. The first frames may be
     // drawn by the CPU while the GPU loads; settled means that is over.
     void (*presented)(bool gpu, bool settled);
@@ -94,6 +97,8 @@ void plat_request_redraw(void);
 // forget it, so whoever still needs it asks again while drawing.
 void plat_redraw_at(uint64_t ns);
 void plat_quit(void);
+// For tests: acts as if the driver of the GPU had crashed. Does nothing but on Windows.
+void plat_lose_gpu(void);
 void plat_paste(void); // asks for EVENT_PASTE; nothing comes if there is no text
 // While on, a key that types something gives EVENT_TEXT instead of EVENT_KEY.
 void plat_text_input(bool on);

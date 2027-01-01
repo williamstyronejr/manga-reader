@@ -3,9 +3,15 @@
 // The first frame is drawn by the CPU, so the window shows up right away. Meanwhile a second
 // thread loads the GPU driver; then Direct3D takes over the same window. If there is no
 // Direct3D, the CPU goes on drawing.
+//
+// If the driver crashes or is replaced, Direct3D starts over with a new device. The CPU cannot
+// fill in then, because Windows does not show what it draws in a window that Direct3D has used.
+// So the last frame stays for a moment, and if the driver does not come back, or keeps
+// crashing, the driver of Windows that does without a GPU is used.
 #define INITGUID
 #include "render_d3d11.h"
 
+#include <d3d11_4.h>
 #include <dxgi1_3.h>
 #include <windowsx.h>
 
@@ -28,9 +34,16 @@
 #define LATE_FRAME_NS 100000000u
 // How often to look whether the window can be seen again, after the system said it cannot.
 #define HIDDEN_NS 500000000u
+// Crashes of the driver count together if there is less than this between them.
+#define CRASHES_NS 60000000000u
 
 enum {
     TIMER = 1,
+    GPU_CRASHES = 3, // after more than these, do without the GPU...
+    MAX_CRASHES = 6, // ...and after more than these, give up
+    GPU_TRIES = 20,  // to open it again, while its driver is being replaced
+    GPU_TRY_MS = 100,
+    MICROSOFT = 0x1414, NO_GPU = 0x8C, // what the driver that does without a GPU calls itself
     SWAP_CHAIN_FLAGS = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
     // These are places on the keyboard, named after the US layout.
     PLACE_V = 0x2F,
@@ -54,6 +67,11 @@ static struct {
 
     GpuState state;
     Thread loading;
+    bool gpu_only;       // the GPU has drawn to the window, so the CPU no longer can
+    bool software;       // there is no real GPU behind it
+    int crashes;         // one after the other
+    uint64_t crashed_at; // the last time
+    IDXGIFactory2 *factory;
     IDXGISwapChain2 *chain;
     int chain_width, chain_height;
     uint32_t chain_background;
@@ -78,10 +96,18 @@ static void fail(const char *message)
 
 // ---------------------------------------------------------------- GPU
 
+// What it reads of `w` does not change while it runs.
 THREAD_FUNCTION(gpu_thread)
 {
     (void)arg;
-    return d3d_init(D3D_DRIVER_TYPE_HARDWARE, 0);
+    if (!w.gpu_only)
+        return d3d_init(D3D_DRIVER_TYPE_HARDWARE, 0);
+    for (int i = 0; i < GPU_TRIES && w.crashes <= GPU_CRASHES; i++) {
+        if (d3d_init(D3D_DRIVER_TYPE_HARDWARE, 0))
+            return true;
+        Sleep(GPU_TRY_MS);
+    }
+    return d3d_init(D3D_DRIVER_TYPE_WARP, 0);
 }
 
 static void gpu_start(void)
@@ -98,7 +124,9 @@ static void gpu_finish_loading(void)
     GetExitCodeThread(w.loading, &ok);
     CloseHandle(w.loading);
     w.state = ok ? GPU_LOADED : GPU_NONE;
-    if (!ok)
+    if (!ok && w.gpu_only && !plat.quit)
+        fail("the GPU stopped responding");
+    else if (!ok && !w.gpu_only)
         fprintf(stderr, "manga-reader: no Direct3D 11, drawing with the CPU instead\n");
     w.next_frame = 0;
     plat.dirty = true;
@@ -133,16 +161,31 @@ static void chain_close(void)
         CloseHandle(w.pace);
     if (w.chain)
         IDXGISwapChain2_Release(w.chain);
+    if (w.factory)
+        IDXGIFactory2_Release(w.factory);
     w.pace = NULL;
     w.chain = NULL;
+    w.factory = NULL;
+}
+
+// Wakes us up if the driver crashes while there is nothing to draw: the window may be empty
+// then. Windows can do that since version 1607 of Windows 10; before, the next frame tells.
+static void watch_device(void)
+{
+    ID3D11Device4 *device = NULL;
+    DWORD number;
+    if (FAILED(ID3D11Device_QueryInterface(d3d_device(), &IID_ID3D11Device4, (void **)&device)))
+        return;
+    ID3D11Device4_RegisterDeviceRemovedEvent(device, w.poke, &number);
+    ID3D11Device4_Release(device);
 }
 
 static bool chain_open(void)
 {
     IDXGIDevice *device = NULL;
     IDXGIAdapter *adapter = NULL;
-    IDXGIFactory2 *factory = NULL;
     IDXGISwapChain1 *chain = NULL;
+    DXGI_ADAPTER_DESC about = {0};
     DXGI_SWAP_CHAIN_DESC1 desc = {
         .Width = (UINT)w.width, .Height = (UINT)w.height,
         .Format = DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc.Count = 1,
@@ -154,18 +197,19 @@ static bool chain_open(void)
     if (SUCCEEDED(ID3D11Device_QueryInterface(d3d_device(), &IID_IDXGIDevice,
                                               (void **)&device)) &&
         SUCCEEDED(IDXGIDevice_GetAdapter(device, &adapter)) &&
-        SUCCEEDED(IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory2, (void **)&factory)) &&
-        SUCCEEDED(IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)d3d_device(),
+        SUCCEEDED(IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory2, (void **)&w.factory)) &&
+        SUCCEEDED(IDXGIFactory2_CreateSwapChainForHwnd(w.factory, (IUnknown *)d3d_device(),
                                                        w.window, &desc, NULL, NULL, &chain))) {
-        IDXGIFactory2_MakeWindowAssociation(factory, w.window,
+        IDXGIFactory2_MakeWindowAssociation(w.factory, w.window,
                                             DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
         IDXGISwapChain1_QueryInterface(chain, &IID_IDXGISwapChain2, (void **)&w.chain);
         IDXGISwapChain1_Release(chain);
     }
-    if (factory)
-        IDXGIFactory2_Release(factory);
-    if (adapter)
+    if (adapter) {
+        IDXGIAdapter_GetDesc(adapter, &about);
         IDXGIAdapter_Release(adapter);
+    }
+    w.software = about.VendorId == MICROSOFT && about.DeviceId == NO_GPU;
     if (device)
         IDXGIDevice_Release(device);
     if (w.chain && SUCCEEDED(IDXGISwapChain2_SetMaximumFrameLatency(w.chain, 1)))
@@ -176,12 +220,63 @@ static bool chain_open(void)
     return false;
 }
 
-// Moves the window from CPU to GPU drawing.
+// Lets go of the device, and gets another one.
+static void gpu_restart(void)
+{
+    chain_close();
+    d3d_shutdown();
+    if (plat.app->pictures_lost)
+        plat.app->pictures_lost();
+    while (image_next_dead_texture()) {} // they are gone with the device
+    last_frame_forget(&w.last);
+    w.hidden = w.ready = false;
+    w.next_frame = 0;
+    w.state = GPU_NONE;
+    gpu_start();
+    if (w.state == GPU_NONE)
+        fail("could not start the GPU again");
+    plat.dirty = true;
+}
+
+static void gpu_crashed(void)
+{
+    uint64_t now = plat_now_ns();
+    w.crashes = now - w.crashed_at < CRASHES_NS ? w.crashes + 1 : 1;
+    w.crashed_at = now;
+    if (w.crashes > MAX_CRASHES) {
+        fail("the GPU stopped responding");
+        return;
+    }
+    fprintf(stderr, "manga-reader: the GPU stopped responding (%08lX), starting it again\n",
+            (unsigned long)ID3D11Device_GetDeviceRemovedReason(d3d_device()));
+    gpu_restart();
+}
+
+// Whether the driver is still there, and the best there is. Not while drawing.
+static void gpu_check(void)
+{
+    if (plat.lose_gpu || FAILED(ID3D11Device_GetDeviceRemovedReason(d3d_device()))) {
+        plat.lose_gpu = false;
+        gpu_crashed();
+    } else if (w.software && !IDXGIFactory2_IsCurrent(w.factory)) {
+        fprintf(stderr, "manga-reader: there is another driver for the GPU, starting over\n");
+        w.crashes = 0;
+        gpu_restart();
+    }
+}
+
+// Moves the window from CPU to GPU drawing, or to a new device.
 static void gpu_take_over(void)
 {
     if (chain_open()) {
+        watch_device();
         w.state = GPU_ACTIVE;
+        w.gpu_only = true;
         w.chain_background = UINT32_MAX;
+        return;
+    }
+    if (w.gpu_only) {
+        gpu_crashed();
         return;
     }
     fprintf(stderr, "manga-reader: Direct3D cannot draw to the window, using the CPU\n");
@@ -195,7 +290,7 @@ static void gpu_shutdown(void)
         gpu_finish_loading();
     if (w.state == GPU_ACTIVE)
         chain_close();
-    if (w.state != GPU_NONE)
+    if (w.state == GPU_LOADED || w.state == GPU_ACTIVE)
         d3d_shutdown();
 }
 
@@ -204,7 +299,7 @@ static void gpu_shutdown(void)
 static void present_gpu(bool resized)
 {
     if (!chain_resize()) {
-        fail("the GPU stopped responding");
+        gpu_crashed();
         return;
     }
     // Shows where the window has grown but has no new frame yet.
@@ -226,7 +321,7 @@ static void present_gpu(bool resized)
     w.ready = false;
     w.late = plat_now_ns() + LATE_FRAME_NS;
     if (FAILED(result)) {
-        fail("the GPU stopped responding");
+        gpu_crashed();
     } else if (result == DXGI_STATUS_OCCLUDED) {
         w.hidden = true;
         w.next_frame = plat_now_ns() + HIDDEN_NS;
@@ -245,6 +340,12 @@ static void present_cpu(void)
     }
     cpu_render(&plat.list, pixels, stride);
     present_commit(w.width, w.height);
+}
+
+static bool can_draw(void)
+{
+    return w.width && w.height && !w.drawing && !plat.quit &&
+           !(w.gpu_only && w.state == GPU_LOADING);
 }
 
 static void draw_frame(void)
@@ -266,18 +367,18 @@ static void draw_frame(void)
         gpu_take_over();
     if (w.state == GPU_ACTIVE)
         present_gpu(resized);
-    else
+    else if (!w.gpu_only)
         present_cpu();
     if (take_over && w.state == GPU_ACTIVE)
         present_shutdown(); // frees the CPU frames
-    if (plat.app->presented)
+    if (plat.app->presented && (w.state == GPU_ACTIVE || !w.gpu_only))
         plat.app->presented(w.state == GPU_ACTIVE, w.state != GPU_LOADING);
     w.drawing = false;
 }
 
 static bool should_draw(void)
 {
-    if (!plat.dirty || !w.width || w.drawing || plat.quit)
+    if (!plat.dirty || !can_draw())
         return false;
     uint64_t now = plat_now_ns();
     if (w.hidden) {
@@ -330,6 +431,8 @@ static bool take_turn(void)
         paste();
     if (w.state == GPU_LOADING && WaitForSingleObject(w.loading, 0) == WAIT_OBJECT_0)
         gpu_finish_loading();
+    if (w.state == GPU_ACTIVE && !w.drawing && !plat.quit)
+        gpu_check();
     if (!should_draw())
         return false;
     draw_frame();
@@ -515,7 +618,7 @@ static void on_size(int width, int height)
     w.resized = w.resized || width != w.width || height != w.height;
     w.width = width;
     w.height = height;
-    if (!w.resized || !width || !height || w.drawing || plat.quit)
+    if (!w.resized || !can_draw())
         return;
     // Right now, so that the frame changes together with the border of the window.
     last_frame_forget(&w.last);
@@ -751,8 +854,8 @@ int win32_run(void)
     CloseHandle(w.poke);
     // There is nowhere else to read it. (Who measures the time of the start can.)
     if (w.failed && !plat.app->presented)
-        MessageBoxW(NULL, L"The graphics driver has stopped or was replaced. Please open the "
-                          L"app again. What you have read is saved.",
+        MessageBoxW(NULL, L"The graphics driver keeps failing. Please open the app again. What "
+                          L"you have read is saved.",
                     L"Manga Reader", MB_ICONERROR);
     return w.failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }
