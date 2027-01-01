@@ -1,4 +1,5 @@
 #include "download.h"
+#include "fetch.h"
 #include "fs.h"
 #include "picture.h"
 #include "platform.h"
@@ -7,9 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WORKERS = 4, MAX_PICTURE = 64 << 20, ATTEMPTS = 4, MAX_REPORTS = 200 };
-#define REPORT_NS 5000000000u        // that one report may take
-#define REPORT_PAUSE_NS 300000000000u // without reports after one has failed
+enum { WORKERS = 4, ATTEMPTS = 4 };
 
 typedef enum { WAITING, STARTING, LOADING, FINISHING, DONE, FAILED } State;
 typedef enum { PAGE_TO_DO, PAGE_TAKEN, PAGE_DONE } PageState;
@@ -33,13 +32,6 @@ typedef struct Item {
     int done, active; // pages; the latter are being loaded
 } Item;
 
-typedef struct Report {
-    struct Report *next;
-    const Extractor *site;
-    PageReport page;
-    char url[];
-} Report;
-
 static struct {
     char *library; // fixed while threads run
 
@@ -47,10 +39,7 @@ static struct {
     Condition work;
     bool quit;
     Item *items; // in the order they were asked for
-    Report *reports; // latest first
-    int report_count;
-    bool reporting;     // one thread is; the others have better things to do
-    uint64_t no_reports; // until then
+    bool paused; // no chapters for now
 
     Thread threads[WORKERS]; // started when first needed
     int thread_count;
@@ -89,22 +78,6 @@ static char *manga_folder(const Item *item)
     return item->result.manga ? fs_join(d.library, item->result.manga) : NULL;
 }
 
-// Loads a picture and saves it as "<name>.<what it really is>".
-static bool save_picture(const HttpAnswer *answer, const char *folder, const char *name,
-                         const char **error)
-{
-    const char *type = answer->status == 200 ? picture_type(answer->data, answer->size) : NULL;
-    char file[40];
-    if (!type)
-        return false;
-    snprintf(file, sizeof file, "%s.%s", name, type);
-    char *path = fs_join(folder, file);
-    if (!path || !fs_write(path, answer->data, answer->size))
-        *error = "The picture could not be saved";
-    free(path);
-    return true;
-}
-
 static bool has_cover(const char *folder)
 {
     FsList list;
@@ -135,7 +108,7 @@ static const char *make_folder(Session *session, Item *item)
         HttpAnswer answer = http_fetch(session->http, r->found.cover, NULL, MAX_PICTURE,
                                        should_stop, item);
         const char *ignored; // it is only a cover
-        save_picture(&answer, folder, "cover", &ignored);
+        fetch_save(&answer, folder, "cover", NULL, &ignored);
         free(answer.data);
     }
     free(folder);
@@ -150,42 +123,54 @@ static const char *look_up(Session *session, Item *item)
     return error || should_stop(item) || !r->manga ? error : make_folder(session, item);
 }
 
+// Takes over the pages that were loaded to read them online. Returns whether this one is there.
+static bool copy_page(const char *from, const char *to, const char *name)
+{
+    char *source = fs_join(from, name), *copy = fs_join(to, name);
+    size_t size;
+    unsigned char *data = source && copy ? fs_read(source, MAX_PICTURE, &size) : NULL;
+    bool ok = data && picture_type(data, size) && fs_write(copy, data, size);
+    free(data);
+    free(source);
+    free(copy);
+    return ok;
+}
+
 // Finds out what the pages are, and which are there from last time.
 static const char *start_chapter(Session *session, Item *item)
 {
-    const DownloadResult *r = &item->result;
-    char *manga = manga_folder(item);
-    // Named after the address: pages from another site or team must not mix.
-    uint64_t hash = 14695981039346656037u;
-    for (const char *c = item->link; *c; c++)
-        hash = (hash ^ (unsigned char)*c) * 1099511628211u;
-    char name[40];
-    snprintf(name, sizeof name, ".%016llx.part", (unsigned long long)hash);
+    char *manga = manga_folder(item), name[40];
+    snprintf(name, sizeof name, ".%016llx.part", (unsigned long long)fetch_hash(item->link));
     item->folder = manga ? fs_join(manga, name) : NULL;
     free(manga);
     if (!item->folder)
         return out_of_memory;
 
-    const char *error = r->site->find_pages(session, item->link, &item->pages);
+    const char *error = item->result.site->find_pages(session, item->link, &item->pages);
     if (error)
         return error;
-    item->page_states = calloc((size_t)item->pages.count, 1);
-    if (!item->page_states)
-        return out_of_memory;
-    fs_make_dirs(item->folder);
-    FsList list;
-    if (!fs_list(item->folder, &list))
-        return "The library folder cannot be written to";
-    for (int i = 0; i < list.count; i++) {
-        int page = atoi(list.entries[i].name) - 1;
-        if (picture_is_supported(list.entries[i].name) && page >= 0 &&
-            page < item->pages.count && item->page_states[page] == PAGE_TO_DO) {
-            item->page_states[page] = PAGE_DONE;
+    int count = item->pages.count;
+    item->page_states = calloc((size_t)count, 1);
+    FetchName *here = calloc((size_t)count, sizeof *here);
+    FetchName *read = calloc((size_t)count, sizeof *read);
+    char *cache = fetch_cache(item->link);
+    if (!item->page_states || !here || !read)
+        error = out_of_memory;
+    if (!error)
+        fs_make_dirs(item->folder);
+    if (!error && fetch_find(item->folder, here, count) < 0)
+        error = "The library folder cannot be written to";
+    if (!error && cache)
+        fetch_find(cache, read, count);
+    for (int i = 0; !error && i < count && !should_stop(item); i++)
+        if (here[i][0] || (read[i][0] && copy_page(cache, item->folder, read[i]))) {
+            item->page_states[i] = PAGE_DONE;
             item->done++;
         }
-    }
-    fs_list_free(&list);
-    return NULL;
+    free(cache);
+    free(here);
+    free(read);
+    return error;
 }
 
 static const char *finish_chapter(Item *item)
@@ -219,64 +204,6 @@ static const char *renew_pages(Session *session, Item *item)
     return error;
 }
 
-static void add_report(const Extractor *site, PageReport page)
-{
-    size_t size = strlen(page.url) + 1;
-    Report *report = site->report ? malloc(sizeof *report + size) : NULL;
-    if (!report)
-        return;
-    *report = (Report){.site = site, .page = page};
-    memcpy(report->url, page.url, size);
-    report->page.url = report->url;
-    mutex_lock(&d.lock);
-    bool wanted = d.report_count < MAX_REPORTS && plat_now_ns() >= d.no_reports;
-    if (wanted) {
-        report->next = d.reports;
-        d.reports = report;
-        d.report_count++;
-    }
-    mutex_unlock(&d.lock);
-    if (!wanted)
-        free(report);
-}
-
-static bool report_should_stop(void *context)
-{
-    mutex_lock(&d.lock);
-    bool quit = d.quit;
-    mutex_unlock(&d.lock);
-    return quit || plat_now_ns() > *(const uint64_t *)context;
-}
-
-static void free_reports(void) // with the lock held
-{
-    while (d.reports) {
-        Report *next = d.reports->next;
-        free(d.reports);
-        d.reports = next;
-    }
-    d.report_count = 0;
-}
-
-static void send_report(Http *http) // with the lock held
-{
-    Report *report = d.reports;
-    d.reports = report->next;
-    d.report_count--;
-    d.reporting = true;
-    mutex_unlock(&d.lock);
-    uint64_t end = plat_now_ns() + REPORT_NS;
-    Session session = {http, report_should_stop, &end};
-    bool ok = report->site->report(&session, &report->page);
-    free(report);
-    mutex_lock(&d.lock);
-    d.reporting = false;
-    if (!ok) {
-        d.no_reports = plat_now_ns() + REPORT_PAUSE_NS;
-        free_reports();
-    }
-}
-
 static const char *load_page(Session *session, Item *item, int index)
 {
     const char *error = NULL;
@@ -292,16 +219,7 @@ static const char *load_page(Session *session, Item *item, int index)
         mutex_unlock(&d.lock);
         if (!url)
             return out_of_memory;
-        char name[16];
-        snprintf(name, sizeof name, "%03d", index + 1);
-        uint64_t start = plat_now_ns();
-        HttpAnswer answer = http_fetch(session->http, url, NULL, MAX_PICTURE, should_stop, item);
-        int milliseconds = (int)((plat_now_ns() - start) / 1000000u);
-        bool ok = save_picture(&answer, item->folder, name, &error);
-        if (!should_stop(item))
-            add_report(item->result.site,
-                       (PageReport){url, ok, answer.cached, answer.size, milliseconds});
-        free(answer.data);
+        bool ok = fetch_page(session, item->result.site, url, item->folder, index, NULL, &error);
         free(url);
         if (ok)
             return error;
@@ -315,7 +233,7 @@ static Item *next_work(int *page)
 {
     bool chapter_busy = false; // the next chapter begins when no page is left to take
     *page = -1;
-    for (Item *item = d.items; item; item = item->next) {
+    for (Item *item = d.paused ? NULL : d.items; item; item = item->next) {
         chapter_busy = chapter_busy || (item->result.chapter && item->state == STARTING);
         if (item->state != LOADING || item->cancelled || item->result.error)
             continue;
@@ -326,7 +244,7 @@ static Item *next_work(int *page)
             }
     }
     for (Item *item = d.items; item; item = item->next)
-        if (item->state == WAITING && !(item->result.chapter && chapter_busy))
+        if (item->state == WAITING && !(item->result.chapter && (chapter_busy || d.paused)))
             return item;
     return NULL;
 }
@@ -381,22 +299,33 @@ static void begin(Session *session, Item *item) // with the lock held
     }
 }
 
+static bool is_quitting(void)
+{
+    mutex_lock(&d.lock);
+    bool quit = d.quit;
+    mutex_unlock(&d.lock);
+    return quit;
+}
+
 THREAD_FUNCTION(worker)
 {
     (void)arg;
     thread_lower_priority();
     Session session = {.http = http_open(), .stop = should_stop};
+    bool idle = false; // there are no reports either
     mutex_lock(&d.lock);
     while (!d.quit) {
         int page;
         Item *item = next_work(&page);
         if (!item) {
-            if (d.reports && !d.reporting)
-                send_report(session.http);
-            else
+            if (idle)
                 condition_wait(&d.work, &d.lock);
+            mutex_unlock(&d.lock);
+            idle = !fetch_report(session.http, is_quitting);
+            mutex_lock(&d.lock);
             continue;
         }
+        idle = false;
         session.context = item;
         if (page < 0) {
             begin(&session, item);
@@ -448,9 +377,19 @@ void download_stop(void)
         if (item->state != DONE)
             remove_item(item);
     }
-    free_reports();
+    fetch_forget_reports();
     free(d.library);
     d.library = NULL;
+}
+
+void download_pause(bool paused)
+{
+    mutex_lock(&d.lock);
+    bool changed = d.paused != paused;
+    d.paused = paused;
+    mutex_unlock(&d.lock);
+    if (changed)
+        condition_wake_all(&d.work);
 }
 
 static void add_item(Item *item)

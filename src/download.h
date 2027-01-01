@@ -31,6 +31,10 @@ void download_start(const char *library_path);
 // Soon, even if downloads are running. What is complete can still be taken.
 void download_stop(void);
 
+// For when something else needs the connection more. Loads no further pages until that is over,
+// but still looks up manga.
+void download_pause(bool paused);
+
 // Asks a site what it has of a manga: with `manga`, the name of its folder, for one
 // in the library; with NULL for another one, which then waits for download_add.
 // `refresh`: it is known to have this link already. Returns false if there is no extractor.

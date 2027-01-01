@@ -18,6 +18,7 @@ typedef struct {
     char *manga, *chapter; // as they were given
     const char *error;     // why it is still there, or NULL
 } Removal;
+extern const char remove_not_there[]; // the error if it was gone already
 
 // Comes after a call to plat_wake.
 bool remove_take(Removal *removal); // free it with remove_free

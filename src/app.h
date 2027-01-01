@@ -41,6 +41,10 @@ void app_stay(void);    // do not open the manga once it has been added
 // Moves a chapter, or with NULL the whole manga, to the trash. If that manga is open, its
 // screen closes. For a chapter without a folder of its own it is the manga that goes.
 void app_remove(const char *manga, const char *chapter);
+// For the chapter that is being read online, because its copy on disk is damaged: moves that
+// to the trash and downloads another one. Reading goes on meanwhile.
+void app_download_again(void);
+bool app_can_download_again(void);
 // For the open manga: what to call it from now on, "" is the name of its folder; and forgets
 // one of its sources, given by the position in the list, and stops downloading from there.
 void app_set_title(const char *title);

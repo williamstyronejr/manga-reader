@@ -22,6 +22,7 @@ typedef struct {
 typedef struct {
     const char *name; // of its folder or file, or "" for pages without one
     Progress progress;
+    int pages;      // how many it had when it was last read, or 0
     int64_t choice; // the offer that the user wants for it, 0: the best one
     int64_t origin; // the offer that the pages on disk were taken from, 0: unknown
 } StoredChapter;
@@ -183,8 +184,10 @@ typedef struct {
 } StoredRecents;
 
 // As with store_load, there always is an answer, and only the latest question counts. Leaves
-// out manga of which everything on disk has been read.
-void store_load_recent(void);
+// out manga of which everything has been read, on disk and online. `language` is for manga that
+// have none of their own. `knows` tells whether chapters can be read from a site; it is called
+// on another thread.
+void store_load_recent(const char *language, bool (*knows)(const char *site));
 bool store_take_recent(StoredRecents *recent); // free it with store_free_recent
 bool store_is_loading_recent(void); // the answer has yet to come
 void store_free_recent(StoredRecents *recent);

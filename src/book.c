@@ -2,6 +2,7 @@
 #include "chapter.h"
 #include "fs.h"
 #include "library.h"
+#include "online.h"
 #include "picture.h"
 #include "platform.h"
 #include "settings.h"
@@ -18,6 +19,9 @@ enum { MAX_WIDTH = 4096, MAX_AREA = 16 << 20 };
 // can take 200 MB each. See book_want for what is loaded even if it is too much. The user
 // can switch this off.
 #define MAX_MEMORY ((size_t)256 << 20)
+// Pages that are loaded from a website ahead of the one on screen. They only take space on the
+// disk before it is their turn.
+enum { AHEAD = 6 };
 
 typedef enum { LIST_CHAPTERS, LIST_PAGES, LOAD_PAGE, COUNT_PAGES } JobKind;
 
@@ -45,6 +49,7 @@ static struct {
     bool by_volume;        // main thread only; for sorting
     const Offer **offers;  // main thread only; the chapters point into this
     int keep_first, keep_last; // pages; main thread only
+    bool asked;            // main thread only; a website, about the chapter being read
 
     Mutex lock; // guards everything below
     Condition work;
@@ -224,6 +229,12 @@ static void cut_queue(int length) // with the lock held
     }
 }
 
+static void start_workers(void)
+{
+    while (b.thread_count < WORKERS && thread_start(&b.threads[b.thread_count], worker, NULL))
+        b.thread_count++;
+}
+
 // Makes everything asked for so far obsolete, except for counting. `reading` tells whether
 // a chapter is open from now on.
 static void request(Job *job, bool reading)
@@ -238,10 +249,8 @@ static void request(Job *job, bool reading)
         job->generation = b.generation;
     mutex_unlock(&b.lock);
     condition_wake_all(&b.work);
-
-    while (job && b.thread_count < WORKERS &&
-           thread_start(&b.threads[b.thread_count], worker, NULL))
-        b.thread_count++;
+    if (job)
+        start_workers();
 }
 
 static void free_pages(void)
@@ -254,6 +263,15 @@ static void free_pages(void)
     b.view.pages = NULL;
     b.view.page_count = 0;
     b.view.pages_listed = false;
+}
+
+static void stop_reading(void)
+{
+    free_pages();
+    online_close();
+    b.asked = b.view.damaged = false;
+    b.view.online = NULL;
+    b.view.error = NULL;
     b.view.reading = -1;
 }
 
@@ -273,7 +291,7 @@ void book_close(void)
     b.book++;
     mutex_unlock(&b.lock);
 
-    free_pages();
+    stop_reading();
     for (int i = 0; i < b.view.chapter_count; i++)
         free_chapter(&b.view.chapters[i]);
     free(b.view.chapters);
@@ -306,18 +324,82 @@ void book_open(const char *library_path, const char *title)
         store_load(copy);
 }
 
-void book_read(int chapter)
+// Where the chapter can be read online: the offer that it is from or would be taken from, or
+// else the best one. But not `except`, which has been tried. NULL if there is none.
+static const Offer *find_online(const Book *book, const Chapter *chapter, const Offer *except)
 {
-    bool here = chapter >= 0 && chapter < b.view.chapter_count && b.view.chapters[chapter].path;
-    request(NULL, here);
-    free_pages();
-    if (!here)
+    for (int i = -1; i < chapter->offer_count; i++) {
+        const Offer *offer = i < 0 ? chapter->offer : chapter->offers[i];
+        if (offer && offer != except && online_knows(book->stored.sources[offer->source].site))
+            return offer;
+    }
+    return NULL;
+}
+
+bool book_can_read(const Book *book, int index)
+{
+    if (index < 0 || index >= book->chapter_count)
+        return false;
+    const Chapter *chapter = &book->chapters[index];
+    return (chapter->path && chapter->pages != 0) || find_online(book, chapter, NULL);
+}
+
+// Asks a website for the chapter that is open. Returns false if there is none to ask.
+static bool read_online(const Offer *except)
+{
+    const Offer *offer = find_online(&b.view, &b.view.chapters[b.view.reading], except);
+    if (!offer)
+        return false;
+    b.view.online = offer;
+    b.asked = true;
+    online_open(b.view.stored.sources[offer->source].site, offer->url);
+    start_workers();
+    return true;
+}
+
+void book_read(int index)
+{
+    const Chapter *chapter = index >= 0 && index < b.view.chapter_count ? &b.view.chapters[index]
+                                                                        : NULL;
+    bool open = chapter && (chapter->path || book_can_read(&b.view, index));
+    request(NULL, open);
+    stop_reading();
+    if (!open)
         return;
-    b.view.reading = chapter;
-    Job *job = new_job(LIST_PAGES, chapter, copy_text(b.view.chapters[chapter].path));
+    b.view.reading = index;
+    if (!chapter->path) {
+        read_online(NULL);
+        return;
+    }
+    Job *job = new_job(LIST_PAGES, index, copy_text(chapter->path));
     if (job)
-        job->archive = b.view.chapters[chapter].archive;
+        job->archive = chapter->archive;
     request(job, true);
+}
+
+void book_retry(void)
+{
+    int count;
+    const char *error;
+    if (!b.view.online || b.asked)
+        return;
+    bool all = online_state(&count, &error) == ONLINE_FAILED;
+    for (int i = 0; i < b.view.page_count; i++) {
+        Page *page = &b.view.pages[i];
+        if (!page->online || page->state != PAGE_BROKEN)
+            continue;
+        page->state = PAGE_UNLOADED;
+        page->error = NULL;
+        page->again = false;
+        if (!all)
+            online_again(i);
+    }
+    if (!all)
+        return;
+    if (!b.view.page_count)
+        b.view.pages_listed = false;
+    b.view.error = NULL;
+    read_online(NULL);
 }
 
 void book_stop(void)
@@ -329,6 +411,7 @@ void book_stop(void)
     condition_wake_all(&b.work);
     for (int i = 0; i < b.thread_count; i++)
         thread_join(b.threads[i]);
+    online_stop();
     b.thread_count = 0;
     b.quit = false; // the tests start over
     free_jobs(b.results);
@@ -383,8 +466,12 @@ static void take_chapters(Job *job)
 static void take_pages(Job *job)
 {
     int count = job->list.count;
-    b.view.pages_listed = true;
     b.view.chapters[b.view.reading].pages = count;
+    if (!count && read_online(NULL)) {
+        b.view.damaged = true;
+        return;
+    }
+    b.view.pages_listed = true;
     b.view.pages = count ? calloc((size_t)count, sizeof *b.view.pages) : NULL;
     for (int i = 0; b.view.pages && i < count; i++) {
         b.view.pages[b.view.page_count++].name = job->list.entries[i].name;
@@ -397,6 +484,24 @@ static bool worth_keeping(int page)
     return page >= b.keep_first && page <= b.keep_last;
 }
 
+// This page could not be read from where it should be. Returns whether there is another way.
+static bool rescue(Page *page, int index)
+{
+    if (page->online) { // the file is damaged, or somebody has emptied the cache
+        page->error = page->again ? "The picture is damaged" : NULL;
+        if (page->again)
+            return false;
+        page->again = true;
+        online_again(index);
+        return true;
+    }
+    if (!b.view.online && !read_online(NULL))
+        return false;
+    b.view.damaged = true;
+    page->online = true; // see follow_online
+    return true;
+}
+
 static void take_page(Job *job)
 {
     Page *page = &b.view.pages[job->index];
@@ -406,9 +511,53 @@ static void take_page(Job *job)
         page->height = job->page.height;
         return;
     }
+    if (job->page.state == PAGE_BROKEN && rescue(page, job->index))
+        return;
     job->page.name = page->name;
+    job->page.online = page->online;
+    job->page.error = page->error;
     *page = job->page;
     job->page = (Page){0}; // now ours
+}
+
+// From now on all pages are from the website.
+static void use_online(int count)
+{
+    request(NULL, true); // what is on its way from the disk
+    free_pages();
+    b.view.pages_listed = true;
+    b.view.pages = calloc((size_t)count, sizeof *b.view.pages);
+    for (int i = 0; b.view.pages && i < count; i++)
+        b.view.pages[b.view.page_count++] = (Page){.name = copy_text(""), .online = true};
+    Chapter *chapter = &b.view.chapters[b.view.reading];
+    if (!chapter->path)
+        chapter->pages = count;
+}
+
+// Takes in what a website has answered about the chapter that is open.
+static void follow_online(void)
+{
+    int count;
+    const char *error;
+    OnlineState state = b.asked ? online_state(&count, &error) : ONLINE_ASKING;
+    if (state == ONLINE_ASKING)
+        return;
+    b.asked = false;
+    const Chapter *chapter = &b.view.chapters[b.view.reading];
+    bool from_there = chapter->offer == b.view.online; // the pages on disk are
+    if (state == ONLINE_LISTED) {
+        // Single pages can only be replaced if the others are from there too. The pages of
+        // another team may be others, or in another place.
+        if (!from_there || count != b.view.page_count)
+            use_online(count);
+        return;
+    }
+    if (chapter->path && from_there && !error_is_temporary(error) && read_online(b.view.online))
+        return;
+    if (!b.view.page_count) {
+        b.view.error = error;
+        b.view.pages_listed = true;
+    }
 }
 
 // Chapters without a number come last.
@@ -510,6 +659,7 @@ static void combine(void)
         if (chapter->path) {
             chapter->offer = known ? store_offer(stored, known->origin) : NULL;
         } else {
+            chapter->pages = known ? known->pages : 0;
             chapter->offer = chapter->offers[0];
             for (int k = 0; known && k < chapter->offer_count; k++)
                 if (chapter->offers[k]->id == known->choice)
@@ -564,6 +714,7 @@ Book *book_update(void)
             take_count(job);
         free_job(job);
     }
+    follow_online();
 
     // Not shown before both are there: the list would change under the pointer.
     if (b.folders_listed && !b.view.listed && store_take(&b.view.stored)) {
@@ -600,6 +751,9 @@ void book_save(Progress progress, int64_t session)
         return;
     Chapter *chapter = &b.view.chapters[b.view.reading];
     set_progress(chapter, progress);
+    StoredChapter *known = store_chapter(&b.view.stored, chapter->name);
+    if (known)
+        known->pages = b.view.page_count;
     store_save(b.view.title, chapter->name, progress, b.view.page_count, session);
 }
 
@@ -662,7 +816,7 @@ int book_next(const Book *book, bool *started)
     for (int i = 1; i <= book->chapter_count; i++) {
         int index = (last + i) % book->chapter_count;
         const Chapter *chapter = &book->chapters[index];
-        if (!chapter->progress.read && (!chapter->path || chapter->pages != 0))
+        if (!chapter->progress.read && (!chapter->path || book_can_read(book, index)))
             return index;
     }
     return -1;
@@ -696,6 +850,8 @@ void book_add_pages(const char *manga, const char *name, int pages, int64_t offe
         chapter->pages = pages;
         const Offer *origin = store_offer(&b.view.stored, offer);
         chapter->offer = origin ? origin : chapter->offer;
+        if (i == b.view.reading)
+            b.view.damaged = false;
         break;
     }
     if (b.reloading)
@@ -715,6 +871,11 @@ void book_remove_pages(const char *manga, const char *name)
         chapter->archive = false;
         chapter->pages = 0;
         chapter->offer = chapter->offer_count ? chapter->offers[0] : NULL;
+        if (i == b.view.reading) { // goes on without the files, see app_download_again
+            chapter->offer = b.view.online;
+            for (int k = 0; k < b.view.page_count; k++)
+                b.view.pages[k].online = true;
+        }
         b.outdated = true; // if nobody else has it, it goes from the list
         break;
     }
@@ -735,14 +896,28 @@ static bool enqueue(int index, int *place)
         return false;
     Job *job;
     int from = *place;
-    bool is_new = b.view.pages[index].state == PAGE_UNLOADED;
+    Page *page = &b.view.pages[index];
+    bool is_new = page->state == PAGE_UNLOADED;
     if (is_new) {
         const Chapter *chapter = &b.view.chapters[b.view.reading];
-        job = *place < MAX_QUEUE ? new_job(LOAD_PAGE, index, copy_text(chapter->path)) : NULL;
+        const char *path = chapter->path, *name = page->name;
+        FetchName file;
+        if (page->online) {
+            if (b.asked)
+                return false;
+            OnlinePage there = online_page(index, file, &page->error);
+            if (there == ONLINE_BROKEN)
+                page->state = PAGE_BROKEN;
+            if (there != ONLINE_HERE)
+                return false; // it is not on the disk yet
+            path = online_folder();
+            name = file;
+        }
+        job = *place < MAX_QUEUE ? new_job(LOAD_PAGE, index, copy_text(path)) : NULL;
         if (!job)
             return false;
-        job->archive = chapter->archive;
-        job->name = copy_text(b.view.pages[index].name);
+        job->archive = chapter->archive && !page->online;
+        job->name = copy_text(name);
         if (!job->name) {
             free_job(job);
             return false;
@@ -799,11 +974,31 @@ void book_pictures_lost(void)
     }
 }
 
+// Has the website send the pages that are not on the disk, in the same order.
+static void want_online(int first, int last, int before, int after)
+{
+    int pages[64], count = 0;
+    enum { MOST = sizeof pages / sizeof *pages - 1 }; // two are added at a time
+    after = after > AHEAD ? after : AHEAD;
+    for (int i = first; i <= last && count < MOST; i++)
+        if (i < b.view.page_count && b.view.pages[i].online)
+            pages[count++] = i;
+    for (int i = 1; (i <= before || i <= after) && count < MOST; i++) {
+        if (i <= after && last + i < b.view.page_count && b.view.pages[last + i].online)
+            pages[count++] = last + i;
+        if (i <= before && first - i >= 0 && b.view.pages[first - i].online)
+            pages[count++] = first - i;
+    }
+    online_want(pages, count);
+}
+
 void book_want(int first, int last, int before, int after)
 {
     size_t largest = 0, used = 0;
     if (settings_get()->whole_chapter) // more than fit in the queue follow later
         before = after = b.view.page_count;
+    if (b.view.online && !b.asked)
+        want_online(first, last, before, after);
     for (int i = 0; i < b.view.page_count; i++) {
         size_t size = page_memory(i, 0);
         largest = size > largest ? size : largest;

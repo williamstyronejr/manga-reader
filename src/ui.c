@@ -591,7 +591,7 @@ void ui_say(const char *text, bool stays)
     plat_request_redraw();
 }
 
-void ui_draw_message(DrawList *list)
+void ui_draw_message(DrawList *list, float bottom)
 {
     float s = list->scale, opacity = message.stays ? 1 : ui_fade_out(message.gone, 1);
     if (opacity <= 0 || !message.text[0])
@@ -600,7 +600,7 @@ void ui_draw_message(DrawList *list)
     float room = (float)list->width - 80 * s, h = roundf(40 * s);
     float w = roundf(fminf(text_width(message.text, size), room) + 36 * s);
     float x = roundf(((float)list->width - w) / 2);
-    float y = roundf((float)list->height - h - 24 * s);
+    float y = roundf((float)list->height - h - bottom * s);
     ui_panel(list, x, y, w, h, h / 2, opacity);
     text_draw(list, message.text, x + 18 * s, ui_baseline(y, h, size), size,
               ui_opacity(theme.text, opacity), room + 1);

@@ -34,6 +34,8 @@ static char *copy_text(const char *text)
 
 // ---------------------------------------------------------------- Background
 
+const char remove_not_there[] = "it is not there any more";
+
 static const char *put_away(const Removal *what)
 {
     while (download_is_inside(what->manga, what->chapter))
@@ -42,7 +44,7 @@ static const char *put_away(const Removal *what)
     char *path = manga && what->chapter ? fs_join(manga, what->chapter) : manga;
     uint64_t size, modified;
     const char *error = !path                               ? "Out of memory"
-                        : !fs_stat(path, &size, &modified) ? "it is not there any more"
+                        : !fs_stat(path, &size, &modified) ? remove_not_there
                         : !trash_put(path)                 ? "the system did not allow it"
                                                            : NULL;
     if (path != manga)

@@ -3,7 +3,7 @@
 A fast, cross-platform manga library and reader written in C.
 
 Status: shows your library as a grid of covers, the chapters of each manga, and
-their pages, and downloads manga from MangaDex. Used on Linux (Wayland and X11), macOS and
+their pages. Manga from MangaDex can be read right away or downloaded. Used on Linux (Wayland and X11), macOS and
 Windows.
 
 ## Download
@@ -47,7 +47,7 @@ CBZ files are ZIP files with pictures inside, and `.zip` works too. They are rea
 are, without unpacking them to the disk. Those with a password cannot be read, and neither
 can CBR and CB7 files, unless they are ZIP files with the wrong name, as some are.
 
-Or download some: press `F` in the library, or "Search", and type a name. What you have
+Or get some from the web: press `F` in the library, or "Search", and type a name. What you have
 shows at once, and what [MangaDex](https://mangadex.org) has when you stop typing. Click
 a manga to read all about it, and "Add to library" to do that. An address copied from
 your browser works too: press Ctrl+V.
@@ -64,9 +64,23 @@ The other titles are listed below the name of the manga. Click them, or press `T
 which one the app shows, also in the library. This does not rename the folder either, and the
 search still finds the manga by all of them.
 
-Then click a chapter to download it, and again to read it. "Download all" gets all of
-them, one after the other. A download that was stopped goes on where it was when you
-start it again.
+Then click a chapter to read it. It does not have to be downloaded: pages that are not on
+disk come from the website, those next to the one you are at first. To have a chapter without
+the internet too, click the arrow at the end of its row, or select it and press `D`.
+"Download all" gets all of them, one after the other. A download that was stopped goes on
+where it was when you start it again.
+
+- A chapter that is on disk is always read from there. If the copy turns out to be damaged, or
+  is gone, the app gets what is missing from the website and says so; "Download again" in the
+  reader replaces the copy. This takes a manga that is linked to a website, so your own files
+  only have that if you [add one](#languages-and-sources).
+- What you read online is kept for a while, so that going back, or downloading the chapter
+  after all, does not load it again. This takes up to 512 MB in the cache folder. When there is
+  more, the chapters go that you read the longest time ago.
+- While you wait for a page, downloads do too.
+- If a page cannot be loaded, "Try again" or F5 tries once more.
+- The name of the site and of the team that translated the chapter are next to the title of
+  the manga at the top of the reader.
 
 Close the app whenever you like: what is still to be downloaded goes on the next time it
 runs. So do chapters that failed because the site could not be reached. With two windows
@@ -96,7 +110,7 @@ Downloads that are not finished wait until their folder is chosen again.
 Manga that MangaDex rates as erotica are left out of the results. The button at the top
 right of the search shows them, and the app remembers that.
 
-To delete a chapter, move the pointer over it and click the trash can. "Delete" above the
+To delete a chapter from the disk, move the pointer over it and click the trash can. "Delete" above the
 chapters does the same with the whole manga. Or select one with the arrow keys and press
 the Delete key. The files go to the trash of your system, so you can put them back from
 there and press F5; the space on the disk is only free once you empty it. On a network
@@ -112,7 +126,7 @@ tags come from the websites that a manga is linked to, so one that is only on di
 
 The row at the top of the library has the manga that you read last. A click there goes right to
 the page where you stopped, or to the next chapter if you had finished one. Manga of which you
-have read all that is on disk are not in it.
+have read everything, on disk and online, are not in it.
 
 Click a manga to see its chapters, and a chapter to read it. Escape, Backspace or
 the back button of the mouse go back.
@@ -126,7 +140,7 @@ the back button of the mouse go back.
 | Click | open | next page; on the third where reading starts, the previous one |
 | Ctrl + wheel, two fingers, `+` `-` `0` | | zoom; drag to move around |
 | `1` `2` `3` | | single page, dual pages, or one long strip |
-| `D` | | direction: left to right, or right to left |
+| `D` | chapters: download the one that is selected | direction: left to right, or right to left |
 | `F`, Ctrl+F | library: search | |
 | `S` | library: settings; chapters: choose the source, or find one | dual pages: move on by one, if the wrong two are together |
 | `L` | choose the language | choose a chapter |
@@ -134,7 +148,7 @@ the back button of the mouse go back.
 | `T` | library: all tags; chapters: choose the title to show | |
 | `?`, F1 | | show or hide the list of these keys |
 | Delete | move to the trash, after asking | |
-| F5 | look for changes, also on the websites: for all manga, or the one that is open | |
+| F5 | look for changes, also on the websites: for all manga, or the one that is open | try again to load what could not be loaded |
 | Ctrl+V | add the manga whose address was copied | |
 
 On a touch screen, lists and pages follow the finger and glide on after a flick. In the
@@ -345,6 +359,8 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 | `src/tags.c` | Which manga in the library have which tags |
 | `src/store.c` | The database: progress, sources, titles, tags, choices, downloads to come. Extractors hand over what they find with `store_sync` |
 | `src/download.c` | Looks up manga and downloads chapters on background threads |
+| `src/online.c` | Loads the pages of the chapter that is read online, and keeps them in the cache folder for a while |
+| `src/fetch.c` | What these two share: getting pages into a folder, and telling the site how that went |
 | `src/updates.c` | Finds out twice a day which manga have more chapters now, on a background thread |
 | `src/recent.c` | The row at the top of the library, to go on reading |
 | `src/news.c` | The panel that tells about new chapters |
@@ -420,7 +436,7 @@ The font for titles is made with the same program from `InterDisplay-SemiBold.tt
 | Reading progress, sources, titles, tags, new chapters, downloads to come (`library.db`) | `~/.local/share/manga-reader` | `~/Library/Application Support/manga-reader` | `%LOCALAPPDATA%\manga-reader` |
 | Settings (`settings.txt`) | `~/.config/manga-reader` | the same | `%APPDATA%\manga-reader` |
 | Colors and layout, written by you (`config`, `themes`) | the same as above | the same | the same |
-| Covers, safe to delete | `~/.cache/manga-reader` | `~/Library/Caches/manga-reader` | `%LOCALAPPDATA%\manga-reader\cache` |
+| Covers, and pages that were read online (`pages`), safe to delete | `~/.cache/manga-reader` | `~/Library/Caches/manga-reader` | `%LOCALAPPDATA%\manga-reader\cache` |
 
 Progress belongs to the names of folders and files, so it is lost when a manga or a
 chapter is renamed, or a chapter folder is made into a CBZ file. The library folder
