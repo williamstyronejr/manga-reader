@@ -167,10 +167,11 @@ static struct {
     int broken_page; // the server does not have this one; -1: it has them all
     bool more;       // one more chapter than before
     bool slow;       // pages do not come until it is over
+    int covers;      // so many of them come, the others wait; -1: they all come
     int pages, asked, reports, searches; // counted
     int marks, look_ups; // counted: requests about many manga, and about one
     int erotica;     // whether the last search asked for it
-} web = {.lock = MUTEX_INIT, .broken_page = -1};
+} web = {.lock = MUTEX_INIT, .broken_page = -1, .covers = -1};
 
 #define WEB(change)                                                                       \
     do {                                                                                  \
@@ -246,7 +247,8 @@ static HttpAnswer find_answer(int skip, const char *words)
         if (many)
             snprintf(text + used, sizeof text - used,
                      "%s{\"id\":\"000000%02d-0000-4000-8000-00000000000b\",\"attributes\":{"
-                     "\"title\":{\"en\":\"Many %d\"}},\"relationships\":[]}", comma, i, i);
+                     "\"title\":{\"en\":\"Many %d\"}},\"relationships\":[{\"type\":\"cover_art\","
+                     "\"attributes\":{\"fileName\":\"c.png\"}}]}", comma, i, i);
         else if (i == 0)
             snprintf(text + used, sizeof text - used,
                      "{\"id\":\"" UUID(1) "\",\"attributes\":{\"title\":{\"en\":\"New Adventure\"},"
@@ -296,8 +298,16 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
         return answer_text("{}");
     }
     CHECK(!json);
-    if (strncmp(url, "https://uploads.mangadex.org/covers/", 36) == 0)
+    if (strncmp(url, "https://uploads.mangadex.org/covers/", 36) == 0) {
+        for (bool wait = true; wait;) {
+            if (stop(context))
+                return (HttpAnswer){0};
+            WEB(wait = web.covers == 0; web.covers -= web.covers > 0);
+            if (wait)
+                SLEEP_MS(1);
+        }
         return page_picture(1);
+    }
     const char *file = strstr(url, "node.example/data/hash/");
     if (file) {
         while (slow && !stop(context)) {
@@ -1632,14 +1642,18 @@ static void test_search(const char *books)
     settle();
     CHECK(typing && !book->title);
 
-    // More results come when the end is near, without what is there already.
+    // More results come when the end is near, without what is there already, and before the
+    // covers that nobody has begun to load.
     WAIT_FOR(search->state == SEARCH_DONE)
+    WEB(web.covers = 0);
     CHECK(search->count == 20 && search->more);
     for (int i = 0; i < 22; i++) {
         press(KEY_DOWN);
         draw();
     }
+    WEB(web.covers = 1);
     WAIT_FOR(search->count == 25)
+    WEB(web.covers = -1);
     CHECK(!search->more);
     settle();
     for (int i = 0; i < 25; i++) {
@@ -2698,9 +2712,12 @@ static void test_memory(const char *root)
     settle();
     open_manga("Long");
     Book *book = book_update();
-    CHECK(book->chapter_count == 3);
+    CHECK(book->chapter_count == 3 && book->stored.chapter_count == 0); // none was opened
     press(KEY_HOME);
     press(KEY_ENTER);
+    // The next page does not wait for the first, but the others do: they may be too large.
+    WAIT_FOR(book->pages_listed)
+    CHECK(book->pages[1].state != PAGE_UNLOADED && book->pages[2].state == PAGE_UNLOADED);
     press(KEY_1);
     press(KEY_HOME);
     settle();
@@ -2730,14 +2747,15 @@ static void test_memory(const char *root)
     press(KEY_RIGHT);
     settle();
     CHECK(color_at(x, y, GREEN) && strcmp(pages_loaded(), "###-----") == 0);
-    // A strip knows how far away they are. Here, a page is 8000 high.
+    // A strip knows how far away they are, but only once the first is there. Until then the
+    // next one loads too, and it stays because there is room. Here, a page is 8000 high.
     press(KEY_BACK);
     settle();
     press(KEY_ENTER);
     press(KEY_3);
     press(KEY_HOME);
     settle();
-    CHECK(book->reading == 1 && color_at(x, y, RED) && strcmp(pages_loaded(), "#-------") == 0);
+    CHECK(book->reading == 1 && color_at(x, y, RED) && strcmp(pages_loaded(), "##------") == 0);
     scroll(3000, false, false);
     settle();
     CHECK(color_at(x, y, RED) && strcmp(pages_loaded(), "##------") == 0);

@@ -40,7 +40,7 @@ static struct {
     Condition work;
     bool quit;
     int generation;
-    Job *jobs;    // in the order they were asked for
+    Job *jobs;    // results before covers, otherwise in the order they were asked for
     Job *results; // latest first
 
     Thread threads[WORKERS]; // started when first needed
@@ -145,8 +145,9 @@ static void add_job(Job job)
     job.generation = s.generation;
     *copy = job;
     Job **link = &s.jobs;
-    while (*link)
+    while (*link && !(job.words && (*link)->cover))
         link = &(*link)->next;
+    copy->next = *link;
     *link = copy;
     mutex_unlock(&s.lock);
     condition_wake_all(&s.work);

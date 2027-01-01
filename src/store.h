@@ -67,6 +67,7 @@ void store_pretend(void); // before anything else: from now on nothing is saved 
 void store_load(const char *manga);
 bool store_take(StoredManga *manga); // free it with store_free
 void store_free(StoredManga *manga);
+const StoredChapter *store_find_chapter(const StoredManga *manga, const char *chapter); // or NULL
 // Finds a chapter, or adds it. NULL if out of memory. Changes nothing on disk.
 StoredChapter *store_chapter(StoredManga *manga, const char *chapter);
 const Offer *store_offer(const StoredManga *manga, int64_t id); // or NULL

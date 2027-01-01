@@ -1177,23 +1177,39 @@ void store_free(StoredManga *manga)
     *manga = (StoredManga){0};
 }
 
-StoredChapter *store_chapter(StoredManga *manga, const char *name)
+// Where this chapter is or, if it is not there, would have to be.
+static int chapter_place(const StoredManga *manga, const char *name, bool *found)
 {
     int low = 0, high = manga->chapter_count;
     while (low < high) {
-        int middle = (low + high) / 2, order = strcmp(name, manga->chapters[middle].name);
-        if (order == 0)
-            return &manga->chapters[middle];
-        if (order < 0)
+        int middle = (low + high) / 2;
+        if (strcmp(name, manga->chapters[middle].name) <= 0)
             high = middle;
         else
             low = middle + 1;
     }
+    *found = low < manga->chapter_count && strcmp(name, manga->chapters[low].name) == 0;
+    return low;
+}
+
+const StoredChapter *store_find_chapter(const StoredManga *manga, const char *name)
+{
+    bool found;
+    int place = chapter_place(manga, name, &found);
+    return found ? &manga->chapters[place] : NULL;
+}
+
+StoredChapter *store_chapter(StoredManga *manga, const char *name)
+{
+    bool found;
+    int place = chapter_place(manga, name, &found);
+    if (found)
+        return &manga->chapters[place];
     const char *copy = pool_text(&manga->texts, name);
     if (!copy || !array_grow(&manga->chapters, manga->chapter_count, sizeof *manga->chapters))
         return NULL;
-    StoredChapter *chapter = &manga->chapters[low];
-    memmove(chapter + 1, chapter, (size_t)(manga->chapter_count++ - low) * sizeof *chapter);
+    StoredChapter *chapter = &manga->chapters[place];
+    memmove(chapter + 1, chapter, (size_t)(manga->chapter_count++ - place) * sizeof *chapter);
     *chapter = (StoredChapter){.name = copy};
     return chapter;
 }
