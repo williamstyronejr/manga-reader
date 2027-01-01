@@ -137,16 +137,21 @@ bool glass_begin(void *content, int width, int height, const DrawList *list)
     return true;
 }
 
+void *glass_appearance(uint32_t color)
+{
+    double light = (color >> 16 & 255) * 0.2126 + (color >> 8 & 255) * 0.7152 +
+                   (color & 255) * 0.0722;
+    CFStringRef name = light < 127.5 ? CFSTR("NSAppearanceNameDarkAqua")
+                                     : CFSTR("NSAppearanceNameAqua");
+    return SEND(id, id)((id)objc_getClass("NSAppearance"), NAME("appearanceNamed:"), (id)name);
+}
+
 // Without an appearance of its own, the glass would follow the system, not the theme.
 static void set_color(Piece *p, uint32_t color)
 {
     CGFloat red = (CGFloat)(color >> 16 & 255) / 255, green = (CGFloat)(color >> 8 & 255) / 255,
             blue = (CGFloat)(color & 255) / 255;
-    bool dark = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.5;
-    CFStringRef name = dark ? CFSTR("NSAppearanceNameDarkAqua") : CFSTR("NSAppearanceNameAqua");
-    id appearance = SEND(id, id)((id)objc_getClass("NSAppearance"), NAME("appearanceNamed:"),
-                                 (id)name);
-    SEND(void, id)(p->glass, NAME("setAppearance:"), appearance);
+    SEND(void, id)(p->glass, NAME("setAppearance:"), glass_appearance(color));
     id tint = m.tint <= 0 ? NULL
                           : SEND(id, CGFloat, CGFloat, CGFloat, CGFloat)(
                                 (id)objc_getClass("NSColor"),

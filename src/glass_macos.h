@@ -19,4 +19,7 @@ void glass_put(int index, const GlassLayer *layer, const uint32_t *pixels);
 void glass_end(int count);
 void glass_hide(void); // for a frame without it
 
+// An NSAppearance, dark or light, for what the system draws on top of this color, 0xRRGGBB.
+void *glass_appearance(uint32_t color);
+
 #endif

@@ -57,6 +57,7 @@ static struct {
     LastFrame last;
     GlassLayers glass;
     bool has_glass; // the window shows that of the system
+    uint32_t title_color; // 0xFFRRGGBB, behind the title bar. 0: not set yet
 
     GpuState state;
     Thread loading;
@@ -276,6 +277,22 @@ static void measure(void)
     w.scale = (float)scale;
 }
 
+// The title bar is transparent, so it looks like the rest if the window has the same color. Its
+// text follows the theme as well, not the system.
+static void color_title_bar(uint32_t color)
+{
+    color |= 0xFF000000;
+    if (color == w.title_color)
+        return;
+    w.title_color = color;
+    SEND(void, id)(w.window, NAME("setAppearance:"), glass_appearance(color));
+    SEND(void, id)(w.window, NAME("setBackgroundColor:"),
+                   SEND(id, CGFloat, CGFloat, CGFloat, CGFloat)(
+                       CLASS("NSColor"), NAME("colorWithSRGBRed:green:blue:alpha:"),
+                       (CGFloat)(color >> 16 & 255) / 255, (CGFloat)(color >> 8 & 255) / 255,
+                       (CGFloat)(color & 255) / 255, 1));
+}
+
 // Returns whether the window shows a new frame.
 static bool draw_contents(void)
 {
@@ -294,6 +311,7 @@ static bool draw_contents(void)
         }
     }
     plat_build_frame(w.width, w.height, w.scale);
+    color_title_bar(plat.list.background);
     w.next_frame = w.state == GPU_LOADING ? start + LOADING_FRAME_NS
                    : w.state == GPU_NONE ? start + FRAME_NS : 0;
     if (w.state != GPU_ACTIVE) {
@@ -952,6 +970,9 @@ static bool open_window(void)
     SEND(void, long)(w.window, NAME("setTabbingMode:"), 2);               // no tabs
     SEND(void, Number)(w.window, NAME("setCollectionBehavior:"), 1 << 7); // can fill the screen
     SEND(void, id)(w.window, NAME("setTitle:"), text_of(plat.app->title));
+    SEND(void, BOOL)(w.window, NAME("setTitlebarAppearsTransparent:"), YES);
+    if (SEND(BOOL, SEL)(w.window, NAME("respondsToSelector:"), NAME("setTitlebarSeparatorStyle:")))
+        SEND(void, long)(w.window, NAME("setTitlebarSeparatorStyle:"), 1); // none
     // Both renderers give these, and the glass asks the window.
     SEND(void, id)(w.window, NAME("setColorSpace:"),
                    SEND(id)(CLASS("NSColorSpace"), NAME("sRGBColorSpace")));
