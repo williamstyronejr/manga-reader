@@ -1,6 +1,8 @@
 1 ICON "icon.ico"
 
 // Windows shows this name in notifications and in the task manager.
+#define QUOTE(text) #text
+#define VERSION(a, b, c) QUOTE(a) "." QUOTE(b) "." QUOTE(c)
 1 VERSIONINFO
 FILEVERSION APP_MAJOR, APP_MINOR, APP_PATCH, 0
 PRODUCTVERSION APP_MAJOR, APP_MINOR, APP_PATCH, 0
@@ -10,7 +12,9 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "Manga Reader"
+            VALUE "FileVersion", VERSION(APP_MAJOR, APP_MINOR, APP_PATCH)
             VALUE "ProductName", "Manga Reader"
+            VALUE "ProductVersion", VERSION(APP_MAJOR, APP_MINOR, APP_PATCH)
         END
     END
     BLOCK "VarFileInfo"
