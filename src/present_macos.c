@@ -8,9 +8,6 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 
-#define GLFW_EXPOSE_NATIVE_COCOA
-#include <GLFW/glfw3native.h>
-
 static id layer;
 static CGColorSpaceRef color_space;
 static uint32_t *buffer;
@@ -19,9 +16,9 @@ static size_t capacity; // pixels
 // objc_msgSend must be called through a pointer of the method's exact type.
 #define SEND(ret, ...) ((ret (*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
 
-bool present_init(GLFWwindow *window)
+bool present_init(NativeWindow window)
 {
-    id view = glfwGetCocoaView(window);
+    id view = (id)window.window;
     if (!view)
         return false;
     SEND(void, BOOL)(view, sel_registerName("setWantsLayer:"), YES);

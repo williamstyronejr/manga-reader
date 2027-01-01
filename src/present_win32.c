@@ -3,16 +3,16 @@
 
 #include <stdlib.h>
 
-#define GLFW_EXPOSE_NATIVE_WIN32
-#include <GLFW/glfw3native.h>
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 
 static HWND hwnd;
 static uint32_t *buffer;
 static size_t capacity; // pixels
 
-bool present_init(GLFWwindow *window)
+bool present_init(NativeWindow window)
 {
-    hwnd = glfwGetWin32Window(window);
+    hwnd = window.window;
     return hwnd != NULL;
 }
 

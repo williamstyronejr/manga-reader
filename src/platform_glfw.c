@@ -12,11 +12,18 @@
 #ifdef _WIN32
 #include "touch.h"
 #define GLFW_EXPOSE_NATIVE_WIN32
-#include <GLFW/glfw3native.h>
-#include <windowsx.h>
 #elif defined(__APPLE__)
 #include "gestures_macos.h"
 #include "glass_macos.h"
+#define GLFW_EXPOSE_NATIVE_COCOA
+#else
+#define GLFW_EXPOSE_NATIVE_WAYLAND
+#define GLFW_EXPOSE_NATIVE_X11
+#endif
+#include <GLFW/glfw3.h>
+#include <GLFW/glfw3native.h>
+#ifdef _WIN32
+#include <windowsx.h>
 #endif
 
 static struct {
@@ -28,6 +35,20 @@ static struct {
     bool repeated;        // the last key is being held
 } g;
 
+static NativeWindow native_window(void)
+{
+#ifdef _WIN32
+    return (NativeWindow){.window = glfwGetWin32Window(g.window)};
+#elif defined(__APPLE__)
+    return (NativeWindow){.window = glfwGetCocoaView(g.window)};
+#else
+    if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)
+        return (NativeWindow){.window = glfwGetWaylandWindow(g.window),
+                              .display = glfwGetWaylandDisplay()};
+    return (NativeWindow){.display = glfwGetX11Display(), .x11 = glfwGetX11Window(g.window)};
+#endif
+}
+
 #ifdef __APPLE__
 // Draws the frame with the glass of the system, if the app wants it and it is there.
 static bool draw_with_system_glass(void)
@@ -37,13 +58,15 @@ static bool draw_with_system_glass(void)
     static size_t capacity;
     static bool told;
     const DrawList *list = &plat.list;
+    int width, height; // in points
+    glfwGetWindowSize(g.window, &width, &height);
     if (list->system_glass && !glass_available() && !told) {
         fprintf(stderr, "manga-reader: only macOS 26 and later have Apple's glass, "
                         "so this is the app's own\n");
         told = true;
     }
     if (!list->system_glass || !glass_available() || !glass_split(&layers, list) ||
-        !glass_begin(g.window, list)) {
+        !glass_begin(native_window().window, width, height, list)) {
         glass_forget(&layers);
         glass_hide();
         return false;
@@ -323,7 +346,7 @@ static void on_magnify(float factor)
 
 static void listen_to_fingers(void)
 {
-    gestures_listen(g.window, on_magnify);
+    gestures_listen(native_window().window, on_magnify);
 }
 #endif
 
@@ -368,7 +391,7 @@ static bool open_window(void)
         fprintf(stderr, "manga-reader: no OpenGL 3.3, drawing with the CPU instead\n");
     }
     g.window = create_window(false);
-    return g.window && present_init(g.window);
+    return g.window && present_init(native_window());
 }
 
 int glfw_run(void)

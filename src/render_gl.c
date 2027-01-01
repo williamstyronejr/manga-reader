@@ -1,17 +1,14 @@
 #include "render_gl.h"
+#include "render_gpu.h"
 
-#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 #define GLAD_GL_IMPLEMENTATION
 #include <glad/gl.h>
 
-enum { UPLOADS_PER_FRAME = 4 };
-
-// Every shape is one instance of a four-corner strip. Only a different picture
-// needs a new draw call. The fragment shader rounds and smooths the edges.
+// Every shape is one instance of a four-corner strip. The fragment shader rounds and smooths
+// the edges.
 static const char *vertex_source =
     "#version 330 core\n"
     "layout(location = 0) in vec4 rect;\n"
@@ -108,7 +105,6 @@ static struct {
     int part_w, part_h;
     GLuint atlas;
     int atlas_size;
-    bool started;
 } r;
 
 static GLuint compile(GLenum type, const char *source)
@@ -181,7 +177,7 @@ bool gl_init(GlLoader load)
     return glGetError() == GL_NO_ERROR;
 }
 
-static void upload_glyphs(GlyphAtlas *atlas)
+static void take_glyphs(const GlyphAtlas *atlas)
 {
     glActiveTexture(GL_TEXTURE1);
     if (atlas->size != r.atlas_size) { // new, or larger than before
@@ -198,14 +194,14 @@ static void upload_glyphs(GlyphAtlas *atlas)
                         atlas->dirty_bottom - atlas->dirty_top, GL_RED, GL_UNSIGNED_BYTE,
                         atlas->pixels + atlas->dirty_top * atlas->size);
     }
-    atlas->dirty_top = atlas->dirty_bottom = 0;
     glActiveTexture(GL_TEXTURE0);
 }
 
-static void upload_image(Image *image)
+static uint32_t new_texture(const Image *image)
 {
-    glGenTextures(1, &image->texture);
-    glBindTexture(GL_TEXTURE_2D, image->texture);
+    GLuint texture;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image->width, image->height, 0, GL_BGRA,
                  GL_UNSIGNED_INT_8_8_8_8_REV, image->pixels);
     glGenerateMipmap(GL_TEXTURE_2D);
@@ -213,11 +209,22 @@ static void upload_image(Image *image)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    free(image->pixels);
-    image->pixels = NULL;
+    return texture;
 }
 
-// Copies what has been drawn so far, for the glass that comes next.
+static void free_texture(uint32_t texture)
+{
+    glDeleteTextures(1, &texture);
+}
+
+static void draw_quads(int first, int count, uint32_t texture)
+{
+    if (texture)
+        glBindTexture(GL_TEXTURE_2D, texture);
+    point_at(first);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
+}
+
 static void copy_behind(const DrawList *list)
 {
     int w = (list->width + 1) / 2, h = (list->height + 1) / 2;
@@ -247,66 +254,14 @@ static void copy_behind(const DrawList *list)
 
 static bool render(const DrawList *list)
 {
-    for (GLuint texture; (texture = image_next_dead_texture());)
-        glDeleteTextures(1, &texture);
-
-    if (list->glyphs)
-        upload_glyphs(list->glyphs);
-    // The first frame may replace one drawn by the CPU, so it must be complete.
-    int budget = r.started ? UPLOADS_PER_FRAME : list->count;
-    const int all = budget;
-    r.started = true;
-
+    static const GpuSteps steps = {take_glyphs, new_texture, free_texture, draw_quads,
+                                   copy_behind};
     glUniform2f(r.view, (float)list->width, (float)list->height);
-    int cell = draw_glass_cell(list->scale), level = -1; // the texture has half the size
-    for (int size = cell; size > 1; size /= 2)
-        level++;
-    glUniform4f(r.glass, (float)cell, (float)level, GLASS_EDGE * list->scale,
-                fmaxf(GLASS_SHINE * list->scale, 1));
+    GlassSize glass = gpu_glass_size(list->scale);
+    glUniform4f(r.glass, glass.cell, glass.level, glass.edge, glass.line);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)list->count * sizeof *list->quads),
                  list->quads, GL_STREAM_DRAW);
-
-    bool complete = true;
-    GLuint bound = 0;
-    int start = 0; // first shape that is not drawn yet
-    for (int i = 0; i <= list->count; i++) {
-        const Quad *q = i < list->count ? &list->quads[i] : NULL;
-        Image *image = q && q->kind == QUAD_IMAGE ? q->image : NULL;
-        bool glass = q && q->kind == QUAD_GLASS;
-        if (q && !glass && (!image || (bound && image->texture == bound)))
-            continue;
-        if (i > start) {
-            point_at(start);
-            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, i - start);
-        }
-        start = i;
-        if (glass)
-            copy_behind(list);
-        if (!image)
-            continue;
-        if (!image->texture && image->pixels && budget > 0) {
-            upload_image(image);
-            budget--;
-        }
-        if (image->texture) {
-            glBindTexture(GL_TEXTURE_2D, image->texture);
-            bound = image->texture;
-        } else {
-            complete = complete && !image->pixels;
-            start = i + 1; // leave it out for now
-        }
-    }
-    // One at a time, so that an animation in progress stays smooth.
-    for (int i = 0; i < list->upcoming_count; i++) {
-        Image *image = list->upcoming[i];
-        if (image->texture || !image->pixels)
-            continue;
-        if (budget < all)
-            return false;
-        upload_image(image);
-        budget--;
-    }
-    return complete;
+    return gpu_draw(&steps, list);
 }
 
 bool gl_render(const DrawList *list)

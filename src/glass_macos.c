@@ -5,9 +5,6 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 
-#define GLFW_EXPOSE_NATIVE_COCOA
-#include <GLFW/glfw3native.h>
-
 // objc_msgSend must be called through a pointer of the method's exact type.
 #define SEND(ret, ...) ((ret (*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
 #define NAME(name) sel_registerName(name)
@@ -41,7 +38,7 @@ static struct {
 static id hit_nothing(id self, SEL name, CGPoint point)
 {
     (void)self, (void)name, (void)point;
-    return NULL; // clicks go to the view of GLFW, as if there was only that
+    return NULL; // clicks go to the view below, as if there was only that
 }
 
 bool glass_available(void)
@@ -49,9 +46,8 @@ bool glass_available(void)
     return objc_getClass("NSGlassEffectView") != NULL;
 }
 
-static bool make_host(GLFWwindow *window)
+static bool make_host(id content)
 {
-    id content = glfwGetCocoaView(window);
     Class class = objc_allocateClassPair(objc_getClass("NSView"), "MangaReaderGlassHost", 0);
     if (!content || !class)
         return false;
@@ -66,7 +62,7 @@ static bool make_host(GLFWwindow *window)
     SEND(void, id)(content, NAME("addSubview:"), m.host);
 
     // OpenGL draws in the colors of the screen, so what is on top has to do that too.
-    id space = SEND(id)(glfwGetCocoaWindow(window), NAME("colorSpace"));
+    id space = SEND(id)(SEND(id)(content, NAME("window")), NAME("colorSpace"));
     CGColorSpaceRef found = space ? SEND(CGColorSpaceRef)(space, NAME("CGColorSpace")) : NULL;
     m.color_space = found ? CGColorSpaceRetain(found)
                           : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -127,15 +123,13 @@ static void end_changes(void)
     m.pool = NULL;
 }
 
-bool glass_begin(GLFWwindow *window, const DrawList *list)
+bool glass_begin(void *content, int width, int height, const DrawList *list)
 {
     static bool failed;
-    int width, height;
-    glfwGetWindowSize(window, &width, &height);
     if (failed || width <= 0 || height <= 0)
         return false;
     begin_changes();
-    if (!m.host && !make_host(window)) {
+    if (!m.host && !make_host((id)content)) {
         failed = true;
         end_changes();
         return false;
