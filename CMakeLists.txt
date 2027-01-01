@@ -107,6 +107,7 @@ set(app_sources
   src/draw.c
   src/extractor.c
   src/extractor_mangadex.c
+  src/fetch.c
   src/fs.c
   src/glass_layers.c
   src/json.c
@@ -118,6 +119,7 @@ set(app_sources
   src/news.c
   src/recent.c
   src/offer.c
+  src/online.c
   src/picture.c
   src/pool.c
   src/reader_view.c

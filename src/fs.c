@@ -213,6 +213,16 @@ static bool move(const char *from, const char *to)
     return ok;
 }
 
+static void remove_one(const char *path, bool is_dir)
+{
+    wchar_t *wide = widen(path);
+    if (wide && is_dir)
+        RemoveDirectoryW(wide);
+    else if (wide)
+        DeleteFileW(wide);
+    free(wide);
+}
+
 static unsigned long unique_id(void) { return GetCurrentThreadId(); }
 
 char *fs_absolute(const char *path)
@@ -298,6 +308,14 @@ static bool replace_file(const char *from, const char *to)
 }
 
 static bool move(const char *from, const char *to) { return rename(from, to) == 0; }
+
+static void remove_one(const char *path, bool is_dir)
+{
+    if (is_dir)
+        rmdir(path);
+    else
+        unlink(path);
+}
 
 // Unique among running threads, as every thread has its own stack.
 static unsigned long unique_id(void)
@@ -427,6 +445,21 @@ bool fs_rename(const char *from, const char *to)
 {
     uint64_t size, modified;
     return !fs_stat(to, &size, &modified) && move(from, to);
+}
+
+void fs_remove_folder(const char *path)
+{
+    FsList list;
+    if (!fs_list(path, &list))
+        return;
+    for (int i = 0; i < list.count; i++) {
+        char *file = list.entries[i].is_dir ? NULL : fs_join(path, list.entries[i].name);
+        if (file)
+            remove_one(file, false);
+        free(file);
+    }
+    fs_list_free(&list);
+    remove_one(path, true);
 }
 
 // Where files cannot be locked at all, nobody has it.

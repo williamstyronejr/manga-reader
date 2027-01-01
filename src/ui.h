@@ -122,7 +122,7 @@ void ui_stop_asking(void);
 // A line at the bottom of the window. It goes away after a while, or if `stays` is
 // set, with the next one. "" is none.
 void ui_say(const char *text, bool stays);
-void ui_draw_message(DrawList *list); // on top of everything
+void ui_draw_message(DrawList *list, float bottom); // on top of everything, this far up
 
 typedef struct {
     float position, target; // logical units

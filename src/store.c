@@ -147,6 +147,7 @@ typedef struct Job {
     int question; // see below; for all kinds of LOAD except LOAD_DOWNLOADS
     Progress progress;
     int pages;    // for SAVE
+    bool (*knows)(const char *site); // for LOAD_RECENT
     int64_t session;
     int64_t id;       // of a source or an offer
     NameKind names;   // for LOAD_NAMES
@@ -664,7 +665,8 @@ static bool read_chapter(StoredManga *manga, sqlite3_stmt *s)
                      .place = (float)sqlite3_column_double(s, 2),
                      .read = sqlite3_column_int(s, 3) != 0,
                      .last_read = sqlite3_column_int64(s, 4)},
-        .choice = sqlite3_column_int64(s, 5), .origin = sqlite3_column_int64(s, 6)};
+        .choice = sqlite3_column_int64(s, 5), .origin = sqlite3_column_int64(s, 6),
+        .pages = sqlite3_column_int(s, 7)};
     manga->chapter_count += chapter->name != NULL;
     return chapter->name != NULL;
 }
@@ -741,7 +743,7 @@ static StoredManga read_manga(sqlite3 *db, const char *library, const Job *job)
     } parts[] = {
         {read_choices, "SELECT language, source FROM manga WHERE id = " MANGA},
         // Sorted by bytes, like strcmp does it.
-        {read_chapter, "SELECT name, page, place, read, last_read, choice, origin FROM chapter"
+        {read_chapter, "SELECT name, page, place, read, last_read, choice, origin, pages FROM chapter"
                        " WHERE manga = " MANGA " ORDER BY name"},
         {read_source, "SELECT id, site, url, (SELECT name FROM title"
                       " WHERE title.source = source.id ORDER BY position LIMIT 1)"
@@ -987,6 +989,45 @@ static bool has_unread(sqlite3_stmt *is_read, const char *manga, int64_t id)
     return found;
 }
 
+// The same for chapters that can be read online.
+static bool has_unread_online(sqlite3 *db, int64_t id, const Job *job)
+{
+    FsList names = {0}; // of those that were read
+    int capacity = 0;
+    sqlite3_stmt *s, *offers;
+    if (sqlite3_prepare_v2(db, "SELECT name FROM chapter WHERE read AND manga = ?1", -1, &s, NULL) !=
+        SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(s, 1, id);
+    while (sqlite3_step(s) == SQLITE_ROW)
+        fs_list_add(&names, &capacity, (const char *)sqlite3_column_text(s, 0), true);
+    sqlite3_finalize(s);
+    bool found = false;
+    if (sqlite3_prepare_v2(db, "SELECT coalesce(offer.number, -1), coalesce(offer.volume, -1),"
+                               " offer.title, source.site FROM offer JOIN source ON source.id = offer.source"
+                               " JOIN manga ON manga.id = source.manga"
+                               " WHERE manga.id = ?1 AND offer.listed"
+                               " AND offer.language = coalesce(manga.language, ?2)"
+                               " ORDER BY offer.number DESC", // most often it is the last
+                           -1, &offers, NULL) == SQLITE_OK) {
+        sqlite3_bind_int64(offers, 1, id);
+        sqlite3_bind_text(offers, 2, job->chapter, -1, SQLITE_STATIC);
+        while (!found && sqlite3_step(offers) == SQLITE_ROW) {
+            Offer offer = {.number = sqlite3_column_double(offers, 0),
+                           .volume = sqlite3_column_double(offers, 1),
+                           .title = (const char *)sqlite3_column_text(offers, 2)};
+            const char *site = (const char *)sqlite3_column_text(offers, 3);
+            bool read = !offer.title || !site || !job->knows(site);
+            for (int i = 0; i < names.count && !read; i++)
+                read = offer_is_called(&offer, names.entries[i].name);
+            found = !read;
+        }
+    }
+    sqlite3_finalize(offers);
+    fs_list_free(&names);
+    return found;
+}
+
 // The title of the chapter in this row, as the list of chapters would show it.
 static const char *title_of_recent(sqlite3_stmt *s, Pool **texts)
 {
@@ -1023,7 +1064,9 @@ static StoredRecents read_recent(sqlite3 *db, const char *library, const Job *jo
         const char *manga = (const char *)sqlite3_column_text(s, 1);
         StoredRecent item = {.page = sqlite3_column_int(s, 3), .pages = sqlite3_column_int(s, 4),
                              .over = sqlite3_column_int(s, 5) != 0};
-        if (!manga || (item.over && !has_unread(is_read, manga, sqlite3_column_int64(s, 0))))
+        int64_t id = sqlite3_column_int64(s, 0);
+        if (!manga || (item.over && !has_unread(is_read, manga, id) &&
+                       !has_unread_online(db, id, job)))
             continue;
         item.manga = pool_text(&recent.texts, manga);
         item.title = title_of_recent(s, &recent.texts);
@@ -1511,9 +1554,11 @@ void store_forget_news(const char *manga, int64_t offer)
     add_choice(FORGET_NEWS, manga, "", offer);
 }
 
-void store_load_recent(void)
+void store_load_recent(const char *language, bool (*knows)(const char *site))
 {
-    Job *job = new_job(LOAD_RECENT, "", "");
+    Job *job = new_job(LOAD_RECENT, "", language);
+    if (job)
+        job->knows = knows;
     mutex_lock(&st.lock);
     discard_recent();
     st.recent.question++;

@@ -15,7 +15,8 @@ typedef struct {
     char *path;  // NULL if it is not on disk, only on websites
     bool archive; // it is a ZIP file, not a folder
     double number, volume; // below 0: it has none
-    int pages;     // on disk; -1 until counted
+    int pages;     // on disk; -1 until counted. Otherwise as many as when it was last read,
+                   // or 0
     Progress progress;
 
     // Where the pages are from or, if there are none yet, would be taken from.
@@ -33,6 +34,9 @@ enum { PART_ROWS = 1024 };
 typedef struct {
     char *name;
     PageState state;
+    bool online;       // it is from a website, because it is not on disk or cannot be read
+    const char *error; // why it is broken; NULL: nobody knows
+    bool again;        // for book.c: it has been loaded twice
     int width, height; // 0 until it has been loaded once; known from then on
     // Only while loaded. All parts are PART_ROWS high, except for the last.
     Image *parts;
@@ -50,13 +54,21 @@ typedef struct {
 
     int reading;       // chapter whose pages are below, or -1
     bool pages_listed; // the pages are known
+    const Offer *online; // where the pages are from that are not from the disk, or NULL
+    bool damaged;        // that is because the copy on disk, or some of it, cannot be read
+    const char *error;   // why there are no pages; NULL: there are none to begin with
     Page *pages;
     int page_count;
 } Book;
 
 void book_open(const char *library_path, const char *title);
 void book_close(void);
-void book_read(int chapter); // has to be on disk; -1: none, which frees the pages
+// Whether there is anything to read, on disk or online.
+bool book_can_read(const Book *book, int chapter);
+// -1: none, which frees the pages. What is not on disk, or cannot be read from there, comes
+// from the website. That does not go to the library, see online.h.
+void book_read(int chapter);
+void book_retry(void); // tries once more to get what could not be loaded from there
 void book_stop(void);        // before the program ends
 
 // Takes in what the background threads have finished. The result is valid until

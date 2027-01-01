@@ -34,6 +34,7 @@
 #define MAX_ZOOM 8.0f
 #define MIN_STRIP_ZOOM 0.3f
 #define FINGER_PAUSE_NS 150000000u // without scrolling: the next one is a new gesture
+#define PATIENCE_NS 300000000u // without the pages before it says what it waits for
 #define FADE 0.67f // seconds that the panels and the page number take to go away
 #define SAVE_NS 1000000000u // between two saves while scrolling
 #define EDGE_PAUSE_NS 250000000u // rest needed at the edge before scrolling on turns the page
@@ -74,6 +75,10 @@ static struct {
     bool may_seek;   // a finger is on it that has yet to move
     float seek;      // where it was dragged to, 0 to 1
     float knob;      // where it is drawn; below 0: nowhere yet
+    uint64_t waiting; // since when for a website to say what the pages are, 0: it does not
+    bool damaged;     // the user has been told that the copy on disk is
+    bool retry;       // the button for that was clicked
+
     int tip;         // the button that the pointer is on
     uint64_t tip_at; // when it says what it does
 
@@ -94,7 +99,9 @@ static struct {
     float fit, scale;            // screen pixels per position, without and with zoom
     float limit_x, min_y, max_y; // bounds of x and y
     float left, top;             // of the sheet on screen
-    Quad panels[3];              // those with the buttons
+    Quad panels[4];              // those with the buttons; the last one is a note with one
+    Quad retries[4];             // the buttons in the place of pages
+    int retry_count;
     Quad track;                  // for the knob
     bool mirrored;               // it goes from right to left
 } v;
@@ -126,7 +133,8 @@ static void open_chapter(int chapter)
     v.session = store_now();
     v.now = (Progress){.page = -1}; // nowhere yet
     v.knob = -1;
-    v.seeking = false;
+    v.seeking = v.damaged = false;
+    v.waiting = 0;
     book_read(chapter);
 }
 
@@ -158,6 +166,30 @@ static bool settled(const Page *page)
     return page->state == PAGE_LOADED || page->state == PAGE_BROKEN;
 }
 
+static bool on_panel(float x, float y);
+
+// What to do about a page, or a chapter, that did not come. `y` is the top.
+static void draw_retry(DrawList *list, float middle, float y)
+{
+    const char *text = "Try again";
+    if (v.retry_count == sizeof v.retries / sizeof *v.retries)
+        return;
+    Quad box = {.w = ui_button_width(ICON_NONE, text, v.s), .h = roundf(MENU_BUTTON * v.s)};
+    box.x = roundf(middle - box.w / 2);
+    box.y = roundf(y);
+    v.retries[v.retry_count++] = box;
+    bool clicked = ui_button(list, ICON_NONE, text, box.x, box.y);
+    if (clicked && !v.help && !v.choosing && !on_panel(ui.pointer_x, ui.pointer_y))
+        v.retry = true;
+}
+
+static void draw_middle(DrawList *list, const char *text, float middle, float y, float size,
+                        uint32_t color, float room)
+{
+    float w = fminf(text_width(text, size), room);
+    text_draw(list, text, middle - w / 2, y, size, color, room + 1);
+}
+
 // Fills the box with the page, or with something in its place. The box must be
 // in whole pixels, so that neighbours meet without a seam.
 static void draw_page(DrawList *list, Book *book, int index, float x, float y, float w, float h)
@@ -165,16 +197,20 @@ static void draw_page(DrawList *list, Book *book, int index, float x, float y, f
     Page *page = &book->pages[index];
     float s = v.s, middle = y + h / 2;
     if (page->state == PAGE_BROKEN) {
-        const char *text = "This page cannot be shown";
-        float room = w - 24 * s, text_w = fminf(text_width(text, 18 * s), room);
-        float name_w = fminf(text_width(page->name, 13 * s), room);
-        text_draw(list, text, x + (w - text_w) / 2, middle - 8 * s, 18 * s, theme.text_normal, room);
-        text_draw(list, page->name, x + (w - name_w) / 2, middle + 18 * s, 13 * s, theme.text_dim, room);
+        float center = x + w / 2, room = w - 24 * s;
+        draw_middle(list, page->online ? "This page could not be loaded" : "This page cannot be shown",
+                    center, middle - 8 * s, 18 * s, theme.text_normal, room);
+        draw_middle(list, page->online && page->error ? page->error : page->name, center,
+                    middle + 18 * s, 13 * s, theme.text_dim, room);
+        if (page->online)
+            draw_retry(list, center, middle + 38 * s);
     } else if (page->state != PAGE_LOADED) {
         char number[16];
         snprintf(number, sizeof number, "%d", index + 1);
         text_draw(list, number, x + (w - text_width(number, 56 * s)) / 2, middle + 20 * s, 56 * s,
                   theme.text_faint, 0);
+        if (page->online && page->state == PAGE_UNLOADED)
+            draw_middle(list, "Loading", x + w / 2, middle + 48 * s, 13 * s, theme.text_dim, w);
     }
     int row = 0;
     for (int i = 0; i < page->part_count; i++) {
@@ -437,7 +473,9 @@ static void track(const Book *book)
                                                           : (float)page->height;
         now.place = between(v.y / height, 0, 1);
     }
-    bool done = v.last == book->page_count - 1 && settled(&book->pages[v.last]) && at_edge(1);
+    const Page *last = &book->pages[v.last];
+    bool seen = settled(last) && !(last->state == PAGE_BROKEN && last->online); // not just late
+    bool done = v.last == book->page_count - 1 && seen && at_edge(1);
     if (done && (now.read || !v.jumped)) {
         now.read = true;
         now.page = 0; // next time, from the start
@@ -497,12 +535,13 @@ static void say(const char *message)
     v.note = ui_seconds_from_now(1.7f);
 }
 
-// The next chapter with pages, or the one before. It may be missing, or past the last.
+// The next chapter with pages, or the one before. It may be one that cannot be read, because it
+// is only on some website, or past the last.
 static int chapter_after(const Book *book, int step)
 {
     int chapter = book->reading + step;
     while (chapter >= 0 && chapter < book->chapter_count && book->chapters[chapter].path &&
-           book->chapters[chapter].pages == 0)
+           !book_can_read(book, chapter))
         chapter += step;
     return chapter;
 }
@@ -512,8 +551,9 @@ static void choose_chapter(const Book *book, int chapter)
 {
     if (chapter < 0 || chapter >= book->chapter_count || chapter == book->reading)
         return;
-    if (!book->chapters[chapter].path) {
-        say("This chapter is not downloaded");
+    if (!book_can_read(book, chapter)) {
+        say(book->chapters[chapter].path ? "This chapter has no pages"
+                                         : "This chapter is not downloaded");
         return;
     }
     open_chapter(chapter);
@@ -629,7 +669,7 @@ static bool inside(Quad box, float x, float y)
 // Is this on one of the panels, or so close that it must have been meant for that?
 static bool on_panel(float x, float y)
 {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         Quad box = v.panels[i];
         float near = 5 * v.s;
         if (box.w > 0 && inside((Quad){.x = box.x - near, .y = box.y - near, .w = box.w + 2 * near,
@@ -723,11 +763,12 @@ static void describe(const Book *book, char *about, size_t size)
     about[0] = '\0';
     if (strcmp(chapter->title, manga) != 0)
         snprintf(about, size, "%.200s", manga);
-    if (chapter->offer) {
+    const Offer *offer = book->online ? book->online : chapter->offer;
+    if (offer) {
         size_t used = strlen(about);
         snprintf(about + used, size - used, "%s%s%s%.120s", used ? "  \xC2\xB7  " : "",
-                 book->stored.sources[chapter->offer->source].site,
-                 chapter->offer->team[0] ? ", " : "", chapter->offer->team);
+                 book->stored.sources[offer->source].site, offer->team[0] ? ", " : "",
+                 offer->team);
     }
 }
 
@@ -814,14 +855,14 @@ static void name_chapter(const Book *book, Tip *tip, Action action, int step)
     snprintf(text, sizeof text, "%.150s%s",
              end ? step > 0 ? "This is the last chapter" : "This is the first chapter"
                  : book->chapters[chapter].title,
-             end || book->chapters[chapter].path ? "" : " is not downloaded");
+             end || book_can_read(book, chapter) ? "" : " is not downloaded");
     name_tip(tip, action, text, "");
 }
 
 static bool can_go(const Book *book, int step)
 {
     int chapter = chapter_after(book, step);
-    return chapter >= 0 && chapter < book->chapter_count && book->chapters[chapter].path;
+    return book_can_read(book, chapter);
 }
 
 static void page_number(const Book *book, char *text, size_t size)
@@ -963,6 +1004,35 @@ static void draw_note(DrawList *list, const Book *book, float bar)
               ui_opacity(theme.text, opacity), 0);
 }
 
+// Why this is not the copy on disk, and a button to replace that. Returns whether it was clicked.
+static bool draw_damage(DrawList *list, const Book *book, float bar)
+{
+    v.panels[3].w = 0;
+    if (!book->damaged || !book->online || book->page_count == 0 || v.message || bar <= 0)
+        return false;
+    float s = v.s, size = 13 * s, h = roundf(36 * s);
+    char text[200];
+    snprintf(text, sizeof text, "The downloaded copy is damaged. Reading from %.100s",
+             book->stored.sources[book->online->source].site);
+    const char *action = app_can_download_again() ? "Download again" : "";
+    float action_w = action[0] ? roundf(text_width(action, size) + 28 * s) : roundf(14 * s);
+    float room = v.window_w - 2 * EDGE * s - 14 * s - action_w;
+    float text_w = fminf(ceilf(text_width(text, size)), fmaxf(room, 0));
+    float w = roundf(14 * s + text_w + action_w), x = roundf((v.window_w - w) / 2);
+    float y = roundf(v.window_h - h - (EDGE + PANEL + 8) * s);
+    v.panels[3] = (Quad){.x = x, .y = y, .w = w, .h = h};
+    ui_panel_above(list, x, y, w, h, theme_radius(11 * s), LIFT, bar);
+    text_draw(list, text, x + 14 * s, ui_baseline(y, h, size), size, ui_opacity(theme.text, bar),
+              text_w + 1);
+    if (!action[0])
+        return false;
+    float left = x + w - action_w;
+    bool hover = ui_hover(left, y, action_w, h);
+    text_draw(list, action, left + 14 * s, ui_baseline(y, h, size), size,
+              ui_opacity(hover ? theme.accent_hover : theme.accent, bar), 0);
+    return v.bar_live && ui_clicked(left, y, action_w, h);
+}
+
 // All chapters, below the name of this one.
 static void draw_chapters(DrawList *list, const Book *book)
 {
@@ -973,9 +1043,10 @@ static void draw_chapters(DrawList *list, const Book *book)
     for (int i = 0; items && i < book->chapter_count; i++) {
         const Chapter *chapter = &book->chapters[i];
         items[i] = (MenuItem){.text = chapter->title, .checked = i == book->reading,
-                              .note = !chapter->path           ? "Not downloaded"
-                                      : chapter->pages == 0    ? "No pages"
-                                      : chapter->progress.read ? "Read" : NULL};
+                              .note = !book_can_read(book, i)
+                                          ? chapter->path ? "No pages" : "Not downloaded"
+                                      : chapter->progress.read ? "Read"
+                                      : !chapter->path         ? "Online" : NULL};
     }
     int chosen = ui_menu(list, items, items ? book->chapter_count : 0);
     free(items);
@@ -1022,6 +1093,7 @@ static void draw_panels(DrawList *list, const Book *book, float dt)
     Tip tip = {0};
     Action action = DO_NOTHING;
     draw_note(list, book, opacity);
+    bool replace = draw_damage(list, book, opacity);
     if (opacity > 0) {
         action = draw_top(list, book, opacity, &tip);
         Action other = draw_bottom(list, book, opacity, dt, &tip);
@@ -1030,6 +1102,11 @@ static void draw_panels(DrawList *list, const Book *book, float dt)
     v.bar_live = opacity > 0;
     draw_tip(list, &tip, opacity);
     draw_chapters(list, book);
+    if (replace) {
+        app_download_again();
+        say("Downloading it again");
+        plat_request_redraw();
+    }
     act(book, action); // may lead to another screen
 }
 
@@ -1045,6 +1122,22 @@ static void keep_scrolling(float dt)
     ui.moving = true;
 }
 
+// In the place of the pages, while a website has yet to say what they are.
+static void draw_waiting(DrawList *list, const Book *book)
+{
+    uint64_t now = plat_now_ns();
+    if (!v.waiting)
+        v.waiting = now;
+    if (now - v.waiting < PATIENCE_NS) {
+        plat_redraw_at(v.waiting + PATIENCE_NS);
+        return;
+    }
+    char text[150];
+    snprintf(text, sizeof text, "Loading from %.100s",
+             book->stored.sources[book->online->source].site);
+    ui_centered(list, text, v.window_h / 2, 18 * v.s, theme.text_dim);
+}
+
 void reader_view_draw(DrawList *list, float dt)
 {
     list->background = theme.reader_background;
@@ -1057,7 +1150,20 @@ void reader_view_draw(DrawList *list, float dt)
     v.window_w = (float)list->width;
     v.window_h = (float)list->height;
 
-    if (book->pages_listed && book->page_count == 0) {
+    v.retry_count = 0;
+    v.retry = false;
+    if (book->damaged && !v.damaged && book->page_count)
+        keep_bar(6); // it says so
+    v.damaged = book->damaged && (v.damaged || book->page_count);
+
+    if (!book->pages_listed && book->online) {
+        draw_waiting(list, book);
+    } else if (book->pages_listed && book->page_count == 0 && book->error) {
+        ui_centered(list, "This chapter could not be loaded", v.window_h / 2, 18 * v.s,
+                    theme.text_normal);
+        ui_centered(list, book->error, v.window_h / 2 + 26 * v.s, 13 * v.s, theme.text_dim);
+        draw_retry(list, v.window_w / 2, v.window_h / 2 + 46 * v.s);
+    } else if (book->pages_listed && book->page_count == 0) {
         bool archive = book->chapters[book->reading].archive;
         ui_centered(list, archive ? "No pages could be read from this file"
                                   : "This chapter has no pages",
@@ -1080,6 +1186,11 @@ void reader_view_draw(DrawList *list, float dt)
             draw_sheet(list, book, dt);
         keep_scrolling(dt); // from the next frame on
         track(book);
+    }
+    if (v.retry) {
+        book_retry();
+        v.waiting = 0;
+        plat_request_redraw();
     }
     bool help = v.help, clicked = ui.clicked, has_pointer = ui.has_pointer;
     if (help) // nothing below the list is under the pointer
@@ -1107,7 +1218,7 @@ static void turn_chapter(int step)
     }
     int chapter = chapter_after(book, step);
     bool end = chapter < 0 || chapter >= book->chapter_count;
-    if (end || !book->chapters[chapter].path) { // never skips a chapter that is missing
+    if (!book_can_read(book, chapter)) { // never skips a chapter that is missing
         say(!end       ? step > 0 ? "The next chapter is not downloaded"
                                   : "The chapter before is not downloaded"
             : step > 0 ? "This was the last page"
@@ -1359,6 +1470,10 @@ static void on_key(Key key)
         v.bar = ui_seconds_from_now(1.3f);
         show_chapters();
         break;
+    case KEY_F5:
+        book_retry();
+        v.waiting = 0;
+        break;
     case KEY_BACK:
         leave();
         break;
@@ -1459,6 +1574,8 @@ void reader_view_event(const Event *event)
     case EVENT_CLICK:
         // Clicks on the buttons are dealt with when drawing them.
         v.pressed = !on_panel(event->x, event->y);
+        for (int i = 0; i < v.retry_count; i++)
+            v.pressed = v.pressed && !inside(v.retries[i], event->x, event->y);
         if (!v.pressed && event->touch)
             keep_bar(4);
         v.dragged = false;

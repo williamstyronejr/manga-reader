@@ -8,6 +8,7 @@
 #include "library_view.h"
 #include "names.h"
 #include "news.h"
+#include "online.h"
 #include "reader_view.h"
 #include "recent.h"
 #include "remove.h"
@@ -72,6 +73,13 @@ static struct {
     int count;
     bool blocked; // something else has to close before the user can be asked
 } arrivals = {.answer = -1};
+
+// See app_download_again; once the old copy is gone.
+static struct {
+    char manga[1024], chapter[1024]; // the latter is "" if there is none
+    char site[100], url[500];
+    int64_t offer;
+} again;
 
 static void show(const Screen *next)
 {
@@ -148,10 +156,10 @@ static void read_on(void)
         return;
     bool started;
     int next = book_next(book, &started);
-    if (next >= 0 && book->chapters[next].path)
+    if (book_can_read(book, next))
         app_show_chapter(next);
     else
-        show(&detail_screen); // to download it, or to choose another
+        show(&detail_screen); // to choose another
 }
 
 void app_show_search(const char *words, bool for_open_manga)
@@ -316,9 +324,16 @@ static void follow_updates(void)
     telling = false;
 }
 
+// What the user is waiting for to read it goes first.
+static void share_connection(void)
+{
+    download_pause(online_is_busy());
+}
+
 void app_work(void)
 {
     follow_updates();
+    share_connection();
 }
 
 void app_pictures_lost(void)
@@ -576,8 +591,55 @@ void app_remove(const char *manga, const char *chapter)
     plat_request_redraw();
 }
 
+bool app_can_download_again(void)
+{
+    const Book *book = book_update();
+    if (book->reading < 0 || !book->damaged || !book->online || again.chapter[0])
+        return false;
+    // Only what the app has downloaded itself: then the offer is known. Without a folder of its
+    // own, it would be the whole manga that goes.
+    const Chapter *chapter = &book->chapters[book->reading];
+    return chapter->path && chapter->name[0] && !chapter->archive && chapter->offer &&
+           !remove_is_going(book->title, chapter->name);
+}
+
+void app_download_again(void)
+{
+    if (!app_can_download_again())
+        return;
+    const Book *book = book_update();
+    const Chapter *chapter = &book->chapters[book->reading];
+    snprintf(again.manga, sizeof again.manga, "%s", book->title);
+    snprintf(again.chapter, sizeof again.chapter, "%s", chapter->name);
+    snprintf(again.site, sizeof again.site, "%s", book->stored.sources[book->online->source].site);
+    snprintf(again.url, sizeof again.url, "%s", book->online->url);
+    again.offer = book->online->id;
+    app_remove(again.manga, again.chapter);
+    store_add_download(again.manga, again.chapter, again.offer); // also if the app closes now
+}
+
+// Returns whether this was the copy to replace.
+static bool replace_removed(const Removal *removal)
+{
+    if (!again.chapter[0] || !removal->chapter || strcmp(removal->manga, again.manga) != 0 ||
+        strcmp(removal->chapter, again.chapter) != 0)
+        return false;
+    bool ok = !removal->error || removal->error == remove_not_there;
+    if (ok) {
+        book_remove_pages(again.manga, again.chapter);
+        library_reload(again.manga);
+        download_chapter(again.manga, again.chapter, again.site, again.url, again.offer);
+    } else {
+        store_remove_download(again.manga, again.chapter);
+    }
+    again.chapter[0] = 0;
+    return ok;
+}
+
 static void after_removal(const Removal *removal)
 {
+    if (replace_removed(removal))
+        return;
     const char *manga = removal->manga, *chapter = removal->chapter;
     const char *name = chapter ? chapter : library_name(manga);
     char text[256];
@@ -663,6 +725,7 @@ static void close_library(void)
     ui_stop_asking();
     remove_stop();
     take_removals(false);
+    again.chapter[0] = 0;
     book_stop();
     names_stop();
     news_stop();
@@ -754,7 +817,7 @@ static void draw_screen(DrawList *list, float dt)
     ui.pointer_x -= screen_x;
     screen->draw(list, dt);
     if (screen == drawn)
-        ui_draw_message(list);
+        ui_draw_message(list, side > 0 ? 24 : 110); // above what the reader has there
     list->width += (int)side;
     ui.pointer_x += screen_x;
     move_quads(list, 0, screen_x);
@@ -826,6 +889,7 @@ void app_draw(DrawList *list)
         }
         ui_end();
     } while (screen != drawn);
+    share_connection(); // now that it is known which pages are needed
     list->system_glass = theme.glass != PANEL_APPLE_GLASS ? SYSTEM_GLASS_NONE
                          : theme.apple_glass_clear        ? SYSTEM_GLASS_CLEAR
                                                           : SYSTEM_GLASS_REGULAR;

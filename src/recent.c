@@ -1,5 +1,7 @@
 #include "recent.h"
+#include "online.h"
 #include "remove.h"
+#include "settings.h"
 #include "store.h"
 #include "ui.h"
 
@@ -33,7 +35,7 @@ static struct {
 
 void recent_load(void)
 {
-    store_load_recent();
+    store_load_recent(settings_get()->language, online_knows);
 }
 
 void recent_stop(void)

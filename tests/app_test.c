@@ -15,6 +15,7 @@
 #include "../src/library_view.h"
 #include "../src/names.h"
 #include "../src/news.h"
+#include "../src/online.h"
 #include "../src/picture.h"
 #include "../src/recent.h"
 #include "../src/remove.h"
@@ -457,6 +458,7 @@ static Library *settle(void)
                   (book->reading >= 0 && !book->pages_listed);
         for (int k = 0; k < book->page_count; k++)
             loading = loading || book->pages[k].state == PAGE_LOADING;
+        loading = loading || online_is_busy();
         for (int k = 0; k < book->chapter_count; k++)
             loading = loading || book->chapters[k].pages < 0;
         loading = loading || store_is_loading_recent();
@@ -1828,10 +1830,10 @@ static void test_downloads(const char *books)
     CHECK(book->stored.language_count == 2 &&
           strcmp(book->stored.languages[1].code, "es-419") == 0);
 
-    // One chapter, by choosing it. A second time changes nothing.
+    // One chapter, with its key. A second time changes nothing.
     press(KEY_HOME);
-    press(KEY_ENTER);
-    press(KEY_ENTER);
+    press(KEY_D);
+    press(KEY_D);
     CHECK(book->reading == -1);
     // Nor does it when all is done, but the screen does not know yet.
     for (int tries = 0; !exists(folder, "Chapter 1/003.bmp"); tries++) {
@@ -1840,7 +1842,7 @@ static void test_downloads(const char *books)
         SLEEP_MS(1);
     }
     SLEEP_MS(50);
-    press(KEY_ENTER);
+    press(KEY_D);
     WAIT_FOR(book->chapters[0].path)
     CHECK(download_info("New Adventure", "Chapter 1").state == DOWNLOAD_NONE);
     settle();
@@ -1871,12 +1873,12 @@ static void test_downloads(const char *books)
     press(KEY_HOME);
     press(KEY_DOWN);
     press(KEY_DOWN);
-    press(KEY_ENTER);
+    press(KEY_D);
     WAIT_FOR(download_info("New Adventure", "Chapter 2.5").state == DOWNLOAD_FAILED)
     settle();
     CHECK(!book->chapters[2].path && !exists(folder, "Chapter 2.5"));
     WEB(web.broken_page = -1; web.pages = 0);
-    press(KEY_ENTER);
+    press(KEY_D);
     WAIT_FOR(book->chapters[2].path)
     CHECK(counted(&web.pages) == 1 && exists(folder, "Chapter 2.5/002.bmp"));
     CHECK(book->chapters[2].pages == 3);
@@ -1884,13 +1886,13 @@ static void test_downloads(const char *books)
     // Stopping, in the middle of loading and before it.
     WEB(web.slow = true);
     press(KEY_DOWN);
-    press(KEY_ENTER);
+    press(KEY_D);
     WAIT_FOR(download_info("New Adventure", "Chapter 10a_ Odd").total == 3)
     CHECK(download_busy("New Adventure"));
     download_cancel("New Adventure", NULL);
     CHECK(!download_busy("New Adventure"));
     WEB(web.slow = false);
-    press(KEY_ENTER);
+    press(KEY_D);
     download_cancel("New Adventure", NULL);
     store_remove_download("New Adventure", NULL); // the screen does both
     settle();
@@ -2195,9 +2197,9 @@ static void test_remembering(const char *books)
     WEB(web.slow = true);
     press(KEY_HOME);
     press(KEY_END);
-    press(KEY_ENTER); // 10a
+    press(KEY_D); // 10a
     press(KEY_UP);
-    press(KEY_ENTER); // 6
+    press(KEY_D); // 6
     WAIT_FOR(download_info(manga, odd).total == 3)
     app_stop();
     CHECK(ask("SELECT count(*) FROM download") == 2);
@@ -2225,7 +2227,7 @@ static void test_remembering(const char *books)
     CHECK(!book->chapters[4].path);
     WEB(web.down = true);
     press(KEY_END);
-    press(KEY_ENTER);
+    press(KEY_D);
     WAIT_FOR(download_info(manga, odd).state == DOWNLOAD_FAILED)
     settle();
     app_stop();
@@ -2247,7 +2249,7 @@ static void test_remembering(const char *books)
     WEB(web.slow = true);
     press(KEY_END);
     for (int i = 0; i < 2; i++) {
-        press(KEY_ENTER);
+        press(KEY_D);
         WAIT_FOR(download_info(manga, odd).total == 3)
         settle();
         if (i == 0)
@@ -2259,7 +2261,7 @@ static void test_remembering(const char *books)
     }
     // Nor does one that has failed; it can be taken off the list.
     WEB(web.slow = false; web.down = true);
-    press(KEY_ENTER);
+    press(KEY_D);
     WAIT_FOR(download_info(manga, odd).state == DOWNLOAD_FAILED)
     settle();
     click_at(825, 513);
@@ -2407,7 +2409,7 @@ static void test_library_folder(const char *root)
     WAIT_FOR(book_update()->title && book_update()->listed && book_update()->chapter_count > 1)
     settle();
     press(KEY_HOME);
-    press(KEY_ENTER);
+    press(KEY_D);
     WAIT_FOR(download_busy("New Adventure"))
     press(KEY_BACK);
     settle();
@@ -2556,9 +2558,7 @@ static void test_deleting(const char *root)
     // With the mouse: the button in the row of the first chapter.
     point_at(700, FIRST_ROW + 20);
     settle();
-    float right = 868 + 12, can = 0;
-    can = right - text_width("Mark as unread", 13) - 24 - 15;
-    click_at(can, FIRST_ROW + 20);
+    click_at(868 + 12 - 15, FIRST_ROW + 20);
     draw();
     CHECK(ui_menu_is_open() && book->reading < 0);
     press(KEY_BACK);
@@ -2604,7 +2604,7 @@ static void test_deleting(const char *root)
     WAIT_FOR(book->title && book->listed && book->chapter_count == 4)
     settle();
     press(KEY_HOME);
-    press(KEY_ENTER);
+    press(KEY_D);
     WAIT_FOR(book->chapters[0].path)
     settle();
     book_mark(0, true);
@@ -2617,14 +2617,14 @@ static void test_deleting(const char *root)
     press(KEY_DELETE); // there is nothing to delete
     settle();
     CHECK(!ui_menu_is_open());
-    press(KEY_ENTER);
+    press(KEY_D);
     WAIT_FOR(book->chapters[0].path)
 
     // All of it, while the rest is on its way. Nothing may bring it back.
     WEB(web.slow = true);
     for (int i = 1; i < 4; i++) {
         press(KEY_DOWN);
-        press(KEY_ENTER);
+        press(KEY_D);
     }
     WAIT_FOR(download_info("New Adventure", "Chapter 2").total == 3)
     press(KEY_F5);
@@ -4007,7 +4007,7 @@ static void test_touch(const char *root)
     drag_finger(500, 100, 0, 550, false);
     settle();
     CHECK(!book->chapters[2].progress.read);
-    const float button_x = 850, button_y = FIRST_ROW + 2 * 46;
+    const float button_x = 820, button_y = FIRST_ROW + 2 * 46;
     pass_time(1000000000);
     touch_down(send_event, 1, button_x, button_y, 1);
     pass_time(700000000);
@@ -5070,7 +5070,7 @@ static void test_chosen_titles(const char *root)
     WEB(web.slow = true);
     press(KEY_HOME);
     press(KEY_DOWN);
-    press(KEY_ENTER);
+    press(KEY_D);
     WAIT_FOR(download_info("Attack on Titan", name).total == 3)
     WAIT_FOR(ask("SELECT count(*) FROM download") == 1)
     app_refresh(); // the answer must not bring it back
@@ -5333,6 +5333,295 @@ static void test_updates(const char *root)
     WEB(web.more = false);
 }
 
+static const char *cached(const char *name)
+{
+    static char path[300];
+    char *cache = fs_cache_dir();
+    snprintf(path, sizeof path, "%s/pages/%s", cache, name);
+    free(cache);
+    return path;
+}
+
+static int cached_chapters(void)
+{
+    FsList chapters;
+    if (!fs_list(cached(""), &chapters))
+        return 0;
+    int count = chapters.count;
+    fs_list_free(&chapters);
+    return count;
+}
+
+static void clear_cache(void)
+{
+    FsList chapters;
+    if (!fs_list(cached(""), &chapters))
+        return;
+    for (int i = 0; i < chapters.count; i++)
+        fs_remove_folder(cached(chapters.entries[i].name));
+    fs_list_free(&chapters);
+}
+
+static void damage(const char *folder, const char *name)
+{
+    char *path = fs_join(folder, name);
+    CHECK(fs_write(path, "not a picture", 13));
+    free(path);
+}
+
+// Chapters that are not on the disk, or that are but cannot be read.
+static void test_online(const char *root)
+{
+    const int x = WIDTH / 2, y = HEIGHT / 2;
+    const float download_x = 868 + 12 - 15; // the button at the end of a row
+    static const char manga[] = "New Adventure";
+    char books[100], folder[150];
+    snprintf(books, sizeof books, "%s/online", root);
+    snprintf(folder, sizeof folder, "%s/%s", books, manga);
+    fs_make_dirs(books);
+    clear_cache();
+    WEB(web.pages = web.reports = 0);
+    app_start(books);
+    Book *book = book_update();
+    settle();
+    paste(LINK(1));
+    WAIT_FOR(book->title && book->listed && book->chapter_count == 4)
+    settle();
+    CHECK(cached_chapters() == 0);
+
+    // A click reads it, and nothing of that goes to the library.
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->reading == 0 && book->online && !book->damaged && book->page_count == 3);
+    CHECK(color_at(x, y, RED) && counted(&web.pages) == 3 && cached_chapters() == 1);
+    CHECK(!exists(folder, "Chapter 1") && !book->chapters[0].path && !download_busy(manga));
+    WAIT_FOR(counted(&web.reports) == 3)
+    press(KEY_RIGHT);
+    settle();
+    CHECK(color_at(x, y, GREEN) && book->chapters[0].progress.page == 1);
+    press(KEY_BACK);
+    settle();
+    CHECK(book->chapters[0].pages == 3 && book->chapters[0].progress.page == 1);
+
+    // Later on it is still there, also without the site.
+    app_stop();
+    WEB(web.down = true);
+    app_start(books);
+    open_manga(manga);
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    settle();
+    CHECK(color_at(x, y, GREEN) && book->chapters[0].pages == 3 && counted(&web.pages) == 3);
+
+    // The next one is not. There is a button to try again, which does not turn the page.
+    press(KEY_RIGHT);
+    settle();
+    press(KEY_RIGHT);
+    WAIT_FOR(book->reading == 1 && book->pages_listed)
+    settle();
+    CHECK(book->error && book->page_count == 0 && book->chapters[0].progress.read);
+    click_at(x, y + 60);
+    settle();
+    WAIT_FOR(book->pages_listed)
+    CHECK(book->error && book->reading == 1);
+    WEB(web.down = false);
+    click_at(x, y + 60);
+    WAIT_FOR(book->page_count == 3)
+    settle();
+    CHECK(!book->error && color_at(x, y, RED) && book->reading == 1);
+
+    // What is read to the end is one to go on from, as there is more online.
+    press(KEY_END);
+    settle();
+    press(KEY_LEFT);
+    press(KEY_RIGHT);
+    settle();
+    CHECK(book->chapters[1].progress.read);
+    press(KEY_BACK);
+    settle();
+    CHECK(recent_count() == 1);
+    click_at(200, 180);
+    settle();
+    CHECK(book->reading == 2 && color_at(x, y, RED));
+    press(KEY_BACK);
+    settle();
+
+    // A page that does not come does not count as read, and can be loaded later.
+    WEB(web.broken_page = 2);
+    press(KEY_END);
+    press(KEY_ENTER);
+    settle();
+    press(KEY_END);
+    WAIT_FOR(book->pages[2].state == PAGE_BROKEN)
+    settle();
+    CHECK(book->reading == 3 && book->pages[2].error && !book->chapters[3].progress.read);
+    press(KEY_LEFT);
+    press(KEY_RIGHT);
+    settle();
+    CHECK(!book->chapters[3].progress.read);
+    WEB(web.broken_page = -1);
+    click_at(x, y + 50);
+    WAIT_FOR(book->pages[2].state == PAGE_LOADED)
+    settle();
+    CHECK(color_at(x, y, BLUE) && book->chapters[3].progress.read);
+    press(KEY_BACK);
+    settle();
+
+    // The files in the cache were damaged in the meantime.
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    settle();
+    press(KEY_BACK);
+    settle();
+    FsList chapters;
+    CHECK(fs_list(cached(""), &chapters));
+    for (int i = 0; i < chapters.count; i++)
+        for (int k = 1; k <= 3; k++) {
+            char name[100];
+            snprintf(name, sizeof name, "%s/%03d.bmp", chapters.entries[i].name, k);
+            CHECK(fs_write(cached(name), "x", 1));
+        }
+    fs_list_free(&chapters);
+    WEB(web.pages = 0);
+    press(KEY_ENTER);
+    settle();
+    CHECK(color_at(x, y, RED) && counted(&web.pages) == 3);
+    press(KEY_BACK);
+    settle();
+
+    // The button downloads it, and does not open it. Pages that were read are not loaded again.
+    WEB(web.pages = 0);
+    const float row_y = 329; // the first one, below the titles and tags
+    click_at(download_x, row_y);
+    draw();
+    CHECK(book->reading < 0 && download_info(manga, "Chapter 1").state != DOWNLOAD_NONE);
+    WAIT_FOR(book->chapters[0].path)
+    settle();
+    CHECK(exists(folder, "Chapter 1/003.bmp") && counted(&web.pages) == 0);
+
+    // From now on it is read from there.
+    WEB(web.down = true);
+    clear_cache();
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->reading == 0 && !book->online && color_at(x, y, RED));
+    press(KEY_BACK);
+    settle();
+    WEB(web.down = false);
+
+    // One damaged page comes from the site, and only that one.
+    damage(inside(folder, "Chapter 1"), "002.bmp");
+    press(KEY_ENTER);
+    settle();
+    press(KEY_RIGHT);
+    settle();
+    CHECK(color_at(x, y, GREEN) && book->damaged && book->online && book->page_count == 3);
+    CHECK(counted(&web.pages) == 1 && !book->pages[0].online && book->pages[1].online);
+
+    // It can be replaced while it is being read.
+    CHECK(app_can_download_again());
+    point_at(x + 190, HEIGHT - 84);
+    settle();
+    click_at(x + 190, HEIGHT - 84);
+    draw();
+    CHECK(!app_can_download_again() && book->reading == 0);
+    WAIT_FOR(!book->damaged)
+    settle();
+    CHECK(book->reading == 0 && color_at(x, y, GREEN) && book->chapters[0].path);
+    CHECK(in_trash("files/Chapter 1.3/002.bmp", "not a picture") ||
+          in_trash("files/Chapter 1.4/002.bmp", "not a picture") ||
+          in_trash("files/Chapter 1/002.bmp", "not a picture") ||
+          in_trash("files/Chapter 1.2/002.bmp", "not a picture"));
+    press(KEY_BACK);
+    settle();
+    WEB(web.down = true);
+    press(KEY_ENTER);
+    settle();
+    CHECK(!book->online && !book->damaged && book->pages[1].state == PAGE_LOADED);
+    press(KEY_BACK);
+    settle();
+    WEB(web.down = false);
+
+    // All of it is gone, but the app does not know yet.
+    char away[150];
+    snprintf(away, sizeof away, "%s/online away", root);
+    CHECK(fs_rename(inside(folder, "Chapter 1"), away));
+    CHECK(book->chapters[0].path);
+    press(KEY_ENTER);
+    settle();
+    CHECK(book->reading == 0 && book->damaged && book->online && book->page_count == 3);
+    press(KEY_HOME);
+    settle();
+    CHECK(color_at(x, y, RED));
+    press(KEY_BACK);
+    settle();
+
+    // A copy from somewhere else may have other pages, so then all of them come from the site.
+    write_picture(inside(folder, "Chapter 2.5"), "1.bmp", YELLOW);
+    write_picture(inside(folder, "Chapter 2.5"), "2.bmp", YELLOW);
+    damage(inside(folder, "Chapter 2.5"), "2.bmp");
+    press(KEY_F5);
+    settle();
+    ask("UPDATE chapter SET origin = NULL");
+    press(KEY_F5);
+    settle();
+    CHECK(book->chapters[2].path && !book->chapters[2].offer);
+    app_show_chapter(2);
+    settle();
+    press(KEY_HOME);
+    settle();
+    CHECK(book->damaged && book->page_count == 3 && color_at(x, y, RED));
+    CHECK(!app_can_download_again()); // it is not ours
+    press(KEY_BACK);
+    settle();
+    // Without the site, what can be read still is.
+    WEB(web.down = true);
+    clear_cache();
+    app_show_chapter(2);
+    settle();
+    press(KEY_END);
+    WAIT_FOR(book->pages[1].state == PAGE_BROKEN)
+    settle();
+    CHECK(book->page_count == 2 && book->pages[1].error);
+    press(KEY_LEFT);
+    settle();
+    CHECK(color_at(x, y, YELLOW));
+    press(KEY_BACK);
+    settle();
+    WEB(web.down = false);
+
+    // Downloads wait while the user does.
+    WEB(web.slow = true);
+    app_show_chapter(1);
+    WAIT_FOR(book->page_count == 3)
+    CHECK(online_is_busy());
+    CHECK(download_chapter(manga, book->chapters[3].name, "MangaDex", book->chapters[3].offer->url,
+                           book->chapters[3].offer->id));
+    for (int i = 0; i < 50; i++) {
+        draw();
+        SLEEP_MS(1);
+    }
+    CHECK(download_info(manga, book->chapters[3].name).state == DOWNLOAD_WAITING);
+    WEB(web.slow = false);
+    WAIT_FOR(book->chapters[3].path)
+    settle();
+    press(KEY_BACK);
+    settle();
+
+    // Only so much is kept: the one that was opened last.
+    uint64_t usual = online_limit;
+    online_limit = 1;
+    SLEEP_MS(20);
+    CHECK(cached_chapters() > 0);
+    app_show_chapter(0);
+    settle();
+    WAIT_FOR(cached_chapters() == 1)
+    CHECK(color_at(x, y, RED));
+    online_limit = usual;
+    app_stop();
+}
+
 static void remove_downloads(const char *root, const char *books)
 {
     static const char *const names[] = {"New Adventure", "Volumes", "_._.._bad_title"};
@@ -5507,6 +5796,7 @@ int main(void)
     test_titles(root);
     test_chosen_titles(root);
     test_updates(root);
+    test_online(root);
     draw_list_free(&list);
     puts("ok");
     return EXIT_SUCCESS;
