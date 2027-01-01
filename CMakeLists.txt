@@ -11,11 +11,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 # GLFW is temporary: only src/platform_glfw.c uses it.
-if(WIN32 OR APPLE)
-  option(MANGA_GLFW "Use the window of GLFW and OpenGL instead of the native window" OFF)
-else()
-  set(MANGA_GLFW ON)
-endif()
+option(MANGA_GLFW "Use the window of GLFW and OpenGL instead of the native window" OFF)
 if(MANGA_GLFW)
   include(FetchContent)
   set(BUILD_SHARED_LIBS OFF)
@@ -275,6 +271,9 @@ else()
     message(FATAL_ERROR "wayland-protocols and wayland-scanner are required")
   endif()
 
+  # For X11 as well, only the headers.
+  pkg_check_modules(X11 REQUIRED x11 xi)
+
   # Wayland extensions are described in XML and compiled to C.
   set(protocol_dir ${CMAKE_CURRENT_BINARY_DIR}/protocols)
   file(MAKE_DIRECTORY ${protocol_dir})
@@ -293,17 +292,23 @@ else()
       COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${protocol_dir}/${name}.c
       COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${protocol_dir}/${name}.h
       DEPENDS ${xml} VERBATIM)
-    target_sources(manga-reader PRIVATE ${protocol_dir}/${name}.c ${protocol_dir}/${name}.h)
+    if(NOT MANGA_GLFW) # which has its own copy
+      target_sources(manga-reader PRIVATE ${protocol_dir}/${name}.c ${protocol_dir}/${name}.h)
+    endif()
   endforeach()
 
-  target_sources(manga-reader PRIVATE
-    src/gnome_settings.c src/platform_wayland.c src/present_unix.c src/wayland_cursor.c
-    src/wayland_frame.c src/wayland_shm.c src/wayland_text.c)
-  target_compile_definitions(manga-reader PRIVATE HAVE_WAYLAND_BACKEND
-    # GLFW 3.5 exports a symbol of this name too; rename ours.
-    wp_fractional_scale_manager_v1_interface=app_fractional_scale_manager_v1_interface)
+  if(MANGA_GLFW)
+    target_sources(manga-reader PRIVATE src/present_unix.c src/wayland_shm.c)
+  else()
+    target_sources(manga-reader PRIVATE
+      src/gnome_settings.c src/gpu_egl.c src/linux_keys.c src/platform_wayland.c
+      src/platform_x11.c src/render_gl.c src/wayland_cursor.c src/wayland_frame.c
+      src/wayland_shm.c src/wayland_text.c)
+    target_compile_definitions(manga-reader PRIVATE HAVE_LINUX_BACKENDS)
+  endif()
   target_include_directories(manga-reader PRIVATE ${protocol_dir} ${EGL_INCLUDE_DIRS}
-    ${XKBCOMMON_INCLUDE_DIRS} ${FONTCONFIG_INCLUDE_DIRS} ${WAYLAND_CURSOR_INCLUDE_DIRS})
+    ${XKBCOMMON_INCLUDE_DIRS} ${FONTCONFIG_INCLUDE_DIRS} ${WAYLAND_CURSOR_INCLUDE_DIRS}
+    ${X11_INCLUDE_DIRS})
   target_link_libraries(manga-reader PRIVATE PkgConfig::WAYLAND ${CMAKE_DL_LIBS})
 endif()
 if(UNIX)

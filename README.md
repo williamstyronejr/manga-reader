@@ -116,11 +116,10 @@ the back button of the mouse go back.
 On a touch screen, lists and pages follow the finger and glide on after a flick. In the
 reader, swipe to the side to turn the page, or tap the left or right third of it; a tap in the
 middle shows and hides the title bar. Rest the finger on a chapter for a moment and lift it to
-get the buttons in its row. This works on Windows and with the native Wayland window (see
-below), but not yet on X11.
+get the buttons in its row. This works on Windows and Linux.
 
 In the reader, move two fingers apart or together to zoom, on a touch screen or a touchpad.
-This works on macOS, on Windows and with the native Wayland window. On a touch screen, moving
+On X11, a touchpad can do that since version 21.1 of the X server. On a touch screen, moving
 both fingers also moves the page.
 
 The view and the direction can also be changed in the bar that appears at the top
@@ -236,20 +235,18 @@ methods (to type Japanese) on Wayland. Pasting such text into the search works.
 
 ## Build
 
-Needs CMake 3.24+ and a C11 compiler. On Linux, GLFW is downloaded and built automatically;
-Windows and macOS do not need it.
+Needs CMake 3.24+ and a C11 compiler.
 
     cmake -S . -B build
     cmake --build build --config Release
     ctest --test-dir build -C Release
     ./build/manga-reader              # Windows (MSVC): build\Release\manga-reader.exe
 
-Linux also needs the Wayland and X11 development packages:
+Linux also needs the development packages of Wayland, X11 and some others:
 
-- Arch: `wayland wayland-protocols libglvnd libxkbcommon libx11 libxrandr libxinerama
-  libxcursor libxi curl fontconfig`
-- Debian/Ubuntu: `libwayland-dev wayland-protocols libegl-dev libxkbcommon-dev xorg-dev
-  libcurl4-openssl-dev libfontconfig-dev`
+- Arch: `wayland wayland-protocols libglvnd libxkbcommon libx11 libxi curl fontconfig`
+- Debian/Ubuntu: `libwayland-dev wayland-protocols libegl-dev libxkbcommon-dev libx11-dev
+  libxi-dev libcurl4-openssl-dev libfontconfig-dev`
 
 On computers with an Intel or AMD processor, also install [NASM](https://nasm.us) (the
 package `nasm`). It is optional: without it, JPEG pages take longer to load. The first
@@ -261,8 +258,9 @@ accepts TLS 1.3.
 
 macOS needs the command line tools of Xcode (`xcode-select --install`).
 
-Should something be wrong with the window on Windows or macOS, `-DMANGA_GLFW=ON` builds the app
-with the former one, for now.
+Should something be wrong with the window, `-DMANGA_GLFW=ON` builds the app with the former one,
+for now. That downloads GLFW; on Linux it also needs `libxrandr libxinerama libxcursor`, or
+`xorg-dev` on Debian and Ubuntu.
 
 ## How drawing works
 
@@ -274,10 +272,10 @@ renderer turns that list into a picture.
 | Wayland | native | CPU | OpenGL once the driver has loaded |
 | Windows | native | CPU | Direct3D 11 once the driver has loaded |
 | macOS | native | CPU | Metal once the driver has loaded |
-| X11 | GLFW | OpenGL | OpenGL |
+| X11 | native | CPU | OpenGL once the driver has loaded |
 
 On Wayland, this takes a compositor that offers fractional scaling, which GNOME does since
-version 44. On older ones GLFW opens the window. GNOME leaves title bars to the programs, so
+version 44. On older ones the app uses X11. GNOME leaves title bars to the programs, so
 the app draws one there, with the buttons that are chosen in the settings of GNOME.
 
 Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu` forces that.
@@ -331,10 +329,13 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 | `src/wayland_cursor.c` | The mouse cursor for that |
 | `src/gnome_settings.c` | Asks GNOME which buttons and which cursor the user wants |
 | `src/wayland_text.c` | What the keys type, for that |
+| `src/platform_x11.c` | Native X11 window |
+| `src/gpu_egl.c` | Loads OpenGL on another thread, for the two of Linux |
+| `src/linux_keys.c` | What the keys mean, for the two of Linux |
 | `src/platform_win32.c` | Native window on Windows |
 | `src/platform_macos.c` | Native window on macOS |
 | `src/objc.h` | Calls the frameworks of macOS from C |
-| `src/platform_glfw.c` | Window everywhere else, until each gets a native one |
+| `src/platform_glfw.c` | The former window, with `-DMANGA_GLFW=ON` |
 | `src/glass_layers.c` | Cuts a frame into what is below and on top of glass, if the system draws the glass |
 | `src/glass_macos.c` | The glass of macOS 26 and later |
 | `src/gestures_macos.c` | Zooming with two fingers on macOS, in the window of GLFW |

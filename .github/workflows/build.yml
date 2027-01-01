@@ -25,7 +25,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libwayland-dev wayland-protocols \
-            libxkbcommon-dev libegl-dev xorg-dev libcurl4-openssl-dev \
+            libxkbcommon-dev libegl-dev libx11-dev libxi-dev libcurl4-openssl-dev \
             libfontconfig-dev fonts-noto-cjk nasm \
             mutter dbus
 
@@ -71,11 +71,11 @@ jobs:
           "$test_program"
 
       # Opens a real window, draws one frame and exits; fails if any step fails.
-      - name: Open a window (Linux)
+      - name: Open a window (X11)
         if: runner.os == 'Linux'
-        run: xvfb-run -a ./build/manga-reader --bench-startup
+        run: xvfb-run -a ./build/manga-reader --bench-startup | tee out.txt && grep "first frame" out.txt
       # The compositor of GNOME, where the app draws its own title bar. WAYLAND_DEBUG tells
-      # whether it did, instead of leaving the window to GLFW.
+      # whether it did.
       - name: Open a window (GNOME)
         if: runner.os == 'Linux'
         run: |
