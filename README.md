@@ -80,8 +80,8 @@ open the manga. While you read, the panel waits.
 
 - What the app finds later on, while it stays open, also shows up as a notification of your
   system, so you see it with the window hidden. On Linux this needs `notify-send` (the package
-  `libnotify`). There is none on Windows yet. Nothing is looked for while the app is closed; it
-  catches up the next time you open it.
+  `libnotify`). On Windows a click on it brings the window back. Nothing is looked for while the
+  app is closed; it catches up the next time you open it.
 - Only chapters in the language that you read the manga in count. Those that you have on disk or
   have read do not, and neither do those that a site only links to elsewhere.
 - F5 in the library looks right away. If the site cannot be reached, the app tries again after 15

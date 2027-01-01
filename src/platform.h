@@ -111,7 +111,7 @@ uint64_t plat_now_ns(void); // monotonic; usable before plat_run()
 uint64_t plat_elapsed_ns(void);
 
 // A message of the system, which shows up on top of other programs. For news while the user
-// may be elsewhere; there is none on Windows yet.
+// may be elsewhere.
 void plat_notify(const char *title, const char *text);
 
 #endif

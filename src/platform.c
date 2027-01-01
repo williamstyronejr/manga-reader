@@ -48,12 +48,7 @@ uint64_t plat_elapsed_ns(void)
     return plat_now_ns();
 }
 
-#ifdef _WIN32
-void plat_notify(const char *title, const char *text)
-{
-    (void)title, (void)text;
-}
-#else
+#ifndef _WIN32 // there, the window does it
 // By a program that comes with the system, or with most desktops. Without it nothing happens.
 // There is no shell in between that could take a title for a command.
 void plat_notify(const char *title, const char *text)

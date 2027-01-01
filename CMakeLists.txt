@@ -207,11 +207,13 @@ if(WIN32)
     list(APPEND shaders ${shader_dir}/${name}.h)
   endforeach()
 
-  enable_language(RC) # for the icon
+  enable_language(RC) # for the icon and the name
   target_sources(manga-reader PRIVATE
     src/platform_win32.c src/present_win32.c src/render_d3d11.c ${shaders} assets/icon.rc)
   target_include_directories(manga-reader PRIVATE ${shader_dir})
-  target_link_libraries(manga-reader PRIVATE gdi32)
+  target_link_libraries(manga-reader PRIVATE gdi32 shell32)
+  target_compile_definitions(manga-reader PRIVATE APP_MAJOR=${PROJECT_VERSION_MAJOR}
+    APP_MINOR=${PROJECT_VERSION_MINOR} APP_PATCH=${PROJECT_VERSION_PATCH})
   # GUI subsystem (no console window) while keeping a standard main().
   set_target_properties(manga-reader PROPERTIES WIN32_EXECUTABLE ON)
   if(MSVC)
