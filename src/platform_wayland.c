@@ -4,6 +4,7 @@
 // Relies on compositors that draw title bars themselves and offer fractional
 // scaling and cursor shapes (Hyprland, KDE, Sway, ...). On others, such as
 // GNOME, wayland_run() declines and the GLFW backend is used.
+#include "last_frame.h"
 #include "platform_internal.h"
 #include "render_cpu.h"
 #include "render_gl.h"
@@ -51,6 +52,9 @@ enum {
 // How often to redraw while the GPU is loading. Drawing with the CPU takes time
 // away from the loading, so only the size of the window has to be right at once.
 #define LOADING_FRAME_NS 150000000u
+// Until the next frame after one that changed nothing: the compositor only asks for another
+// after one that it got. A mouse can move a thousand times a second.
+#define SAME_FRAME_NS 16000000u
 
 static struct {
     struct wl_display *display;
@@ -88,7 +92,8 @@ static struct {
     int scale;         // in 120ths
     bool configured;
     bool resized;        // the frame on screen has the wrong size or scale
-    uint64_t next_frame; // while the GPU is loading, ns
+    uint64_t next_frame; // not before then, unless resized; ns
+    LastFrame last;      // drawn by the GPU
     bool failed;
 
     float x, y; // pointer, in logical units
@@ -213,6 +218,7 @@ static void gpu_finish_loading(void)
     gpu.state = ok ? GPU_LOADED : GPU_NONE;
     if (!ok)
         fprintf(stderr, "manga-reader: no OpenGL 3.3, drawing with the CPU instead\n");
+    w.next_frame = 0;
     plat.dirty = true;
 }
 
@@ -273,7 +279,7 @@ static bool should_draw(void)
 {
     if (!plat.dirty || !w.configured || w.frame)
         return false;
-    return gpu.state != GPU_LOADING || w.resized || plat_now_ns() >= w.next_frame;
+    return w.resized || plat_now_ns() >= w.next_frame;
 }
 
 static void draw_frame(void)
@@ -283,7 +289,11 @@ static void draw_frame(void)
     int height = (w.height * w.scale + SCALE_ONE / 2) / SCALE_ONE;
     plat_build_frame(width, height, (float)w.scale / SCALE_ONE);
     w.resized = false;
-    w.next_frame = plat_now_ns() + LOADING_FRAME_NS;
+    w.next_frame = gpu.state == GPU_LOADING ? plat_now_ns() + LOADING_FRAME_NS : 0;
+    if (gpu.state == GPU_ACTIVE && last_frame_is(&w.last, &plat.list)) {
+        w.next_frame = plat_now_ns() + SAME_FRAME_NS;
+        return;
+    }
 
     bool take_over = gpu.state == GPU_LOADED;
     if (take_over)
@@ -300,8 +310,12 @@ static void draw_frame(void)
             gpu.width = width;
             gpu.height = height;
         }
-        if (!gl_render(&plat.list))
+        if (gl_render(&plat.list)) {
+            last_frame_set(&w.last, &plat.list);
+        } else {
+            last_frame_forget(&w.last);
             plat.dirty = true;
+        }
         if (!gpu.egl.eglSwapBuffers(gpu.display, gpu.surface)) {
             fail("the GPU stopped responding");
             return;
@@ -361,6 +375,7 @@ static void on_surface_configure(void *data, struct xdg_surface *surface, uint32
     (void)data;
     // Takes effect with the next commit, so a new frame has to follow.
     xdg_surface_ack_configure(surface, serial);
+    last_frame_forget(&w.last);
     w.configured = true;
     plat.dirty = true;
 }
@@ -976,7 +991,7 @@ static bool wait_events(void)
         return wl_display_dispatch_pending(w.display) >= 0; // already had some
 
     int timeout = repeat_key();
-    if (plat.dirty && gpu.state == GPU_LOADING && !w.frame) {
+    if (plat.dirty && w.configured && !w.frame) {
         uint64_t now = plat_now_ns();
         int left = now < w.next_frame ? (int)((w.next_frame - now) / 1000000) + 1 : 0;
         timeout = timeout < 0 || left < timeout ? left : timeout;
@@ -1108,6 +1123,7 @@ bool wayland_run(int *exit_code)
     if (gpu.state != GPU_ACTIVE)
         shm_shutdown();
     gpu_shutdown();
+    last_frame_free(&w.last);
     wp_fractional_scale_v1_destroy(w.fractional_scale);
     wp_viewport_destroy(w.viewport);
     wl_surface_destroy(w.surface);

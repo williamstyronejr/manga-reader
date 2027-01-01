@@ -4,13 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool same_quad(const Quad *a, const Quad *b) // memcmp would look between the fields too
-{
-    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h &&
-           a->radius == b->radius && a->color == b->color && a->kind == b->kind && a->u == b->u &&
-           a->v == b->v && a->image == b->image;
-}
-
 // Only the part of the window where there is something has to be drawn.
 static void find_place(GlassLayer *layer)
 {
@@ -43,7 +36,7 @@ static bool compare(GlassLayers *g, int index)
         return false;
     for (int i = 0; i < list->count; i++) // pictures may still be on their way
         if (list->quads[i].kind == QUAD_IMAGE ||
-            !same_quad(&list->quads[i], &g->last[index].quads[i]))
+            !draw_same_quad(&list->quads[i], &g->last[index].quads[i]))
             return false;
     return true;
 }

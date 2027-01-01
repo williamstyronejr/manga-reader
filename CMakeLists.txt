@@ -125,6 +125,7 @@ set(app_sources
   src/glass_layers.c
   src/json.c
   src/language.c
+  src/last_frame.c
   src/library.c
   src/library_view.c
   src/names.c

@@ -7,6 +7,7 @@
 #include "../src/download.h"
 #include "../src/fs.h"
 #include "../src/glass_layers.h"
+#include "../src/last_frame.h"
 #include "../src/http.h"
 #include "../src/json.h"
 #include "../src/language.h"
@@ -3061,6 +3062,24 @@ static void test_tags(const char *root)
     app_stop();
 }
 
+// Moving the pointer where there is nothing to point at changes nothing. Not for the reader,
+// where it brings up the bar.
+static void check_quiet_pointer(float x, float y)
+{
+    point_at(x, y);
+    settle();
+    const int count = list.count;
+    Quad *before = malloc((size_t)count * sizeof *before);
+    CHECK(count && before);
+    memcpy(before, list.quads, (size_t)count * sizeof *before);
+    point_at(x + 3, y + 2);
+    draw();
+    CHECK(list.count == count);
+    for (int i = 0; i < count; i++)
+        CHECK(draw_same_quad(&before[i], &list.quads[i]));
+    free(before);
+}
+
 // No frames are drawn while nothing on screen changes, even if something is going to.
 static void test_quiet(const char *root)
 {
@@ -3071,6 +3090,7 @@ static void test_quiet(const char *root)
     app_start(books);
     settle();
     CHECK(frames_needed() <= 0);
+    check_quiet_pointer(WIDTH / 2, HEIGHT - 60);
 
     // A message stays for four seconds, then fades for one.
     uint64_t start = plat_now_ns();
@@ -3087,6 +3107,7 @@ static void test_quiet(const char *root)
     settle();
 
     open_manga("One");
+    check_quiet_pointer(WIDTH / 2, HEIGHT - 60);
     press(KEY_HOME);
     press(KEY_ENTER);
     press(KEY_1);
@@ -3503,6 +3524,72 @@ static void test_glass(const char *root)
     wait_for_config();
     CHECK(glass_count() == 0);
     app_stop();
+}
+
+// Which frames the window does not have to draw, because they would look the same.
+static void test_last_frame(void)
+{
+    LastFrame last = {0};
+    while (image_next_dead_texture()) { // of other tests
+    }
+    GlyphAtlas atlas = {.size = 64, .dirty_top = 10, .dirty_bottom = 20};
+    Image image = {.width = 1, .height = 1, .pixels = calloc(1, 4)}, other = {.texture = 8};
+    DrawList small = {.width = 200, .height = 100, .scale = 1, .glyphs = &atlas};
+    draw_quad(&small, (Quad){.w = 20, .h = 20, .color = 0xFF102030});
+    draw_quad(&small, (Quad){.w = 9, .h = 9, .kind = QUAD_IMAGE, .image = &image});
+#define SAME last_frame_is(&last, &small)
+    // Letters and pictures have to get to the GPU first, which the renderer does.
+    CHECK(!SAME);
+    last_frame_set(&last, &small);
+    CHECK(!SAME);
+    atlas.dirty_top = atlas.dirty_bottom = 0;
+    CHECK(!SAME);
+    free(image.pixels);
+    image.pixels = NULL;
+    image.texture = 7;
+    CHECK(!SAME); // there was no picture yet
+    last_frame_set(&last, &small);
+    CHECK(SAME && SAME);
+
+    small.quads[0].color++;
+    CHECK(!SAME);
+    small.quads[0].color--;
+    small.quads[1].x += 0.5f;
+    CHECK(!SAME);
+    small.quads[1].x -= 0.5f;
+    small.width++;
+    CHECK(!SAME);
+    small.width--;
+    small.scale = 2;
+    CHECK(!SAME);
+    small.scale = 1;
+    small.background = 1;
+    CHECK(!SAME);
+    small.background = 0;
+    small.count = 1;
+    CHECK(!SAME);
+    small.count = 2;
+    image.texture = 9; // another picture in the same place
+    CHECK(!SAME);
+    image.texture = 7;
+    atlas.dirty_bottom = 1;
+    CHECK(!SAME);
+    atlas.dirty_bottom = 0;
+    CHECK(SAME);
+    // The GPU has something to do that does not show.
+    image_free(&other);
+    CHECK(!SAME && image_next_dead_texture() == 8 && SAME);
+    other.pixels = calloc(1, 4);
+    draw_prepare(&small, &other);
+    CHECK(!SAME);
+    small.upcoming_count = 0;
+    CHECK(SAME);
+    last_frame_forget(&last);
+    CHECK(!SAME);
+#undef SAME
+    image_free(&other);
+    last_frame_free(&last);
+    draw_list_free(&small);
 }
 
 // How the window cuts a frame for glass that the system draws.
@@ -4923,6 +5010,7 @@ int main(void)
     test_config(root);
     test_glass(root);
     test_system_glass(root);
+    test_last_frame();
     test_touch(root);
     test_pinching(root);
     test_covers(root);

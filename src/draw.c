@@ -28,6 +28,18 @@ uint32_t image_next_dead_texture(void)
     return dead_count ? dead[--dead_count] : 0;
 }
 
+bool image_has_dead_texture(void)
+{
+    return dead_count > 0;
+}
+
+bool draw_same_quad(const Quad *a, const Quad *b) // memcmp would look between the fields too
+{
+    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h &&
+           a->radius == b->radius && a->color == b->color && a->kind == b->kind && a->u == b->u &&
+           a->v == b->v && a->image == b->image;
+}
+
 void draw_quad(DrawList *list, Quad quad)
 {
     if (quad.w <= 0 || quad.h <= 0 || quad.x > (float)list->width || quad.x + quad.w < 0 ||
