@@ -26,7 +26,27 @@ static Image new_image(void) // smooth, because pictures are scaled in different
     return image;
 }
 
-static void describe(DrawList *list, Image *image, float scale)
+// Letters are squares here, each with edges that fade out in its own way.
+static void draw_letters(GlyphAtlas *atlas, int top, int bottom)
+{
+    for (int y = top; y < bottom; y++)
+        for (int x = 0; x < atlas->size; x++)
+            atlas->pixels[y * atlas->size + x] =
+                (uint8_t)((x % 16) * (y % 16) + (x / 16 + y / 16 * 3) % 4 * 10);
+    atlas->dirty_top = top;
+    atlas->dirty_bottom = bottom;
+}
+
+static GlyphAtlas new_atlas(int size) // the lower half is still empty
+{
+    GlyphAtlas atlas = {.pixels = calloc((size_t)size, (size_t)size), .size = size};
+    if (!atlas.pixels)
+        exit(EXIT_FAILURE);
+    draw_letters(&atlas, 0, size / 2);
+    return atlas;
+}
+
+static void describe(DrawList *list, Image *image, GlyphAtlas *atlas, float scale)
 {
     *list = (DrawList){.width = W, .height = H, .scale = scale, .background = 0xFF16161C};
     draw_quad(list, (Quad){.x = 220, .y = 40, .w = 256, .h = 256, .radius = 12,
@@ -48,6 +68,12 @@ static void describe(DrawList *list, Image *image, float scale)
                            .color = 0x80F0F0F0, .kind = QUAD_GLASS, .u = -1, .v = 1});
     draw_quad(list, (Quad){.x = 560, .y = 300, .w = 150, .h = 160, .radius = 16,
                            .color = 0x992B2B35, .kind = QUAD_GLASS, .v = 1});
+    list->glyphs = atlas;
+    for (int i = 0; i < atlas->size / 16 * (atlas->size / 16); i++)
+        draw_quad(list, (Quad){.x = (float)(40 + i % 40 * 18), .y = (float)(545 + i / 40 * 18),
+                               .w = 15, .h = 16, .color = i % 2 ? 0xFFF0F0F0 : 0xC07C9CFF,
+                               .kind = QUAD_GLYPH, .u = (float)(i % (atlas->size / 16) * 16),
+                               .v = (float)(i / (atlas->size / 16) * 16)});
 }
 
 static void save(const char *folder, const char *name, const uint32_t *pixels)
@@ -64,12 +90,12 @@ static void save(const char *folder, const char *name, const uint32_t *pixels)
     fclose(file);
 }
 
-static bool compare(float scale, const char *folder)
+static bool compare(float scale, GlyphAtlas *atlas, const char *folder)
 {
     uint32_t *cpu = new_pixels(W * H), *gpu = new_pixels(W * H);
     Image image = new_image();
     DrawList list;
-    describe(&list, &image, scale);
+    describe(&list, &image, atlas, scale);
     cpu_render(&list, cpu, W); // first: the other one takes the pixels of the picture
     while (!test_renderer.render(&list))
         ;
@@ -166,8 +192,14 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     const char *folder = argc > 1 ? argv[1] : NULL;
-    bool ok = compare(1, folder);
-    ok = compare(2, folder) && ok;
+    // First with new letters, then with some more, and then with room for more.
+    GlyphAtlas small = new_atlas(64), large = new_atlas(128);
+    bool ok = compare(1, &small, folder);
+    draw_letters(&small, 32, 64);
+    ok = compare(2, &small, folder) && ok;
+    ok = compare(3, &large, folder) && ok;
+    free(small.pixels);
+    free(large.pixels);
     if (test_renderer.render_part)
         ok = compare_part() && ok;
     test_renderer.close();

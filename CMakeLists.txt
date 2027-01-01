@@ -10,8 +10,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # Static CRT on Windows: one self-contained exe, fewer DLLs to load at startup.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-# GLFW is temporary: only src/platform_glfw.c uses it, and render_test where there is only
-# OpenGL so far.
+# GLFW is temporary: only src/platform_glfw.c uses it, and render_test on macOS.
 include(FetchContent)
 set(BUILD_SHARED_LIBS OFF)
 set(USE_MSVC_RUNTIME_LIBRARY_DLL OFF CACHE BOOL "" FORCE)
@@ -195,6 +194,27 @@ find_package(Threads REQUIRED)
 target_link_libraries(manga-reader PRIVATE Threads::Threads)
 
 if(WIN32)
+  # The shaders become part of the program, as the bytecode that Direct3D takes.
+  file(GLOB fxc_folders "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64")
+  list(SORT fxc_folders COMPARE NATURAL ORDER DESCENDING)
+  find_program(FXC fxc HINTS ${fxc_folders} DOC "Compiler for shaders, part of the Windows SDK")
+  if(NOT FXC)
+    message(FATAL_ERROR "fxc.exe is required. It comes with the Windows SDK")
+  endif()
+  set(shader_dir ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+  file(MAKE_DIRECTORY ${shader_dir})
+  set(shaders)
+  foreach(shader shape_vertex:vs_4_0 shape_pixel:ps_4_0 copy_vertex:vs_4_0 copy_pixel:ps_4_0)
+    string(REPLACE ":" ";" shader ${shader})
+    list(GET shader 0 name)
+    list(GET shader 1 profile)
+    add_custom_command(OUTPUT ${shader_dir}/${name}.h
+      COMMAND ${FXC} /nologo /O3 /WX /T ${profile} /E ${name} /Vn ${name}
+              /Fh ${shader_dir}/${name}.h ${CMAKE_CURRENT_SOURCE_DIR}/src/render_d3d11.hlsl
+      DEPENDS src/render_d3d11.hlsl VERBATIM)
+    list(APPEND shaders ${shader_dir}/${name}.h)
+  endforeach()
+
   target_sources(manga-reader PRIVATE src/present_win32.c)
   target_link_libraries(manga-reader PRIVATE gdi32)
   # GUI subsystem (no console window) while keeping a standard main().
@@ -306,13 +326,18 @@ else()
   target_include_directories(font_test PRIVATE ${FONTCONFIG_INCLUDE_DIRS})
 endif()
 # Compares the renderers; not a test, because it needs a driver.
-add_executable(render_test tests/render_test.c tests/render_test_gl.c
-  src/draw.c src/render_cpu.c src/render_gl.c src/render_gpu.c)
-target_include_directories(render_test SYSTEM PRIVATE third_party/glad ${EGL_INCLUDE_DIRS})
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_link_libraries(render_test PRIVATE ${EGL_LINK_LIBRARIES})
+add_executable(render_test tests/render_test.c src/draw.c src/render_cpu.c src/render_gpu.c)
+if(WIN32)
+  target_sources(render_test PRIVATE tests/render_test_d3d11.c src/render_d3d11.c ${shaders})
+  target_include_directories(render_test PRIVATE ${shader_dir})
 else()
-  target_link_libraries(render_test PRIVATE glfw)
+  target_sources(render_test PRIVATE tests/render_test_gl.c src/render_gl.c)
+  target_include_directories(render_test SYSTEM PRIVATE third_party/glad ${EGL_INCLUDE_DIRS})
+  if(APPLE)
+    target_link_libraries(render_test PRIVATE glfw)
+  else()
+    target_link_libraries(render_test PRIVATE ${EGL_LINK_LIBRARIES})
+  endif()
 endif()
 if(MSVC)
   target_compile_options(render_test PRIVATE /W4)

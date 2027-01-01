@@ -254,6 +254,8 @@ On computers with an Intel or AMD processor, also install [NASM](https://nasm.us
 package `nasm`). It is optional: without it, JPEG pages take longer to load. The first
 command above tells whether it was found; run it again after installing NASM later.
 
+Windows needs the Windows SDK, which Visual Studio installs along with its C++ tools.
+
 ## How drawing works
 
 The app never draws pixels. It fills a list of shapes (`src/draw.h`), and a
@@ -320,13 +322,14 @@ CPU. `--cpu` forces that.
 | `src/gestures_macos.c` | Zooming with two fingers on macOS |
 | `src/render_gpu.c` | What all renderers for the GPU share: the order of things, and when to copy pictures to it |
 | `src/render_gl.c` | OpenGL renderer, the only file that uses OpenGL |
+| `src/render_d3d11.c`, `src/render_d3d11.hlsl` | Direct3D 11 renderer, for the native window that Windows will get; not in use yet |
 | `src/render_cpu.c` | CPU renderer; must give the same picture. `build/render_test` compares them, if there is a driver |
 | `src/present_*.c`, `src/wayland_shm.c` | Put CPU-drawn pixels in the window |
 | `src/fs.c`, `src/thread.h` | Files and threads on every system |
 | `tests/` | Drives the screens without a window |
 | `experiments/` | Prototypes, built with `-DMANGA_EXPERIMENTS=ON` |
 
-To move a system to Vulkan, Metal or Direct3D, add a renderer next to `render_gl.c`, with the
+To move a system to Vulkan or Metal, add a renderer next to `render_gl.c`, with the
 steps that `render_gpu.h` asks for, and use it from that system's window code. The app does not
 change. For `render_test`, describe it as `tests/render_test_gl.c` does. The window code should also skip frames that change nothing, as `platform_wayland.c` does with
 `last_frame.c`; the window of GLFW draws them all.
