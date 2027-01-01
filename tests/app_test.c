@@ -5689,16 +5689,19 @@ static void test_title_bar(const char *root)
     settle();
     CHECK(sidebar_width(&list) == SIDEBAR);
 
-    // Glass starts below it.
+    // Glass goes around the buttons.
     list.title_bar = bar;
     write_config("config", "theme = Glass\n");
     wait_for_config();
-    CHECK(sidebar_width(&list) == SIDEBAR + 10);
+    CHECK(sidebar_width(&list) == 80 + 4);
     int glass = 0;
     while (glass < list.count && list.quads[glass].kind != QUAD_GLASS)
         glass++;
-    CHECK(glass < list.count && list.quads[glass].y == (float)bar);
-    CHECK(list.quads[glass].y + list.quads[glass].h == HEIGHT - 10);
+    CHECK(glass < list.count && list.quads[glass].x == 4 && list.quads[glass].y == 4);
+    CHECK(list.quads[glass].y + list.quads[glass].h == HEIGHT - 4);
+    write_config("config", "theme = Glass\nsidebar-side = right\n"); // where there are none
+    wait_for_config();
+    CHECK(sidebar_width(&list) == SIDEBAR + 10);
     write_config("config", NULL);
     wait_for_config();
     list.title_bar = 0;

@@ -10,6 +10,7 @@
 #define BELOW_BUTTONS 80.0f // the same, if those of the window are above it
 #define ICON 20.0f
 #define EDGE 10.0f // around it, if it is made of glass
+#define EDGE_BUTTONS 4.0f // the same: its corner goes around the first button of the window
 
 static const struct {
     const char *name;
@@ -24,28 +25,31 @@ static bool is_wide(const DrawList *list)
     return (float)list->width >= WIDE_WINDOW * list->scale;
 }
 
+// Are the buttons of the window on top of it?
+static bool has_buttons(const DrawList *list)
+{
+    return list->title_bar && !theme.sidebar_right;
+}
+
 static float edge(const DrawList *list)
 {
-    return theme.glass ? roundf(EDGE * list->scale) : 0;
+    return theme.glass ? roundf((has_buttons(list) ? EDGE_BUTTONS : EDGE) * list->scale) : 0;
 }
 
 float sidebar_width(const DrawList *list)
 {
     if (theme.sidebar_size == SIDEBAR_HIDDEN)
         return 0;
-    bool buttons = list->title_bar && !theme.sidebar_right && !theme.glass;
-    float narrow = buttons ? BELOW_BUTTONS : NARROW;
+    float narrow = has_buttons(list) ? BELOW_BUTTONS : NARROW;
     return roundf((is_wide(list) ? WIDE : narrow) * list->scale) + edge(list);
 }
 
-// How much lower everything is because of the title bar. Glass stays below that, as its corner
-// would be behind the buttons. The name in the wide one gets in line with the title next to it.
+// How much lower everything on it is because of the title bar. The name in the wide one gets in
+// line with the title next to it.
 static float lower(const DrawList *list)
 {
     if (!list->title_bar)
         return 0;
-    if (theme.glass)
-        return fmaxf((float)list->title_bar - edge(list), 0);
     return fmaxf((float)list->title_bar - roundf((is_wide(list) ? 20 : 12) * list->scale), 0);
 }
 
@@ -55,8 +59,8 @@ static void draw_bar(DrawList *list, float w)
 {
     Quad bar = {.w = w, .h = (float)list->height, .color = theme.sidebar};
     if (theme.glass) {
-        bar.y = edge(list) + lower(list);
-        bar.h -= bar.y + edge(list);
+        bar.y = edge(list);
+        bar.h -= 2 * bar.y;
         bar.radius = theme_radius(12 * list->scale);
     }
     ui_make_glass(&bar, 1);
