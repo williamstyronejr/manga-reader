@@ -30,7 +30,6 @@ void plat_check_wake(void);
 // How many ms a backend may wait because of plat.redraw_at, or -1 for any time.
 int plat_wait_limit(void);
 
-int glfw_run(void);
 int win32_run(void);
 int macos_run(void);
 

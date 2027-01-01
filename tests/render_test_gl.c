@@ -64,5 +64,4 @@ static bool gl_read(uint32_t *pixels)
     return glGetError() == GL_NO_ERROR;
 }
 
-const TestRenderer test_renderer = {"OpenGL 3.3", gl_open, gl_render, gl_render_part, gl_read,
-                                    gl_close};
+const TestRenderer test_renderer = {"OpenGL 3.3", gl_open, gl_render, NULL, gl_read, gl_close};

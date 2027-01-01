@@ -10,9 +10,9 @@ static HWND hwnd;
 static uint32_t *buffer;
 static size_t capacity; // pixels
 
-bool present_init(NativeWindow window)
+bool present_init(void *window)
 {
-    hwnd = window.window;
+    hwnd = window;
     return hwnd != NULL;
 }
 

@@ -14,7 +14,7 @@ typedef struct {
     // on this machine.
     bool (*open)(int width, int height);
     bool (*render)(const DrawList *list); // as gl_render
-    // As gl_render_part, or NULL if it has none.
+    // As metal_render_part, or NULL if it has none.
     bool (*render_part)(const DrawList *list, int x, int y, int w, int h, uint32_t *pixels);
     // Everything that render has drawn: 0xRRGGBB, whatever is above that, from the top down.
     // Returns false if there was an error since the last time.

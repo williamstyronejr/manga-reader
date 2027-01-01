@@ -101,8 +101,6 @@ static struct {
     GLint view, glass;
     GLuint behind, behind_buffer; // what is behind glass, at half the size of the window
     int behind_w, behind_h;
-    GLuint part, part_buffer; // see gl_render_part
-    int part_w, part_h;
     GLuint atlas;
     int atlas_size;
 } r;
@@ -123,7 +121,7 @@ static GLuint compile(GLenum type, const char *source)
 }
 
 // Makes the next draw call begin with this shape. (Drawing from a given
-// instance directly needs GL 4.2, which macOS does not have.)
+// instance directly needs GL 4.2; this does with 3.3.)
 static void point_at(int first)
 {
     size_t base = (size_t)first * sizeof(Quad);
@@ -252,7 +250,7 @@ static void copy_behind(const DrawList *list)
     glActiveTexture(GL_TEXTURE0);
 }
 
-static bool render(const DrawList *list)
+bool gl_render(const DrawList *list)
 {
     static const GpuSteps steps = {take_glyphs, new_texture, free_texture, draw_quads,
                                    copy_behind};
@@ -261,11 +259,6 @@ static bool render(const DrawList *list)
     glUniform4f(r.glass, glass.cell, glass.level, glass.edge, glass.line);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)list->count * sizeof *list->quads),
                  list->quads, GL_STREAM_DRAW);
-    return gpu_draw(&steps, list);
-}
-
-bool gl_render(const DrawList *list)
-{
     glViewport(0, 0, list->width, list->height);
     glClearColor((float)(list->background >> 16 & 255) / 255,
                  (float)(list->background >> 8 & 255) / 255,
@@ -273,46 +266,5 @@ bool gl_render(const DrawList *list)
     glClear(GL_COLOR_BUFFER_BIT);
     // Keep the window itself opaque: only colors are blended, not its alpha.
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-    return render(list);
-}
-
-static void flip(uint32_t *pixels, int w, int h) // OpenGL starts at the bottom
-{
-    for (int y = 0; y < h / 2; y++) {
-        uint32_t *a = pixels + (size_t)y * (size_t)w, *b = pixels + (size_t)(h - 1 - y) * (size_t)w;
-        for (int x = 0; x < w; x++) {
-            uint32_t kept = a[x];
-            a[x] = b[x];
-            b[x] = kept;
-        }
-    }
-}
-
-bool gl_render_part(const DrawList *list, int x, int y, int w, int h, uint32_t *pixels)
-{
-    if (!r.part) {
-        glGenTextures(1, &r.part);
-        glGenFramebuffers(1, &r.part_buffer);
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, r.part_buffer);
-    if (w > r.part_w || h > r.part_h) {
-        r.part_w = w > r.part_w ? w : r.part_w;
-        r.part_h = h > r.part_h ? h : r.part_h;
-        glBindTexture(GL_TEXTURE_2D, r.part);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, r.part_w, r.part_h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                     NULL);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r.part, 0);
-    }
-    // The whole window, moved so that the part ends up in the corner.
-    glViewport(-x, y + h - list->height, list->width, list->height);
-    glClearColor(0, 0, 0, 0);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    bool complete = render(list);
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
-    glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    flip(pixels, w, h);
-    return complete;
+    return gpu_draw(&steps, list);
 }

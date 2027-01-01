@@ -1024,7 +1024,7 @@ static void run(void)
 int macos_run(void)
 {
     void *pool = objc_autoreleasePoolPush();
-    if (!open_app() || !open_window() || !present_init((NativeWindow){.window = w.view})) {
+    if (!open_app() || !open_window() || !present_init(w.view)) {
         fprintf(stderr, "manga-reader: could not open a window\n");
         return EXIT_FAILURE;
     }

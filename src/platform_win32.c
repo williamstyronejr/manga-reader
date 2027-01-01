@@ -714,8 +714,7 @@ int win32_run(void)
                                      TIMER_ALL_ACCESS);
     if (!w.timer) // before Windows 10 version 1803
         w.timer = CreateWaitableTimerW(NULL, FALSE, NULL);
-    if (!w.poke || !w.timer || !open_window() ||
-        !present_init((NativeWindow){.window = w.window})) {
+    if (!w.poke || !w.timer || !open_window() || !present_init(w.window)) {
         fprintf(stderr, "manga-reader: could not open a window\n");
         return EXIT_FAILURE;
     }
