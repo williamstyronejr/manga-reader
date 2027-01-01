@@ -216,16 +216,14 @@ static void draw_can(DrawList *list, float x, float y, uint32_t color)
 
 // The right end of a row: how far the user is, or while the pointer is there, buttons to
 // change it and to delete the chapter. Returns its width.
-static float draw_state(DrawList *list, const Book *book, int index, float right, float y, float h,
-                        bool row_hover, bool roomy)
+static float draw_state(DrawList *list, const Book *book, int index, DownloadInfo info,
+                        float right, float y, float h, bool row_hover, bool roomy)
 {
     const Chapter *chapter = &book->chapters[index];
     const Progress *progress = &chapter->progress;
     float s = list->scale, size = 13 * s;
     char text[48] = "";
     uint32_t color = theme.text_dim;
-    DownloadInfo info = chapter->path ? (DownloadInfo){0}
-                                      : download_info(book->title, chapter->name);
     bool loading = info.state == DOWNLOAD_WAITING || info.state == DOWNLOAD_RUNNING;
     bool failed = info.state == DOWNLOAD_FAILED;
     bool going = remove_is_going(book->title, chapter->name);
@@ -794,7 +792,9 @@ void detail_view_draw(DrawList *list, float dt)
         bool buttons = hover && (!ui.tapped || i + 1 == pointed);
         if (buttons)
             v.pointed = i + 1;
-        float state_w = draw_state(list, book, i, left + row_w, y, row, buttons, roomy);
+        DownloadInfo info = chapter->path ? (DownloadInfo){0}
+                                          : download_info(book->title, chapter->name);
+        float state_w = draw_state(list, book, i, info, left + row_w, y, row, buttons, roomy);
         float offer_w, state_room = fmaxf(state_w, (STATE + (roomy ? DELETE_WIDTH : 0)) * s);
         draw_offer(list, book, i, left + row_w - state_room, y, row,
                    fminf(row_w * 0.3f, 240 * s), hover, &offer_w);
@@ -816,9 +816,8 @@ void detail_view_draw(DrawList *list, float dt)
                                                                     : theme.text_normal;
         char failed[300];
         const char *title = chapter->title;
-        const char *error = chapter->path ? NULL : download_info(book->title, chapter->name).error;
-        if (error) {
-            snprintf(failed, sizeof failed, "%.150s - %s", title, error);
+        if (info.error) {
+            snprintf(failed, sizeof failed, "%.150s - %s", title, info.error);
             title = failed;
         }
         text_draw(list, title, left + 12 * s, ui_baseline(y, row, 15 * s), 15 * s, color,

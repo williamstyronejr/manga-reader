@@ -55,6 +55,8 @@ static struct {
     int queued;
     int book;        // goes up when another manga is opened
     Job *count, *count_last; // chapters whose pages are to be counted
+    int counting;    // threads that do so now
+    bool reading;    // a chapter is open
     Job *results;
 
     Thread threads[WORKERS]; // started when first needed
@@ -151,10 +153,11 @@ static Job *next_job(void) // with the lock held
     } else if (b.queued) {
         job = b.queue[0];
         memmove(b.queue, b.queue + 1, (size_t)--b.queued * sizeof *b.queue);
-    } else if (b.count) {
+    } else if (b.count && !(b.reading && b.counting)) { // a thread stays free for pages
         job = b.count;
         b.count = job->next;
         job->next = NULL;
+        b.counting++;
     }
     return job;
 }
@@ -186,6 +189,7 @@ THREAD_FUNCTION(worker)
         }
 
         mutex_lock(&b.lock);
+        b.counting -= job->kind == COUNT_PAGES;
         job->next = b.results;
         b.results = job;
         mutex_unlock(&b.lock);
@@ -220,13 +224,15 @@ static void cut_queue(int length) // with the lock held
     }
 }
 
-// Makes everything asked for so far obsolete, except for counting.
-static void request(Job *job)
+// Makes everything asked for so far obsolete, except for counting. `reading` tells whether
+// a chapter is open from now on.
+static void request(Job *job, bool reading)
 {
     mutex_lock(&b.lock);
     cut_queue(0);
     free_job(b.urgent);
     b.urgent = job;
+    b.reading = reading;
     b.generation++;
     if (job)
         job->generation = b.generation;
@@ -260,7 +266,7 @@ static void free_chapter(Chapter *chapter)
 
 void book_close(void)
 {
-    request(NULL);
+    request(NULL, false);
     mutex_lock(&b.lock);
     free_jobs(b.count);
     b.count = b.count_last = NULL;
@@ -295,22 +301,23 @@ void book_open(const char *library_path, const char *title)
     b.path = path;
     b.view.title = copy;
     if (path && copy)
-        request(new_job(LIST_CHAPTERS, 0, copy_text(path)));
+        request(new_job(LIST_CHAPTERS, 0, copy_text(path)), false);
     if (copy)
         store_load(copy);
 }
 
 void book_read(int chapter)
 {
-    request(NULL);
+    bool here = chapter >= 0 && chapter < b.view.chapter_count && b.view.chapters[chapter].path;
+    request(NULL, here);
     free_pages();
-    if (chapter < 0 || chapter >= b.view.chapter_count || !b.view.chapters[chapter].path)
+    if (!here)
         return;
     b.view.reading = chapter;
     Job *job = new_job(LIST_PAGES, chapter, copy_text(b.view.chapters[chapter].path));
     if (job)
         job->archive = b.view.chapters[chapter].archive;
-    request(job);
+    request(job, true);
 }
 
 void book_stop(void)
@@ -498,9 +505,8 @@ static void combine(void)
 
     for (int i = 0; i < book->chapter_count; i++) {
         Chapter *chapter = &book->chapters[i];
-        const StoredChapter *known = store_chapter(&book->stored, chapter->name);
-        if (known)
-            chapter->progress = known->progress;
+        const StoredChapter *known = store_find_chapter(stored, chapter->name);
+        chapter->progress = known ? known->progress : (Progress){0};
         if (chapter->path) {
             chapter->offer = known ? store_offer(stored, known->origin) : NULL;
         } else {
@@ -716,7 +722,8 @@ void book_remove_pages(const char *manga, const char *name)
 
 int64_t book_choice(int chapter)
 {
-    const StoredChapter *known = store_chapter(&b.view.stored, b.view.chapters[chapter].name);
+    const StoredChapter *known = store_find_chapter(&b.view.stored,
+                                                    b.view.chapters[chapter].name);
     return known ? known->choice : 0;
 }
 
@@ -812,10 +819,13 @@ void book_want(int first, int last, int before, int after)
     bool news = false;
     for (int i = first; i <= last; i++)
         news = enqueue(i, &place) || news;
-    // As long as no size is known, wait for the first page to tell.
-    bool blind = !largest && first < b.view.page_count &&
-                 b.view.pages[first].state != PAGE_BROKEN;
-    for (int i = 1; !blind && (i <= before || i <= after); i++) {
+    // As long as no size is known, wait for the first page to tell. Only the next one is
+    // loaded at the same time: it would be in any case.
+    if (!largest && first < b.view.page_count && b.view.pages[first].state != PAGE_BROKEN) {
+        before = 0;
+        after = after > 0;
+    }
+    for (int i = 1; i <= before || i <= after; i++) {
         if (i <= after && last + i <= b.keep_last)
             news = enqueue(last + i, &place) || news;
         if (i <= before && first - i >= b.keep_first)
