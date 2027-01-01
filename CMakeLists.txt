@@ -11,17 +11,24 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 # GLFW is temporary: only src/platform_glfw.c uses it, and render_test on macOS.
-include(FetchContent)
-set(BUILD_SHARED_LIBS OFF)
-set(USE_MSVC_RUNTIME_LIBRARY_DLL OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(glfw
-  URL https://github.com/glfw/glfw/releases/download/3.5.1/glfw-3.5.1.zip
-  URL_HASH SHA256=ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0)
-FetchContent_MakeAvailable(glfw)
+if(WIN32)
+  option(MANGA_GLFW "Use the window of GLFW and OpenGL instead of the native window" OFF)
+else()
+  set(MANGA_GLFW ON)
+endif()
+if(MANGA_GLFW)
+  include(FetchContent)
+  set(BUILD_SHARED_LIBS OFF)
+  set(USE_MSVC_RUNTIME_LIBRARY_DLL OFF CACHE BOOL "" FORCE)
+  set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+  set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(glfw
+    URL https://github.com/glfw/glfw/releases/download/3.5.1/glfw-3.5.1.zip
+    URL_HASH SHA256=ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0)
+  FetchContent_MakeAvailable(glfw)
+endif()
 
 # Compiled in, without the parts we do not use. Only one thread touches it.
 add_library(sqlite3 STATIC third_party/sqlite/sqlite3.c)
@@ -154,8 +161,13 @@ set(app_sources
   src/zip.c
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
-  src/main.c src/platform.c src/platform_glfw.c src/render_gl.c src/render_gpu.c
-  src/screenshot.c src/system_font.c ${app_sources})
+  src/main.c src/platform.c src/render_gpu.c src/screenshot.c src/system_font.c
+  ${app_sources})
+if(MANGA_GLFW)
+  target_sources(manga-reader PRIVATE src/platform_glfw.c src/render_gl.c)
+  target_link_libraries(manga-reader PRIVATE glfw)
+  target_compile_definitions(manga-reader PRIVATE GLFW_INCLUDE_NONE)
+endif()
 # How to get things from the web.
 add_library(http STATIC $<IF:$<BOOL:${WIN32}>,src/http_win32.c,src/http_curl.c>)
 target_compile_definitions(http PRIVATE APP_VERSION="${PROJECT_VERSION}")
@@ -175,8 +187,7 @@ else()
   target_compile_options(http PRIVATE -Wall -Wextra -Wshadow)
 endif()
 target_link_libraries(manga-reader PRIVATE http)
-target_link_libraries(manga-reader PRIVATE glfw sqlite3 webpdecoder jpegdecoder)
-target_compile_definitions(manga-reader PRIVATE GLFW_INCLUDE_NONE)
+target_link_libraries(manga-reader PRIVATE sqlite3 webpdecoder jpegdecoder)
 target_include_directories(manga-reader SYSTEM PRIVATE
   third_party/glad
   third_party/stb)
@@ -216,6 +227,11 @@ if(WIN32)
   endforeach()
 
   target_sources(manga-reader PRIVATE src/present_win32.c)
+  if(NOT MANGA_GLFW)
+    target_sources(manga-reader PRIVATE src/platform_win32.c src/render_d3d11.c ${shaders})
+    target_include_directories(manga-reader PRIVATE ${shader_dir})
+    target_compile_definitions(manga-reader PRIVATE HAVE_WIN32_BACKEND)
+  endif()
   target_link_libraries(manga-reader PRIVATE gdi32)
   # GUI subsystem (no console window) while keeping a standard main().
   set_target_properties(manga-reader PROPERTIES WIN32_EXECUTABLE ON)

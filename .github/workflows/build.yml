@@ -76,6 +76,12 @@ jobs:
       - name: Open a window (Windows)
         if: runner.os == 'Windows'
         run: ./build/Release/manga-reader.exe --bench-startup | tee out.txt && grep "first frame" out.txt
+      # To try it on a PC. Lasts for some weeks.
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: manga-reader-windows
+          path: build/Release/manga-reader.exe
       - name: Open a window (macOS)
         if: runner.os == 'macOS'
         run: ./build/manga-reader --bench-startup
