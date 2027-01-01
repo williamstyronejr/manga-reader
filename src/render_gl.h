@@ -1,5 +1,5 @@
-// Draws a DrawList with OpenGL 3.3. The only file that knows about OpenGL; renderers for Metal
-// or Direct3D would sit next to it. What they share is in render_gpu.h.
+// Draws a DrawList with OpenGL 3.3. The only file that knows about OpenGL. What it
+// shares with the renderers for Direct3D and Metal is in render_gpu.h.
 #ifndef RENDER_GL_H
 #define RENDER_GL_H
 

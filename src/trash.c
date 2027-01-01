@@ -56,30 +56,19 @@ bool trash_put(const char *path)
 
 #elif defined(__APPLE__)
 
-#include <objc/message.h>
-#include <objc/runtime.h>
-#include <stddef.h>
+#include "objc.h"
 
 const char trash_name[] = "the Trash";
-
-// See present_macos.c.
-#define SEND(ret, ...) ((ret (*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
-
-extern void *objc_autoreleasePoolPush(void);
-extern void objc_autoreleasePoolPop(void *pool);
 
 bool trash_put(const char *path)
 {
     void *pool = objc_autoreleasePoolPush();
-    id text = SEND(id, const char *)((id)objc_getClass("NSString"),
-                                     sel_registerName("stringWithUTF8String:"), path);
-    id url = !text ? NULL : SEND(id, id)((id)objc_getClass("NSURL"),
-                                         sel_registerName("fileURLWithPath:"), text);
-    id manager = SEND(id)((id)objc_getClass("NSFileManager"),
-                          sel_registerName("defaultManager"));
+    id text = SEND(id, const char *)(CLASS("NSString"), NAME("stringWithUTF8String:"), path);
+    id url = !text ? NULL : SEND(id, id)(CLASS("NSURL"), NAME("fileURLWithPath:"), text);
+    id manager = SEND(id)(CLASS("NSFileManager"), NAME("defaultManager"));
     bool done = url && SEND(BOOL, id, id *, id *)(
-                           manager, sel_registerName("trashItemAtURL:resultingItemURL:error:"),
-                           url, NULL, NULL);
+                           manager, NAME("trashItemAtURL:resultingItemURL:error:"), url, NULL,
+                           NULL);
     objc_autoreleasePoolPop(pool);
     return done;
 }

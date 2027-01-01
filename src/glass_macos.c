@@ -1,14 +1,7 @@
-// Calls the Objective-C runtime directly so the project stays pure C, as present_macos.c does.
 #include "glass_macos.h"
+#include "objc.h"
 
 #include <CoreGraphics/CoreGraphics.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
-
-// objc_msgSend must be called through a pointer of the method's exact type.
-#define SEND(ret, ...) ((ret (*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
-#define NAME(name) sel_registerName(name)
-#define NEW(class) SEND(id)((id)objc_getClass(class), NAME("new"))
 
 typedef struct {
     id glass; // an NSGlassEffectView
@@ -57,11 +50,11 @@ static bool make_host(id content)
     if (!m.host)
         return false;
     SEND(void, BOOL)(m.host, NAME("setWantsLayer:"), YES);
-    // In front of whatever layer the system makes for OpenGL.
+    // In front of the layer that the GPU draws to.
     SEND(void, CGFloat)(SEND(id)(m.host, NAME("layer")), NAME("setZPosition:"), 1000);
     SEND(void, id)(content, NAME("addSubview:"), m.host);
 
-    // OpenGL draws in the colors of the screen, so what is on top has to do that too.
+    // What is on top must look as if it was drawn into the window itself.
     id space = SEND(id)(SEND(id)(content, NAME("window")), NAME("colorSpace"));
     CGColorSpaceRef found = space ? SEND(CGColorSpaceRef)(space, NAME("CGColorSpace")) : NULL;
     m.color_space = found ? CGColorSpaceRetain(found)

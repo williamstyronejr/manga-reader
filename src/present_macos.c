@@ -1,28 +1,23 @@
 // macOS: wraps the pixels in a CGImage and hands it to the view's CALayer.
-// Calls the Objective-C runtime directly so the project stays pure C.
+#include "objc.h"
 #include "present.h"
 
 #include <stdlib.h>
 
 #include <CoreGraphics/CoreGraphics.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
 
 static id layer;
 static CGColorSpaceRef color_space;
 static uint32_t *buffer;
 static size_t capacity; // pixels
 
-// objc_msgSend must be called through a pointer of the method's exact type.
-#define SEND(ret, ...) ((ret (*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
-
 bool present_init(NativeWindow window)
 {
     id view = (id)window.window;
     if (!view)
         return false;
-    SEND(void, BOOL)(view, sel_registerName("setWantsLayer:"), YES);
-    layer = SEND(id)(view, sel_registerName("layer"));
+    SEND(void, BOOL)(view, NAME("setWantsLayer:"), YES);
+    layer = SEND(id)(view, NAME("layer"));
     color_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     return layer && color_space;
 }
@@ -50,7 +45,7 @@ void present_commit(int width, int height)
     CGImageRef image = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
     // The layer stretches its contents to its bounds, which maps physical pixels 1:1.
-    SEND(void, id)(layer, sel_registerName("setContents:"), (id)image);
+    SEND(void, id)(layer, NAME("setContents:"), (id)image);
     CGImageRelease(image);
 }
 

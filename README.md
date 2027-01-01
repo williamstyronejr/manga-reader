@@ -3,8 +3,8 @@
 A fast, cross-platform manga library and reader written in C.
 
 Status: shows your library as a grid of covers, the chapters of each manga, and
-their pages, and downloads manga from MangaDex. Used on Linux (Wayland and X11) and
-macOS; on Windows only automated tests have run so far, on machines without a GPU.
+their pages, and downloads manga from MangaDex. Used on Linux (Wayland and X11), macOS and
+Windows.
 
 ## Use
 
@@ -176,7 +176,7 @@ the real one, which macOS 26 and later draw. These two options are only for that
     apple-glass-style = clear     # or regular, which hides more
     apple-glass-tint = 30         # how much its color hides, in percent
 
-Everywhere else, without OpenGL, and in pictures from `--screenshot`, the app draws its own glass
+Everywhere else, without a GPU, and in pictures from `--screenshot`, the app draws its own glass
 instead.
 
 `background`, `text` and `accent` are enough for a theme, because the other colors follow
@@ -236,8 +236,8 @@ methods (to type Japanese) on Wayland. Pasting such text into the search works.
 
 ## Build
 
-Needs CMake 3.24+ and a C11 compiler. GLFW is downloaded and built automatically, except on
-Windows, which does not need it.
+Needs CMake 3.24+ and a C11 compiler. On Linux, GLFW is downloaded and built automatically;
+Windows and macOS do not need it.
 
     cmake -S . -B build
     cmake --build build --config Release
@@ -257,8 +257,12 @@ command above tells whether it was found; run it again after installing NASM lat
 
 Windows needs the Windows SDK, which Visual Studio installs along with its C++ tools. The app
 runs on Windows 10 and later, but reaching MangaDex takes Windows 11, because the site only
-accepts TLS 1.3. Should something be wrong with the window, `-DMANGA_GLFW=ON` builds the app with
-the former one, for now.
+accepts TLS 1.3.
+
+macOS needs the command line tools of Xcode (`xcode-select --install`).
+
+Should something be wrong with the window on Windows or macOS, `-DMANGA_GLFW=ON` builds the app
+with the former one, for now.
 
 ## How drawing works
 
@@ -270,9 +274,10 @@ renderer turns that list into a picture.
 | Wayland (Hyprland, KDE, Sway, ...) | native | CPU | OpenGL once the driver has loaded |
 | Wayland (GNOME) | GLFW | OpenGL | OpenGL |
 | Windows | native | CPU | Direct3D 11 once the driver has loaded |
-| X11, macOS | GLFW | OpenGL | OpenGL |
+| macOS | native | CPU | Metal once the driver has loaded |
+| X11 | GLFW | OpenGL | OpenGL |
 
-Without OpenGL 3.3 or Direct3D 11 everything is drawn by the CPU. `--cpu` forces that.
+Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu` forces that.
 
 | File | Role |
 | --- | --- |
@@ -321,20 +326,23 @@ Without OpenGL 3.3 or Direct3D 11 everything is drawn by the CPU. `--cpu` forces
 | `src/platform_wayland.c` | Native Wayland window |
 | `src/wayland_text.c` | What the keys type, for that |
 | `src/platform_win32.c` | Native window on Windows |
+| `src/platform_macos.c` | Native window on macOS |
+| `src/objc.h` | Calls the frameworks of macOS from C |
 | `src/platform_glfw.c` | Window everywhere else, until each gets a native one |
 | `src/glass_layers.c` | Cuts a frame into what is below and on top of glass, if the system draws the glass |
 | `src/glass_macos.c` | The glass of macOS 26 and later |
-| `src/gestures_macos.c` | Zooming with two fingers on macOS |
+| `src/gestures_macos.c` | Zooming with two fingers on macOS, in the window of GLFW |
 | `src/render_gpu.c` | What all renderers for the GPU share: the order of things, and when to copy pictures to it |
 | `src/render_gl.c` | OpenGL renderer, the only file that uses OpenGL |
 | `src/render_d3d11.c`, `src/render_d3d11.hlsl` | Direct3D 11 renderer, the only files that use Direct3D, apart from what shows the result in the window |
+| `src/render_metal.c`, `src/render_metal.metal` | Metal renderer, the only files that use Metal, apart from what shows the result in the window |
 | `src/render_cpu.c` | CPU renderer; must give the same picture. `build/render_test` compares them, if there is a driver |
 | `src/present_*.c`, `src/wayland_shm.c` | Put CPU-drawn pixels in the window |
 | `src/fs.c`, `src/thread.h` | Files and threads on every system |
 | `tests/` | Drives the screens without a window |
 | `experiments/` | Prototypes, built with `-DMANGA_EXPERIMENTS=ON` |
 
-To move a system to Vulkan or Metal, add a renderer next to `render_gl.c`, with the
+To move a system to Vulkan, add a renderer next to `render_gl.c`, with the
 steps that `render_gpu.h` asks for, and use it from that system's window code. The app does not
 change. For `render_test`, describe it as `tests/render_test_gl.c` does. The window code should
 also skip frames that change nothing, as `platform_wayland.c` does with `last_frame.c`; the
