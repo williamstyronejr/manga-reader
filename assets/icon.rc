@@ -1,1 +1,20 @@
 1 ICON "icon.ico"
+
+// Windows shows this name in notifications and in the task manager.
+1 VERSIONINFO
+FILEVERSION APP_MAJOR, APP_MINOR, APP_PATCH, 0
+PRODUCTVERSION APP_MAJOR, APP_MINOR, APP_PATCH, 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Manga Reader"
+            VALUE "ProductName", "Manga Reader"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

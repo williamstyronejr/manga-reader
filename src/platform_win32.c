@@ -13,6 +13,7 @@
 
 #include <d3d11_4.h>
 #include <dxgi1_3.h>
+#include <shellapi.h>
 #include <windowsx.h>
 
 #include "last_frame.h"
@@ -39,6 +40,7 @@
 
 enum {
     TIMER = 1,
+    NOTICE = WM_APP, // something has happened to the icon of plat_notify
     GPU_CRASHES = 3, // after more than these, do without the GPU...
     MAX_CRASHES = 6, // ...and after more than these, give up
     GPU_TRIES = 20,  // to open it again, while its driver is being replaced
@@ -60,6 +62,7 @@ static struct {
     float scale;
     HANDLE poke;  // event: another thread wants something
     HANDLE timer; // for when the next frame is not due yet
+    bool notice;  // there is an icon next to the clock, see plat_notify
     bool resized;
     bool drawing;
     uint64_t next_frame; // not before this, unless the size has changed
@@ -559,6 +562,72 @@ static void on_char(wchar_t c)
         plat_event((Event){.type = EVENT_TEXT, .text = text});
 }
 
+// ---------------------------------------------------------------- Notifications
+
+// Cuts off what there is no room for.
+static void to_wide(const char *text, wchar_t *to, int size)
+{
+    wchar_t wide[1200];
+    int length = MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, ARRAYSIZE(wide)) - 1;
+    length = length < 0 ? 0 : length;
+    if (length >= size) {
+        length = size - 2;
+        length -= IS_HIGH_SURROGATE(wide[length - 1]); // without its other half
+        wide[length++] = 0x2026; // three dots
+    }
+    memcpy(to, wide, (size_t)length * sizeof *to);
+    to[length] = 0;
+}
+
+static NOTIFYICONDATAW notice_icon(void)
+{
+    return (NOTIFYICONDATAW){.cbSize = sizeof(NOTIFYICONDATAW), .hWnd = w.window, .uID = 1};
+}
+
+static HICON load_icon(int size) // SM_CXICON or SM_CXSMICON
+{
+    return LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON,
+                      GetSystemMetrics(size), GetSystemMetrics(size), LR_SHARED);
+}
+
+// Windows only takes a message from a program that is installed, or that has an icon next to
+// the clock. So there is one, until the user comes back to the window.
+void plat_notify(const char *title, const char *text)
+{
+    if (!w.open)
+        return;
+    NOTIFYICONDATAW icon = notice_icon();
+    icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO;
+    icon.uCallbackMessage = NOTICE;
+    icon.hIcon = load_icon(SM_CXSMICON);
+    icon.hBalloonIcon = load_icon(SM_CXICON);
+    icon.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
+    to_wide(plat.app->title, icon.szTip, ARRAYSIZE(icon.szTip));
+    to_wide(title, icon.szInfoTitle, ARRAYSIZE(icon.szInfoTitle));
+    to_wide(text, icon.szInfo, ARRAYSIZE(icon.szInfo));
+    w.notice = Shell_NotifyIconW(w.notice ? NIM_MODIFY : NIM_ADD, &icon);
+}
+
+static void remove_notice(void)
+{
+    NOTIFYICONDATAW icon = notice_icon();
+    if (w.notice)
+        Shell_NotifyIconW(NIM_DELETE, &icon);
+    w.notice = false;
+}
+
+static void on_notice(UINT what)
+{
+    if (what == NIN_BALLOONUSERCLICK || what == WM_LBUTTONUP) {
+        if (IsIconic(w.window))
+            ShowWindow(w.window, SW_RESTORE);
+        SetForegroundWindow(w.window);
+        remove_notice();
+    } else if (what == NIN_BALLOONTIMEOUT && GetForegroundWindow() == w.window) {
+        remove_notice(); // the user is here already
+    }
+}
+
 // ---------------------------------------------------------------- Messages
 
 static void on_mouse_move(int x, int y)
@@ -727,6 +796,12 @@ static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM wide, LPARA
             plat_event((Event){.type = EVENT_KEY_RELEASE, .key = key});
         break;
     }
+    case WM_SETFOCUS:
+        remove_notice();
+        return 0;
+    case NOTICE:
+        on_notice(LOWORD(large));
+        return 0;
     case WM_KILLFOCUS:
         plat_event((Event){.type = EVENT_KEY_RELEASE, .key = KEY_NONE});
         return 0;
@@ -842,6 +917,7 @@ int win32_run(void)
     }
 
     w.open = false;
+    remove_notice();
     plat_set_poke(NULL);
     // Take the window away first: if the GPU is still loading, we have to wait.
     ShowWindow(w.window, SW_HIDE);
