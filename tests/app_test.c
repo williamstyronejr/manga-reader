@@ -2543,9 +2543,9 @@ static void test_deleting(const char *root)
     open_manga("Loose");
     press(KEY_HOME);
     delete_selected(true);
-    WAIT_FOR(!exists(books, "Loose") && !book->title) // the folder goes a moment earlier
+    WAIT_FOR(!library_find("Loose")) // on Windows the folder goes a moment earlier
     settle();
-    CHECK(!book->title && library->count == 3 && !library_find("Loose"));
+    CHECK(!exists(books, "Loose") && !book->title && library->count == 3);
     // Those behind it have moved up, with their covers.
     for (int i = 0; i < 3; i++)
         CHECK(library->manga[i].cover.width &&
