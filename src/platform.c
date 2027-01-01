@@ -183,18 +183,16 @@ int plat_run(const AppDesc *app)
 {
     plat = (Platform){.app = app};
     int exit_code = 0;
-#ifdef HAVE_WIN32_BACKEND
+#ifdef _WIN32
     exit_code = win32_run();
-#elif defined(HAVE_MACOS_BACKEND)
+#elif defined(__APPLE__)
     exit_code = macos_run();
-#elif defined(HAVE_LINUX_BACKENDS)
+#else
     if (!wayland_run(&exit_code) && !x11_run(&exit_code)) {
         fprintf(stderr, "manga-reader: could not open a window. This takes X11, or Wayland with "
                         "fractional scaling\n");
         exit_code = EXIT_FAILURE;
     }
-#else
-    exit_code = glfw_run();
 #endif
     draw_list_free(&plat.list);
     return exit_code;

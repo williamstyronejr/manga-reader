@@ -258,10 +258,6 @@ accepts TLS 1.3.
 
 macOS needs the command line tools of Xcode (`xcode-select --install`).
 
-Should something be wrong with the window, `-DMANGA_GLFW=ON` builds the app with the former one,
-for now. That downloads GLFW; on Linux it also needs `libxrandr libxinerama libxcursor`, or
-`xorg-dev` on Debian and Ubuntu.
-
 ## How drawing works
 
 The app never draws pixels. It fills a list of shapes (`src/draw.h`), and a
@@ -335,10 +331,8 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 | `src/platform_win32.c` | Native window on Windows |
 | `src/platform_macos.c` | Native window on macOS |
 | `src/objc.h` | Calls the frameworks of macOS from C |
-| `src/platform_glfw.c` | The former window, with `-DMANGA_GLFW=ON` |
 | `src/glass_layers.c` | Cuts a frame into what is below and on top of glass, if the system draws the glass |
 | `src/glass_macos.c` | The glass of macOS 26 and later |
-| `src/gestures_macos.c` | Zooming with two fingers on macOS, in the window of GLFW |
 | `src/render_gpu.c` | What all renderers for the GPU share: the order of things, and when to copy pictures to it |
 | `src/render_gl.c` | OpenGL renderer, the only file that uses OpenGL |
 | `src/render_d3d11.c`, `src/render_d3d11.hlsl` | Direct3D 11 renderer, the only files that use Direct3D, apart from what shows the result in the window |
@@ -352,8 +346,7 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 To move a system to Vulkan, add a renderer next to `render_gl.c`, with the
 steps that `render_gpu.h` asks for, and use it from that system's window code. The app does not
 change. For `render_test`, describe it as `tests/render_test_gl.c` does. The window code should
-also skip frames that change nothing, as `platform_wayland.c` does with `last_frame.c`; the
-window of GLFW draws them all.
+also skip frames that change nothing, as `platform_wayland.c` does with `last_frame.c`.
 
 ## What is kept where
 
@@ -397,7 +390,7 @@ not there yet fade in later, and the database is only opened with the first mang
 
 ## Third-party code
 
-[GLFW](https://www.glfw.org), [glad](https://github.com/Dav1dde/glad),
+[glad](https://github.com/Dav1dde/glad),
 [stb](https://github.com/nothings/stb),
 [SQLite](https://sqlite.org) 3.55.0 (public domain), the decoder of
 [libwebp](https://developers.google.com/speed/webp) 1.6.0, that of

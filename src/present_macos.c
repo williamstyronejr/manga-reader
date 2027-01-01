@@ -11,9 +11,9 @@ static CGColorSpaceRef color_space;
 static uint32_t *buffer;
 static size_t capacity; // pixels
 
-bool present_init(NativeWindow window)
+bool present_init(void *window)
 {
-    id view = (id)window.window;
+    id view = (id)window;
     if (!view)
         return false;
     SEND(void, BOOL)(view, NAME("setWantsLayer:"), YES);
