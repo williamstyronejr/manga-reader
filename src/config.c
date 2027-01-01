@@ -373,13 +373,55 @@ static void finish(Theme *t, const bool *set)
     }
 }
 
+// Takes what this theme says. Returns its file, which is not there if it is built in.
+static Watched read_theme(const char *theme_name, Theme *t, bool *set)
+{
+    Watched file = {0};
+    char name[80];
+    snprintf(name, sizeof name, "themes/%s", theme_name);
+    if (theme_name[0] != '.' && !strpbrk(theme_name, "/\\:"))
+        file = look_at(config_path(name));
+    const BuiltInTheme *own = built_in(theme_name);
+    if (file.there) {
+        char *text = read_text(&file, name);
+        if (text)
+            parse(text, name, t, set, NULL, 0);
+        free(text);
+    } else if (own) {
+        char copy[600];
+        snprintf(copy, sizeof copy, "%s", own->text);
+        parse(copy, own->name, t, set, NULL, 0);
+    } else {
+        add_error(name, 0, "there is no such theme", "");
+    }
+    return file;
+}
+
+Theme config_preview(const char *name)
+{
+    int errors = c.error_count; // those are not about what is used
+    Theme result = theme_usual;
+    bool set[OPTIONS] = {false};
+    char ignored[sizeof c.theme];
+    Watched file = read_theme(name, &result, set), config = look_at(config_path("config"));
+    char *text = read_text(&config, "config");
+    if (text)
+        parse(text, "config", &result, set, ignored, sizeof ignored);
+    finish(&result, set);
+    free(text);
+    free(file.path);
+    free(config.path);
+    c.error_count = errors;
+    return result;
+}
+
 static void load(void)
 {
     // A change while this goes on is one that the thread will find.
-    Watched config = look_at(config_path("config")), file = {0};
+    Watched config = look_at(config_path("config"));
     Theme from_config = theme_usual, result = theme_usual;
     bool set[OPTIONS] = {false};
-    char chosen[sizeof c.theme] = "", name[80];
+    char chosen[sizeof c.theme] = "";
     c.error_count = 0;
 
     // First only for the theme; the rest goes on top of that.
@@ -394,23 +436,7 @@ static void load(void)
     snprintf(c.theme, sizeof c.theme, "%s",
              c.picks_theme ? chosen : settings_get()->theme[0] ? settings_get()->theme : "Dark");
 
-    snprintf(name, sizeof name, "themes/%s", c.theme);
-    bool safe = c.theme[0] != '.' && !strpbrk(c.theme, "/\\:");
-    if (safe)
-        file = look_at(config_path(name));
-    const BuiltInTheme *own = built_in(c.theme);
-    if (file.there) {
-        char *theme_text = read_text(&file, name);
-        if (theme_text)
-            parse(theme_text, name, &result, set, NULL, 0);
-        free(theme_text);
-    } else if (own) {
-        char copy[600];
-        snprintf(copy, sizeof copy, "%s", own->text);
-        parse(copy, own->name, &result, set, NULL, 0);
-    } else {
-        add_error(name, 0, "there is no such theme", "");
-    }
+    Watched file = read_theme(c.theme, &result, set);
     if (again) { // its errors are known already
         int before = c.error_count;
         parse(again, "config", &result, set, chosen, sizeof chosen);
