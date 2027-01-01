@@ -6,6 +6,26 @@ Status: shows your library as a grid of covers, the chapters of each manga, and
 their pages, and downloads manga from MangaDex. Used on Linux (Wayland and X11), macOS and
 Windows.
 
+## Download
+
+Get the app from the [latest release](https://github.com/williamstyronejr/manga-reader/releases/latest):
+
+- **Windows**: [manga-reader-windows-x64.exe](https://github.com/williamstyronejr/manga-reader/releases/latest/download/manga-reader-windows-x64.exe).
+  Open it; there is nothing to install. Windows may warn that it does not know the app, because
+  it is not signed: click "More info", then "Run anyway".
+- **Linux**: [manga-reader-linux-x86_64.AppImage](https://github.com/williamstyronejr/manga-reader/releases/latest/download/manga-reader-linux-x86_64.AppImage).
+  Allow it to run with `chmod +x`, and open it. It needs a system from 2022 or later, such as
+  Ubuntu 22.04, Debian 12 or Fedora 36.
+
+To have the app in the launcher on Linux, unpack the
+[archive](https://github.com/williamstyronejr/manga-reader/releases/latest/download/manga-reader-linux-x86_64.tar.gz)
+instead:
+
+    mkdir -p ~/.local
+    tar -xzf manga-reader-linux-x86_64.tar.gz -C ~/.local --strip-components=1
+
+For macOS there is no download yet; see [Build](#build).
+
 ## Use
 
     manga-reader [library folder]
@@ -268,6 +288,20 @@ accepts TLS 1.3.
 
 macOS needs the command line tools of Xcode (`xcode-select --install`).
 
+### Releases
+
+Every push builds the downloads; they are at the bottom of its page under
+[Actions](https://github.com/williamstyronejr/manga-reader/actions), for those who are signed in
+to GitHub. To make a release, set the version in `CMakeLists.txt`, and once that is on `main`,
+push a tag with the same one:
+
+    git tag v0.1.0
+    git push origin v0.1.0
+
+Some minutes later there is a draft under
+[Releases](https://github.com/williamstyronejr/manga-reader/releases), which only you see. Try
+its files, then edit it and click "Publish release".
+
 ## How drawing works
 
 The app never draws pixels. It fills a list of shapes (`src/draw.h`), and a
@@ -352,6 +386,7 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 | `src/present_*.c`, `src/wayland_shm.c` | Put CPU-drawn pixels in the window |
 | `src/fs.c`, `src/thread.h` | Files and threads on every system |
 | `assets/` | The icon of the app: change `icon.svg`, then run `make.py` |
+| `packaging/` | Makes the downloads for Linux, and the text that every release starts with |
 | `tests/` | Drives the screens without a window |
 | `experiments/` | Prototypes, built with `-DMANGA_EXPERIMENTS=ON` |
 

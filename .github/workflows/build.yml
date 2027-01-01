@@ -91,12 +91,71 @@ jobs:
       - name: Open a window (Windows)
         if: runner.os == 'Windows'
         run: ./build/Release/manga-reader.exe --bench-startup | tee out.txt && grep "first frame" out.txt
-      # To try it on a PC. Lasts for some weeks.
+      # To try it on a PC. Lasts for some weeks; releases last.
+      - name: Name the download for Windows
+        if: runner.os == 'Windows'
+        run: cp build/Release/manga-reader.exe manga-reader-windows-x64.exe
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
           name: manga-reader-windows
-          path: build/Release/manga-reader.exe
+          path: manga-reader-windows-x64.exe
+          if-no-files-found: error
       - name: Open a window (macOS)
         if: runner.os == 'macOS'
         run: ./build/manga-reader --bench-startup
+
+  # The program that the job above builds for Linux only runs on systems as new as its machine.
+  # This one is made for older ones too, and tried on a new one.
+  package-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y wayland-protocols xvfb libegl1 libx11-6 libxi6 \
+            libwayland-client0 libwayland-egl1 libxkbcommon0 libfontconfig1
+      - name: Build in Debian 12
+        run: |
+          mkdir packages
+          docker run --rm -v "$PWD:/source:ro" -v "$PWD/packages:/packages" \
+            -v /usr/share/wayland-protocols:/usr/share/wayland-protocols:ro \
+            debian:12 /source/packaging/linux.sh
+      - name: Open a window with the AppImage
+        run: |
+          xvfb-run -a packages/manga-reader-linux-x86_64.AppImage --bench-startup | tee out.txt
+          grep "first frame" out.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manga-reader-linux
+          path: packages/*
+          if-no-files-found: error
+
+  # A tag such as v0.1.0 makes a release with the downloads. It is a draft, which nobody else
+  # sees, until someone has tried them and publishes it on the website.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, package-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the tag with the version in CMakeLists.txt
+        run: |
+          version=$(sed -n 's/^project(manga_reader VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          echo "Tag $GITHUB_REF_NAME, version $version"
+          test "$GITHUB_REF_NAME" = "v$version"
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag \
+            --title "Manga Reader ${GITHUB_REF_NAME#v}" \
+            --notes-file packaging/release-notes.md --generate-notes
