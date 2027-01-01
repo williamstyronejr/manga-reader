@@ -4241,8 +4241,8 @@ static void test_panels(const char *root)
     press(KEY_3);
     settle();
     click_shown(fourth, bottom);
-    int far = (1200 * 5 - HEIGHT) * 3 / 4;
-    CHECK(fabsf(page_quad(0).y - (float)(1200 * (far / 1200) - far)) < 20);
+    int down = (1200 * 5 - HEIGHT) * 3 / 4;
+    CHECK(fabsf(page_quad(0).y - (float)(1200 * (down / 1200) - down)) < 20);
     click_shown(700, bottom);
     CHECK(color_at(x, 60, PINK) && color_at(x, HEIGHT - 100, PINK));
     CHECK(!book->chapters[0].progress.read);
