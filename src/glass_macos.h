@@ -7,14 +7,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <GLFW/glfw3.h>
-
 #include "glass_layers.h"
 
 bool glass_available(void); // does the system have it?
 
 // For each frame: begin, then put every layer in order, and end. The views change all at once.
-bool glass_begin(GLFWwindow *window, const DrawList *list);
+// content: the NSView that the window shows; width and height: its size in points.
+bool glass_begin(void *content, int width, int height, const DrawList *list);
 // pixels: what is on top, as from gl_render_part. NULL: it is the same as before, or empty.
 void glass_put(int index, const GlassLayer *layer, const uint32_t *pixels);
 void glass_end(int count);

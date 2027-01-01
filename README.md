@@ -317,17 +317,18 @@ CPU. `--cpu` forces that.
 | `src/platform_glfw.c` | Window everywhere else, until each gets a native one |
 | `src/glass_layers.c` | Cuts a frame into what is below and on top of glass, if the system draws the glass |
 | `src/glass_macos.c` | The glass of macOS 26 and later |
-| `src/gestures_macos.c` | Zooming with two fingers on macOS, which GLFW does not report |
+| `src/gestures_macos.c` | Zooming with two fingers on macOS |
+| `src/render_gpu.c` | What all renderers for the GPU share: the order of things, and when to copy pictures to it |
 | `src/render_gl.c` | OpenGL renderer, the only file that uses OpenGL |
-| `src/render_cpu.c` | CPU renderer; must give the same picture. `build/render_test` compares them, if there is a screen |
+| `src/render_cpu.c` | CPU renderer; must give the same picture. `build/render_test` compares them, if there is a driver |
 | `src/present_*.c`, `src/wayland_shm.c` | Put CPU-drawn pixels in the window |
 | `src/fs.c`, `src/thread.h` | Files and threads on every system |
 | `tests/` | Drives the screens without a window |
 | `experiments/` | Prototypes, built with `-DMANGA_EXPERIMENTS=ON` |
 
-To move a system to Vulkan, Metal or Direct3D, add a renderer next to
-`render_gl.c` and use it from that system's window code. The app does not change. That code
-should also skip frames that change nothing, as `platform_wayland.c` does with
+To move a system to Vulkan, Metal or Direct3D, add a renderer next to `render_gl.c`, with the
+steps that `render_gpu.h` asks for, and use it from that system's window code. The app does not
+change. For `render_test`, describe it as `tests/render_test_gl.c` does. The window code should also skip frames that change nothing, as `platform_wayland.c` does with
 `last_frame.c`; the window of GLFW draws them all.
 
 ## What is kept where
@@ -372,7 +373,8 @@ not there yet fade in later, and the database is only opened with the first mang
 
 ## Third-party code
 
-[GLFW](https://www.glfw.org), [stb](https://github.com/nothings/stb),
+[GLFW](https://www.glfw.org), [glad](https://github.com/Dav1dde/glad),
+[stb](https://github.com/nothings/stb),
 [SQLite](https://sqlite.org) 3.55.0 (public domain), the decoder of
 [libwebp](https://developers.google.com/speed/webp) 1.6.0, that of
 [libjpeg-turbo](https://libjpeg-turbo.org) 3.2.2 and the

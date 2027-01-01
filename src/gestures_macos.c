@@ -1,13 +1,10 @@
-// Teaches the view of GLFW one more message. Calls the Objective-C runtime directly so the
-// project stays pure C, as present_macos.c does.
+// Teaches the view of the window one more message. Calls the Objective-C runtime directly so
+// the project stays pure C, as present_macos.c does.
 #include "gestures_macos.h"
 
 #include <CoreGraphics/CoreGraphics.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
-
-#define GLFW_EXPOSE_NATIVE_COCOA
-#include <GLFW/glfw3native.h>
 
 static void (*on_zoom)(float factor);
 
@@ -21,12 +18,11 @@ static void magnify(id self, SEL name, id event)
         on_zoom((float)(1 + more));
 }
 
-void gestures_listen(GLFWwindow *window, void (*zoomed)(float factor))
+void gestures_listen(void *view, void (*zoomed)(float factor))
 {
-    id view = glfwGetCocoaView(window);
     if (!view)
         return;
     on_zoom = zoomed;
-    class_addMethod(object_getClass(view), sel_registerName("magnifyWithEvent:"), (IMP)magnify,
-                    "v@:@");
+    class_addMethod(object_getClass((id)view), sel_registerName("magnifyWithEvent:"),
+                    (IMP)magnify, "v@:@");
 }

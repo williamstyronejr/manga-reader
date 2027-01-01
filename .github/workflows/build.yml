@@ -57,7 +57,7 @@ jobs:
 
       - name: Compare the renderers
         if: runner.os == 'Linux'
-        run: xvfb-run -a ./build/render_test
+        run: ./build/render_test
 
       # Opens a real window, draws one frame and exits; fails if any step fails.
       - name: Open a window (Linux)

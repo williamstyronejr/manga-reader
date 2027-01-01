@@ -10,8 +10,8 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # Static CRT on Windows: one self-contained exe, fewer DLLs to load at startup.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-# GLFW is temporary: only src/platform_glfw.c and src/present_*.c use it, plus
-# the OpenGL function loader (glad) that ships with it.
+# GLFW is temporary: only src/platform_glfw.c uses it, and render_test where there is only
+# OpenGL so far.
 include(FetchContent)
 set(BUILD_SHARED_LIBS OFF)
 set(USE_MSVC_RUNTIME_LIBRARY_DLL OFF CACHE BOOL "" FORCE)
@@ -155,8 +155,8 @@ set(app_sources
   src/zip.c
   ${CMAKE_CURRENT_BINARY_DIR}/font.c)
 add_executable(manga-reader
-  src/main.c src/platform.c src/platform_glfw.c src/render_gl.c src/screenshot.c
-  src/system_font.c ${app_sources})
+  src/main.c src/platform.c src/platform_glfw.c src/render_gl.c src/render_gpu.c
+  src/screenshot.c src/system_font.c ${app_sources})
 # How to get things from the web.
 add_library(http STATIC $<IF:$<BOOL:${WIN32}>,src/http_win32.c,src/http_curl.c>)
 target_compile_definitions(http PRIVATE APP_VERSION="${PROJECT_VERSION}")
@@ -179,8 +179,8 @@ target_link_libraries(manga-reader PRIVATE http)
 target_link_libraries(manga-reader PRIVATE glfw sqlite3 webpdecoder jpegdecoder)
 target_compile_definitions(manga-reader PRIVATE GLFW_INCLUDE_NONE)
 target_include_directories(manga-reader SYSTEM PRIVATE
-  third_party/stb
-  ${glfw_SOURCE_DIR}/deps)
+  third_party/glad
+  third_party/stb)
 
 # The font becomes part of the program: no file to find and open at startup.
 set(font ${CMAKE_CURRENT_SOURCE_DIR}/third_party/inter/Inter-Medium.ttf)
@@ -270,19 +270,6 @@ if(MANGA_EXPERIMENTS)
   if(UNIX)
     target_link_libraries(demo_sources PRIVATE m)
   endif()
-  get_target_property(present_sources manga-reader SOURCES)
-  list(FILTER present_sources INCLUDE REGEX "present_|wayland_shm")
-  get_target_property(present_libraries manga-reader LINK_LIBRARIES)
-  add_executable(gpu_ui experiments/gpu_ui.c ${present_sources})
-  target_compile_definitions(gpu_ui PRIVATE GLFW_INCLUDE_NONE)
-  target_include_directories(gpu_ui SYSTEM PRIVATE ${glfw_SOURCE_DIR}/deps)
-  target_link_libraries(gpu_ui PRIVATE ${present_libraries})
-  if(UNIX)
-    target_link_libraries(gpu_ui PRIVATE m)
-  endif()
-  if(NOT MSVC)
-    target_compile_options(gpu_ui PRIVATE -Wall -Wextra)
-  endif()
 endif()
 
 enable_testing()
@@ -318,10 +305,15 @@ else()
   target_link_libraries(font_test PRIVATE m ${CMAKE_DL_LIBS})
   target_include_directories(font_test PRIVATE ${FONTCONFIG_INCLUDE_DIRS})
 endif()
-# Compares the renderers; not a test, because it needs a screen.
-add_executable(render_test tests/render_test.c src/draw.c src/render_cpu.c src/render_gl.c)
-target_include_directories(render_test SYSTEM PRIVATE ${glfw_SOURCE_DIR}/deps)
-target_link_libraries(render_test PRIVATE glfw)
+# Compares the renderers; not a test, because it needs a driver.
+add_executable(render_test tests/render_test.c tests/render_test_gl.c
+  src/draw.c src/render_cpu.c src/render_gl.c src/render_gpu.c)
+target_include_directories(render_test SYSTEM PRIVATE third_party/glad ${EGL_INCLUDE_DIRS})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_libraries(render_test PRIVATE ${EGL_LINK_LIBRARIES})
+else()
+  target_link_libraries(render_test PRIVATE glfw)
+endif()
 if(MSVC)
   target_compile_options(render_test PRIVATE /W4)
   target_compile_definitions(render_test PRIVATE _CRT_SECURE_NO_WARNINGS)

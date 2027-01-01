@@ -1,14 +1,9 @@
-// Draws the same list with OpenGL and with the CPU, and compares: they must give the same
-// picture. Needs a screen and a driver, so it is not one of the usual tests. With the name
-// of a folder it leaves both pictures there.
-#include "../src/draw.h"
+// Draws the same list with the GPU and with the CPU, and compares: they must give the same
+// picture. Needs a driver, so it is not one of the usual tests. With the name of a folder it
+// leaves both pictures there.
+#include "render_test.h"
 #include "../src/render_cpu.h"
-#include "../src/render_gl.h"
 
-#include <glad/gl.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -71,19 +66,14 @@ static void save(const char *folder, const char *name, const uint32_t *pixels)
 
 static bool compare(float scale, const char *folder)
 {
-    uint32_t *cpu = new_pixels(W * H), *read = new_pixels(W * H), *gpu = new_pixels(W * H);
+    uint32_t *cpu = new_pixels(W * H), *gpu = new_pixels(W * H);
     Image image = new_image();
     DrawList list;
     describe(&list, &image, scale);
     cpu_render(&list, cpu, W); // first: the other one takes the pixels of the picture
-    while (!gl_render(&list))
+    while (!test_renderer.render(&list))
         ;
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
-    glReadPixels(0, 0, W, H, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, read);
-    GLenum error = glGetError();
-    for (int y = 0; y < H; y++)
-        for (int x = 0; x < W; x++)
-            gpu[y * W + x] = read[(H - 1 - y) * W + x];
+    bool error = !test_renderer.read(gpu);
     double sum = 0;
     int far_off = 0;
     for (int i = 0; i < W * H; i++) {
@@ -98,7 +88,7 @@ static bool compare(float scale, const char *folder)
     double average = sum / (W * H), part = 100.0 * far_off / (W * H);
     bool ok = !error && average < 1.5 && part < 0.5;
     printf("scale %g: average difference %.2f of 255, %.2f%% of the pixels far off%s%s\n",
-           (double)scale, average, part, error ? ", OpenGL error" : "", ok ? "" : ": FAILED");
+           (double)scale, average, part, error ? ", with an error" : "", ok ? "" : ": FAILED");
     if (folder) {
         char name[32];
         snprintf(name, sizeof name, "cpu-%g", (double)scale);
@@ -109,16 +99,16 @@ static bool compare(float scale, const char *folder)
     image_free(&image);
     draw_list_free(&list);
     free(cpu);
-    free(read);
     free(gpu);
     return ok;
 }
 
-// What gl_render_part gives, put on top of the rest, must look like all of it drawn at once.
+// What render_part gives, put on top of the rest, must look like all of it drawn at once.
 static bool compare_part(void)
 {
     enum { X = 150, Y = 90, PART_W = 500, PART_H = 380, AREA = PART_W * PART_H };
-    uint32_t *whole = new_pixels(AREA), *under = new_pixels(AREA), *part = new_pixels(AREA);
+    uint32_t *whole = new_pixels(W * H), *under = new_pixels(W * H);
+    uint32_t *all = new_pixels(W * H), *part = new_pixels(AREA);
     Image image = new_image();
     DrawList list = {.width = W, .height = H, .scale = 1, .background = 0xFF16161C};
     draw_quad(&list, (Quad){.x = 100, .y = 40, .w = 400, .h = 256, .color = 0xFFE04030});
@@ -129,29 +119,27 @@ static bool compare_part(void)
                             .color = 0xC0000000, .kind = QUAD_IMAGE, .image = &image});
     draw_quad(&list, (Quad){.x = 160.5f, .y = 380, .w = 200, .h = 50, .radius = 25,
                             .color = 0x6020E040});
-    while (!gl_render(&list))
+    while (!test_renderer.render(&list))
         ;
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
-    glReadPixels(X, H - Y - PART_H, PART_W, PART_H, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, whole);
+    bool read = test_renderer.read(whole);
     DrawList top = list;
     top.quads += below;
     top.count -= below;
     // One that is larger first, so that the memory for it does not have the same size.
-    uint32_t *all = new_pixels(W * H);
-    bool complete = gl_render_part(&top, 0, 0, W, H, all);
-    complete = gl_render_part(&top, X, Y, PART_W, PART_H, part) && complete;
+    bool complete = test_renderer.render_part(&top, 0, 0, W, H, all);
+    complete = test_renderer.render_part(&top, X, Y, PART_W, PART_H, part) && complete;
     bool same = true;
     for (int y = 0; y < PART_H; y++)
         for (int x = 0; x < PART_W; x++)
             same = same && part[y * PART_W + x] == all[(y + Y) * W + x + X];
     list.count = below;
-    complete = gl_render(&list) && complete; // the window still works
-    glReadPixels(X, H - Y - PART_H, PART_W, PART_H, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, under);
+    complete = test_renderer.render(&list) && complete; // the window still works
+    read = test_renderer.read(under) && read;
     int most = 0;
     for (int y = 0; y < PART_H; y++) {
         for (int x = 0; x < PART_W; x++) {
             uint32_t over = part[y * PART_W + x];
-            int at = (PART_H - 1 - y) * PART_W + x, rest = 255 - (int)(over >> 24);
+            int at = (y + Y) * W + x + X, rest = 255 - (int)(over >> 24);
             for (int shift = 0; shift < 24; shift += 8) {
                 int mixed = (int)(over >> shift & 255) +
                             ((int)(under[at] >> shift & 255) * rest + 127) / 255;
@@ -160,7 +148,7 @@ static bool compare_part(void)
             }
         }
     }
-    bool ok = !glGetError() && complete && same && most <= 3 && part[0] == 0;
+    bool ok = read && complete && same && most <= 3 && part[0] == 0;
     printf("part: largest difference %d of 255%s\n", most, ok ? "" : ": FAILED");
     image_free(&image);
     draw_list_free(&list);
@@ -173,30 +161,15 @@ static bool compare_part(void)
 
 int main(int argc, char **argv)
 {
-    if (!glfwInit())
-        return EXIT_FAILURE;
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
-    glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER, GLFW_FALSE);
-    GLFWwindow *window = glfwCreateWindow(W, H, "render_test", NULL, NULL);
-    if (!window) {
-        fprintf(stderr, "There is no OpenGL 3.3 here\n");
-        glfwTerminate();
+    if (!test_renderer.open(W, H)) {
+        fprintf(stderr, "There is no %s here\n", test_renderer.name);
         return EXIT_FAILURE;
     }
-    glfwMakeContextCurrent(window);
-    bool ok = gl_init(glfwGetProcAddress);
-    if (ok) {
-        printf("%s\n", (const char *)glGetString(GL_RENDERER));
-        const char *folder = argc > 1 ? argv[1] : NULL;
-        ok = compare(1, folder);
-        ok = compare(2, folder) && ok;
+    const char *folder = argc > 1 ? argv[1] : NULL;
+    bool ok = compare(1, folder);
+    ok = compare(2, folder) && ok;
+    if (test_renderer.render_part)
         ok = compare_part() && ok;
-    }
-    glfwTerminate();
+    test_renderer.close();
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

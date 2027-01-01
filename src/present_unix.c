@@ -6,11 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <X11/Xlib.h>
 #include <wayland-client.h>
-
-#define GLFW_EXPOSE_NATIVE_WAYLAND
-#define GLFW_EXPOSE_NATIVE_X11
-#include <GLFW/glfw3native.h>
 
 // ---------------------------------------------------------------- Wayland
 
@@ -38,10 +35,10 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = on_global_remove,
 };
 
-static bool wayland_init(GLFWwindow *window)
+static bool wayland_init(NativeWindow window)
 {
-    wl.display = glfwGetWaylandDisplay();
-    // A queue of our own, so this roundtrip does not run GLFW's event handlers.
+    wl.display = window.display;
+    // A queue of our own, so this roundtrip does not run the event handlers of the window.
     struct wl_event_queue *queue = wl_display_create_queue(wl.display);
     struct wl_display *wrapper = wl_proxy_create_wrapper(wl.display);
     if (!queue || !wrapper)
@@ -57,7 +54,7 @@ static bool wayland_init(GLFWwindow *window)
         wl_proxy_set_queue((struct wl_proxy *)wl.shm, NULL);
     wl_proxy_set_queue((struct wl_proxy *)wl.registry, NULL);
     wl_event_queue_destroy(queue);
-    return wl.shm && shm_init(wl.display, wl.shm, glfwGetWaylandWindow(window));
+    return wl.shm && shm_init(wl.display, wl.shm, window.window);
 }
 
 static void wayland_commit(void)
@@ -92,7 +89,7 @@ static struct {
     int (*Flush)(Display *);
 } x11;
 
-static bool x11_init(GLFWwindow *window)
+static bool x11_init(NativeWindow window)
 {
     x11.lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
     if (!x11.lib)
@@ -113,8 +110,8 @@ static bool x11_init(GLFWwindow *window)
         !x11.Flush)
         return false;
 
-    x11.display = glfwGetX11Display();
-    x11.window = glfwGetX11Window(window);
+    x11.display = window.display;
+    x11.window = window.x11;
     XWindowAttributes attributes;
     if (!GetWindowAttributes(x11.display, x11.window, &attributes))
         return false;
@@ -153,9 +150,9 @@ static void x11_commit(int width, int height)
 
 static bool on_wayland;
 
-bool present_init(GLFWwindow *window)
+bool present_init(NativeWindow window)
 {
-    on_wayland = glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+    on_wayland = !window.x11;
     return on_wayland ? wayland_init(window) : x11_init(window);
 }
 
