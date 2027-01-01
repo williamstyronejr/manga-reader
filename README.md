@@ -117,7 +117,7 @@ On a touch screen, lists and pages follow the finger and glide on after a flick.
 reader, swipe to the side to turn the page, or tap the left or right third of it; a tap in the
 middle shows and hides the title bar. Rest the finger on a chapter for a moment and lift it to
 get the buttons in its row. This works on Windows and with the native Wayland window (see
-below), but not yet on X11 and GNOME.
+below), but not yet on X11.
 
 In the reader, move two fingers apart or together to zoom, on a touch screen or a touchpad.
 This works on macOS, on Windows and with the native Wayland window. On a touch screen, moving
@@ -271,11 +271,14 @@ renderer turns that list into a picture.
 
 | System | Window | First frame | After that |
 | --- | --- | --- | --- |
-| Wayland (Hyprland, KDE, Sway, ...) | native | CPU | OpenGL once the driver has loaded |
-| Wayland (GNOME) | GLFW | OpenGL | OpenGL |
+| Wayland | native | CPU | OpenGL once the driver has loaded |
 | Windows | native | CPU | Direct3D 11 once the driver has loaded |
 | macOS | native | CPU | Metal once the driver has loaded |
 | X11 | GLFW | OpenGL | OpenGL |
+
+On Wayland, this takes a compositor that offers fractional scaling, which GNOME does since
+version 44. On older ones GLFW opens the window. GNOME leaves title bars to the programs, so
+the app draws one there, with the buttons that are chosen in the settings of GNOME.
 
 Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu` forces that.
 
@@ -324,6 +327,9 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 | `src/last_frame.c` | Tells whether a frame would look like the last one, so that it need not be drawn |
 | `src/platform.h` | The only OS interface the app sees |
 | `src/platform_wayland.c` | Native Wayland window |
+| `src/wayland_frame.c` | The title bar, the shadow and the edges of that, where the compositor draws none |
+| `src/wayland_cursor.c` | The mouse cursor for that |
+| `src/gnome_settings.c` | Asks GNOME which buttons and which cursor the user wants |
 | `src/wayland_text.c` | What the keys type, for that |
 | `src/platform_win32.c` | Native window on Windows |
 | `src/platform_macos.c` | Native window on macOS |

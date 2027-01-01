@@ -266,6 +266,8 @@ else()
   # The same goes for those that know keyboard layouts, and fonts.
   pkg_check_modules(XKBCOMMON REQUIRED xkbcommon)
   pkg_check_modules(FONTCONFIG REQUIRED fontconfig)
+  # As well as for pictures of the mouse cursor.
+  pkg_check_modules(WAYLAND_CURSOR REQUIRED wayland-cursor)
   pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client wayland-egl)
   pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
   pkg_get_variable(WAYLAND_SCANNER wayland-scanner wayland_scanner)
@@ -295,12 +297,13 @@ else()
   endforeach()
 
   target_sources(manga-reader PRIVATE
-    src/platform_wayland.c src/present_unix.c src/wayland_shm.c src/wayland_text.c)
+    src/gnome_settings.c src/platform_wayland.c src/present_unix.c src/wayland_cursor.c
+    src/wayland_frame.c src/wayland_shm.c src/wayland_text.c)
   target_compile_definitions(manga-reader PRIVATE HAVE_WAYLAND_BACKEND
     # GLFW 3.5 exports a symbol of this name too; rename ours.
     wp_fractional_scale_manager_v1_interface=app_fractional_scale_manager_v1_interface)
   target_include_directories(manga-reader PRIVATE ${protocol_dir} ${EGL_INCLUDE_DIRS}
-    ${XKBCOMMON_INCLUDE_DIRS} ${FONTCONFIG_INCLUDE_DIRS})
+    ${XKBCOMMON_INCLUDE_DIRS} ${FONTCONFIG_INCLUDE_DIRS} ${WAYLAND_CURSOR_INCLUDE_DIRS})
   target_link_libraries(manga-reader PRIVATE PkgConfig::WAYLAND ${CMAKE_DL_LIBS})
 endif()
 if(UNIX)
