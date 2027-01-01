@@ -46,7 +46,8 @@ void shortcuts_draw(DrawList *list)
     float s = fminf(list->scale, fminf(width / (WIDTH + 2 * EDGE), height / (high + 2 * EDGE)));
     float w = roundf(WIDTH * s), h = roundf(high * s);
     float x = roundf((width - w) / 2), y = roundf((height - h) / 2);
-    draw_quad(list, (Quad){.w = width, .h = height, .color = theme.shade});
+    float above = (float)list->title_bar; // the reader starts below it
+    draw_quad(list, (Quad){.y = -above, .w = width, .h = height + above, .color = theme.shade});
     ui_panel(list, x, y, w, h, theme_radius(16 * s), 1);
     heading_draw(list, "Shortcuts", x + PAD * s, y + 38 * s, 18 * s, theme.text, 0);
 

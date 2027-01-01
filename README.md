@@ -332,7 +332,8 @@ renderer turns that list into a picture.
 
 On Wayland, this takes a compositor that offers fractional scaling, which GNOME does since
 version 44. On older ones the app uses X11. GNOME leaves title bars to the programs, so
-the app draws one there, with the buttons that are chosen in the settings of GNOME.
+the app draws one there, with the buttons that are chosen in the settings of GNOME. On macOS
+the app draws below the title bar, up to the top edge of the window, except while reading.
 
 If the graphics driver of Windows crashes or is replaced, the app gets a new device and loads
 the pictures again that were on the old one. If that keeps happening, it goes on with the

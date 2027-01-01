@@ -56,6 +56,10 @@ typedef enum { SYSTEM_GLASS_NONE, SYSTEM_GLASS_REGULAR, SYSTEM_GLASS_CLEAR } Sys
 typedef struct {
     int width, height;   // window size in physical pixels
     float scale;         // physical pixels per logical unit (2.0 on a 2x display)
+    int title_bar;       // how much of the top lies below a title bar that shows it, as on macOS.
+                         // Its buttons are on the left, and clicks are not for the app. Or 0
+    bool full_bars;      // the sidebar fills the edge of the window, even if it is made of glass.
+                         // Its corners would not go well with those of a window on macOS
     uint32_t background; // 0xRRGGBB, whatever is above that
     Quad *quads;         // drawn in order, later ones on top
     int count, capacity;

@@ -5635,6 +5635,83 @@ static void remove_downloads(const char *root, const char *books)
     }
 }
 
+// The app lies below a title bar that it can be seen through, as on macOS.
+static void test_title_bar(const char *root)
+{
+    const int x = WIDTH / 2, bar = 28, bottom = HEIGHT - 35;
+    char books[100];
+    snprintf(books, sizeof books, "%s/title bar", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    write_picture(inside(books, "One/Chapter 1"), "2.bmp", GREEN);
+    write_picture(inside(books, "One/Chapter 1"), "3.bmp", BLUE);
+    app_start(books);
+    settle();
+    CHECK(sidebar_width(&list) == SIDEBAR);
+    list.title_bar = bar;
+    settle();
+    // The bar reaches the top edge, and has room for the buttons. Its items are below those.
+    CHECK(sidebar_width(&list) == 80 && near_color(window[2 * list.width + 2], theme.sidebar));
+    CHECK(near_color(window[(34 + 5) * list.width + 12], 0x222228));
+    pass_time(1000000000);
+    app_event(&(Event){.type = EVENT_CLICK, .x = 30, .y = 34 + 62 * SIDE_SETTINGS + 2});
+    settle();
+    CHECK(typing);
+    press(KEY_BACK);
+
+    // Pages begin below it, and the pointer is where they are drawn.
+    open_manga("One");
+    press(KEY_HOME);
+    press(KEY_ENTER);
+    press(KEY_1);
+    settle();
+    Book *book = book_update();
+    CHECK(book->reading == 0 && list.height == HEIGHT && list.title_bar == bar);
+    CHECK(color_at(x, bar + 2, RED) && color_at(x, HEIGHT - 2, RED));
+    CHECK(color_at(x, 0, theme.reader_background) && color_at(x, bar - 1, theme.reader_background));
+    click_at(x, 10);
+    settle();
+    CHECK(color_at(x, HEIGHT / 2, RED));
+    click_at(x, HEIGHT / 2);
+    settle();
+    CHECK(color_at(x, HEIGHT / 2, GREEN));
+    click_shown(690, bottom); // the end of the track
+    CHECK(color_at(x, HEIGHT / 2, BLUE));
+    press(KEY_HELP); // also darkens what is behind the title bar
+    settle();
+    CHECK(!color_at(2, 2, theme.reader_background));
+    press(KEY_BACK);
+
+    // It goes away in full screen.
+    list.title_bar = 0;
+    settle();
+    CHECK(color_at(x, 2, BLUE));
+    press(KEY_BACK);
+    settle();
+    CHECK(sidebar_width(&list) == SIDEBAR);
+
+    // Glass fills the edge of the window as well, and only the side next to the screen shows.
+    list.title_bar = bar;
+    list.full_bars = true;
+    for (int right = 0; right < 2; right++) {
+        write_config("config", right ? "theme = Glass\nsidebar-side = right\n" : "theme = Glass\n");
+        wait_for_config();
+        float w = right ? SIDEBAR : 80, width = (float)list.width;
+        CHECK(sidebar_width(&list) == w);
+        int glass = 0;
+        while (glass < list.count && list.quads[glass].kind != QUAD_GLASS)
+            glass++;
+        CHECK(glass < list.count);
+        Quad q = list.quads[glass];
+        CHECK(q.radius == 0 && q.y < -10 && q.y + q.h > HEIGHT + 10);
+        CHECK(right ? q.x == width - w && q.x + q.w > width + 10 : q.x < -10 && q.x + q.w == w);
+    }
+    list.full_bars = false;
+    write_config("config", NULL);
+    wait_for_config();
+    list.title_bar = 0;
+    app_stop();
+}
+
 int main(void)
 {
     test_order();
@@ -5790,6 +5867,7 @@ int main(void)
     test_touch(root);
     test_pinching(root);
     test_panels(root);
+    test_title_bar(root);
     test_covers(root);
     test_lost_pictures(root);
     test_archives(root);

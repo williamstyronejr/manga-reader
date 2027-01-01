@@ -1192,6 +1192,9 @@ void reader_view_draw(DrawList *list, float dt)
         v.waiting = 0;
         plat_request_redraw();
     }
+    if (list->title_bar) // pages end below it, where its buttons would be hard to see
+        draw_quad(list, (Quad){.y = -(float)list->title_bar, .w = v.window_w,
+                               .h = (float)list->title_bar, .color = theme.reader_background});
     bool help = v.help, clicked = ui.clicked, has_pointer = ui.has_pointer;
     if (help) // nothing below the list is under the pointer
         ui.clicked = ui.has_pointer = false;

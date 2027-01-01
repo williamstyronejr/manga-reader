@@ -7,8 +7,10 @@
 #define WIDE_WINDOW 1000.0f // from here on, the names are next to the icons
 #define WIDE 200.0f
 #define NARROW 68.0f
+#define BELOW_BUTTONS 80.0f // the same, if those of the window are above it
 #define ICON 20.0f
-#define EDGE 10.0f // around it, if it is made of glass
+#define EDGE 10.0f // around it, if it is made of glass and floats
+#define BEYOND 30.0f // how far glass that does not goes past the window, to hide its other edges
 
 static const struct {
     const char *name;
@@ -25,22 +27,38 @@ static bool is_wide(const DrawList *list)
 
 static float edge(const DrawList *list)
 {
-    return theme.glass ? roundf(EDGE * list->scale) : 0;
+    return theme.glass && !list->full_bars ? roundf(EDGE * list->scale) : 0;
 }
 
 float sidebar_width(const DrawList *list)
 {
     if (theme.sidebar_size == SIDEBAR_HIDDEN)
         return 0;
-    return roundf((is_wide(list) ? WIDE : NARROW) * list->scale) + edge(list);
+    float narrow = list->title_bar && !theme.sidebar_right ? BELOW_BUTTONS : NARROW;
+    return roundf((is_wide(list) ? WIDE : narrow) * list->scale) + edge(list);
 }
 
-// Covers the height of the window. Glass floats at the edge, and there is nothing behind it
+// How much lower everything on it is because of the title bar. The name in the wide one gets in
+// line with the title next to it.
+static float lower(const DrawList *list)
+{
+    if (!list->title_bar)
+        return 0;
+    return fmaxf((float)list->title_bar - roundf((is_wide(list) ? 20 : 12) * list->scale), 0);
+}
+
+// Covers the height of the window. Glass usually floats at the edge. There is nothing behind it
 // but the background, so it shows a reflection of what is next to it.
 static void draw_bar(DrawList *list, float w)
 {
     Quad bar = {.w = w, .h = (float)list->height, .color = theme.sidebar};
-    if (theme.glass) {
+    if (theme.glass && list->full_bars) {
+        float beyond = roundf(BEYOND * list->scale);
+        bar.x = theme.sidebar_right ? 0 : -beyond;
+        bar.y = -beyond;
+        bar.w += beyond;
+        bar.h += 2 * beyond;
+    } else if (theme.glass) {
         bar.y = edge(list);
         bar.h -= 2 * bar.y;
         bar.radius = theme_radius(12 * list->scale);
@@ -65,11 +83,12 @@ int sidebar_draw(DrawList *list, SidebarItem current)
     ui.pointer_x -= shift;
     draw_bar(list, w);
     if (wide)
-        heading_draw(list, "Manga Reader", 24 * s, 46 * s, 18 * s, theme.text, w - 32 * s);
+        heading_draw(list, "Manga Reader", 24 * s, 46 * s + lower(list), 18 * s, theme.text,
+                     w - 32 * s);
 
     int clicked = -1;
     float pad = roundf((wide ? 12 : 6) * s), row = roundf((wide ? 40 : 58) * s);
-    float y = roundf((wide ? 72 : 18) * s);
+    float y = roundf((wide ? 72 : 18) * s) + lower(list);
     for (int i = 0; i < SIDE_COUNT; i++, y += row + roundf(4 * s)) {
         bool hover = ui_hover(0, y, w, row), here = i == (int)current;
         uint32_t behind = theme.glass ? ui_opacity(theme.text, here ? 0.14f : 0.07f)
