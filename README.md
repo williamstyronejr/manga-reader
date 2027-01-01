@@ -152,7 +152,8 @@ fill the width and scroll in every view.
 
 ### Colors and layout
 
-Choose a theme in the settings: Dark, Light, Glass, Light Glass, Black, Sepia, Forest or Rose.
+Choose a theme in the settings: Dark, Light, Glass, Light Glass, Black, Sepia, Forest or Rose. A
+small picture of each shows what the app would look like.
 To change single colors and some of the layout, write what should be different into the file
 `config` in the config folder (see [below](#what-is-kept-where)). For example:
 
@@ -164,8 +165,8 @@ To change single colors and some of the layout, write what should be different i
 
 The app takes changes as soon as the file is saved. It says what is wrong with a line that
 it does not understand, and uses the rest. It never changes the file. To start from one with
-all options in it, explained and commented out, choose "Change single colors, and more..."
-from the menu with the themes, or run `manga-reader --show-config`.
+all options in it, explained and commented out, choose "Make this file" in the settings, or
+run `manga-reader --show-config`.
 
 With `panel-style = glass`, menus, questions, messages, the sidebar and the bar while reading
 are made of glass, which shows what is behind it, blurred. It looks much like the one of Apple

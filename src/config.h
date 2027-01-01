@@ -13,6 +13,7 @@
 #include <stdio.h>
 
 #include "fs.h"
+#include "theme.h"
 
 void config_start(void); // sets the theme, and watches the files from then on
 void config_stop(void);
@@ -22,6 +23,7 @@ void config_reload(void); // after the theme in the settings has changed
 const char *config_theme(void);  // the one that is used
 bool config_picks_theme(void);   // the config file does, so the settings do not matter
 bool config_themes(FsList *list); // the names of all. Free it with fs_list_free
+Theme config_preview(const char *name); // what the app would look like with this one
 
 // What is wrong with the files, or NULL after the last one.
 const char *config_error(int index);

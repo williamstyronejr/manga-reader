@@ -3523,14 +3523,35 @@ static void test_config(const char *root)
     CHECK(config_themes(&names) && names.count == built_in_theme_count + (MAC ? 1 : -1));
     CHECK(strcmp(names.entries[names.count - 1].name, "My own") == 0);
     fs_list_free(&names);
+    write_config("themes/My own", "background = #ABCDEF\nnonsense\n");
+    Theme looks = config_preview("My own");
+    CHECK(looks.background == 0xFFABCDEF && theme.background == theme_usual.background);
+    CHECK(config_preview("Light").background == 0xFFF7F7F9 && !config_error(0));
     press(KEY_S);
     for (int i = 0; i < 6; i++)
         press(KEY_DOWN);
-    press(KEY_ENTER);
     settle();
-    CHECK(ui_menu_is_open());
-    press(KEY_DOWN);
-    press(KEY_ENTER);
+    CHECK(on_screen(0xABCDEF) && on_screen(0xF7F7F9)); // pictures of them
+    press(KEY_LEFT); // there is none before the first
+    settle();
+    CHECK(strcmp(config_theme(), "Dark") == 0);
+    press(KEY_RIGHT);
+    settle();
+    CHECK(strcmp(config_theme(), "Light") == 0 && list.background == 0xFFF7F7F9);
+    int x = 0, y = 0; // that of "My own"
+    for (int i = 0; i < WIDTH * HEIGHT; i++)
+        if ((pixels[i] & 0xFFFFFF) == 0xABCDEF) {
+            x = i % WIDTH;
+            y = i / WIDTH;
+        }
+    pass_time(2000000000);
+    click_at((float)x, (float)y);
+    settle();
+    CHECK(strcmp(config_theme(), "My own") == 0 && list.background == 0xFFABCDEF);
+    CHECK(has_error(0, "themes/My own, line 2"));
+    for (int i = 0; i < 20; i++)
+        press(KEY_LEFT);
+    press(KEY_RIGHT);
     settle();
     CHECK(strcmp(config_theme(), "Light") == 0 && on_screen(0xF7F7F9));
     app_stop();
@@ -3538,13 +3559,10 @@ static void test_config(const char *root)
     settle();
     CHECK(strcmp(config_theme(), "Light") == 0 && on_screen(0xF7F7F9));
 
-    // The file that the last item of the menu makes changes nothing.
+    // The file that the last row makes changes nothing.
     press(KEY_S);
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 7; i++)
         press(KEY_DOWN);
-    press(KEY_ENTER);
-    settle();
-    press(KEY_END);
     press(KEY_ENTER);
     wait_for_config();
     char *text = config_template();
@@ -3570,6 +3588,16 @@ static void test_config(const char *root)
     CHECK(config_picks_theme() && !config_error(0));
     CHECK(memcmp(&theme, &theme_usual, sizeof theme) == 0);
     CHECK(config_check(stdout));
+    // A file that is there is never written to, also if it has come just now.
+    write_config("config", NULL);
+    wait_for_config();
+    app_show_settings();
+    write_config("config", "theme = Rose\n");
+    for (int i = 0; i < 7; i++)
+        press(KEY_DOWN);
+    press(KEY_ENTER);
+    wait_for_config();
+    CHECK(config_picks_theme() && strcmp(config_theme(), "Rose") == 0);
     write_config("config", NULL);
     Settings settings = *settings_get();
     settings.theme[0] = 0;
