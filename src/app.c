@@ -9,6 +9,7 @@
 #include "names.h"
 #include "news.h"
 #include "online.h"
+#include "publications.h"
 #include "reader_view.h"
 #include "recent.h"
 #include "remove.h"
@@ -275,10 +276,12 @@ void app_refresh(void)
                                settings_get()->language, true) || any;
     if (any)
         ui_say("Looking for new chapters...", true);
+    publications_load(); // the user may have changed what is on disk
 }
 
 void app_check(void)
 {
+    publications_load(); // as above
     if (updates_check())
         ui_say("Looking for new chapters...", true);
 }
@@ -291,8 +294,15 @@ static void follow_updates(void)
         return; // the database has yet to be opened
     Update update;
     while (updates_take(&update)) {
-        if (library_find(update.manga) && !remove_is_going(update.manga, NULL)) {
-            store_sync_news(update.manga, &update.found.manga, settings_get()->language);
+        if (!library_find(update.manga) || remove_is_going(update.manga, NULL)) {
+            updates_free(&update);
+            continue;
+        }
+        const SiteManga *found = &update.found.manga;
+        if (update.only_publication) {
+            store_set_publication(update.manga, found->url, found->publication);
+        } else {
+            store_sync_news(update.manga, found, settings_get()->language);
             const char *open = book_update()->title;
             if (open && strcmp(open, update.manga) == 0)
                 book_reload();
@@ -309,6 +319,7 @@ static void follow_updates(void)
         names_changed();
         tags_changed();
         news_load();
+        publications_load();
     }
     if (!news_update())
         return;
@@ -374,6 +385,7 @@ void app_remove_source(int source)
     names_changed();
     tags_changed();
     news_load(); // some may have been from there
+    publications_load();
     book_reload();
 }
 
@@ -518,6 +530,7 @@ static void take_look_up(DownloadResult *result)
     store_sync(result->manga, &result->found.manga, result->refresh);
     names_changed();
     tags_changed();
+    publications_load();
     const Book *book = book_update();
     if (book->title && strcmp(book->title, result->manga) == 0)
         book_reload();
@@ -546,6 +559,7 @@ static void take_downloads(void)
             book_add_pages(result.manga, result.chapter, result.pages, result.offer);
             library_reload(result.manga);
             recent_load(); // there may be something to go on with now
+            publications_load();
         } else {
             take_look_up(&result);
         }
@@ -669,6 +683,7 @@ static void after_removal(const Removal *removal)
     }
     book_remove_pages(manga, chapter);
     library_reload(manga);
+    publications_load();
 }
 
 static void take_removals(bool show_it)
@@ -700,6 +715,7 @@ static void load_stored(void)
     store_load_names(CHOSEN_NAMES);
     news_load();
     recent_load();
+    publications_load();
     if (!pretend)
         store_load_downloads();
 }
@@ -730,6 +746,7 @@ static void close_library(void)
     book_stop();
     names_stop();
     news_stop();
+    publications_stop();
     recent_stop();
     tags_stop();
     store_stop();
@@ -864,6 +881,7 @@ void app_draw(DrawList *list)
 {
     config_update();
     take_chosen_names();
+    publications_update();
     resume_downloads();
     take_downloads();
     take_removals(true);

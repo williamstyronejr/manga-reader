@@ -124,6 +124,14 @@ Click a tag above the chapters of a manga to see everything in your library that
 "Tags" in the bar, or `T` in the library, lists all of them with the number of manga each. The
 tags come from the websites that a manga is linked to, so one that is only on disk has none.
 
+The page of a manga says whether it is ongoing, completed, on hiatus or cancelled, if it is
+linked to a website. That is about the original, not the translation: one that is completed may
+still get chapters in your language. In the library, those that are completed say so below the
+cover. "All 12 chapters" there means that you have the whole story on disk: it is completed, and
+every chapter from the first to the last is there, with all extras that the website lists in your
+language. The app keeps this up to date when it looks for new chapters. Not every manga on
+MangaDex says which chapter is its last; without that it just says "Completed".
+
 The row at the top of the library has the manga that you read last. A click there goes right to
 the page where you stopped, or to the next chapter if you had finished one. Manga of which you
 have read everything, on disk and online, are not in it.
@@ -365,6 +373,7 @@ Without OpenGL 3.3, Direct3D 11 or Metal everything is drawn by the CPU. `--cpu`
 | `src/updates.c` | Finds out twice a day which manga have more chapters now, on a background thread |
 | `src/recent.c` | The row at the top of the library, to go on reading |
 | `src/news.c` | The panel that tells about new chapters |
+| `src/publications.c` | Which manga are completed, and of which everything is there |
 | `src/remove.c` | Deletes manga and chapters on a background thread, once no download is busy there |
 | `src/trash.c` | The trash of each system |
 | `src/search.c` | Searches a website and loads the covers of what it finds, on background threads |

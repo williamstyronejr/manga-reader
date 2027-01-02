@@ -24,6 +24,8 @@ typedef struct {
 typedef struct {
     char *manga; // its folder. It may be gone by now
     FoundManga found;
+    bool only_publication; // the chapters are still the same: of `found`, only that and the
+                           // address are there
 } Update;
 
 void updates_start(void); // another library is open

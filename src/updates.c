@@ -49,17 +49,58 @@ static bool should_stop(void *context)
     return stop;
 }
 
-// Returns false if there is no point in asking this site for more.
-static bool look_up(Session *session, const Extractor *site, const StoredLink *link)
+static void add_found(Found *found)
+{
+    mutex_lock(&u.lock);
+    Found **last = &u.found;
+    while (*last)
+        last = &(*last)->next;
+    *last = found;
+    mutex_unlock(&u.lock);
+    plat_wake();
+}
+
+static Found *new_found(const StoredLink *link)
 {
     Found *found = calloc(1, sizeof *found);
     size_t size = strlen(link->manga) + 1;
     char *manga = found ? malloc(size) : NULL;
     if (!manga) {
         free(found);
-        return false;
+        return NULL;
     }
     found->update.manga = memcpy(manga, link->manga, size);
+    return found;
+}
+
+// There are no more chapters, but it may be completed now.
+static void compare_publication(const StoredLink *link, Publication now)
+{
+    const Publication *before = &link->publication;
+    if (now.state == before->state && now.last_chapter == before->last_chapter &&
+        now.last_volume == before->last_volume)
+        return;
+    Found *found = new_found(link);
+    if (!found)
+        return;
+    SiteManga *manga = &found->update.found.manga;
+    found->update.only_publication = true;
+    manga->publication = now;
+    manga->url = pool_text(&found->update.found.texts, link->url);
+    if (manga->url) {
+        add_found(found);
+        return;
+    }
+    updates_free(&found->update);
+    free(found);
+}
+
+// Returns false if there is no point in asking this site for more.
+static bool look_up(Session *session, const Extractor *site, const StoredLink *link)
+{
+    Found *found = new_found(link);
+    if (!found)
+        return false;
     const char *error = site->find_manga(session, link->url, u.language, &found->update.found);
     if (error) {
         updates_free(&found->update);
@@ -72,13 +113,7 @@ static bool look_up(Session *session, const Extractor *site, const StoredLink *l
         mutex_unlock(&u.lock);
         return false;
     }
-    mutex_lock(&u.lock);
-    Found **last = &u.found;
-    while (*last)
-        last = &(*last)->next;
-    *last = found;
-    mutex_unlock(&u.lock);
-    plat_wake();
+    add_found(found);
     return true;
 }
 
@@ -86,7 +121,8 @@ static bool look_up(Session *session, const Extractor *site, const StoredLink *l
 static bool check(Session *session, const Extractor *site, const StoredLink *const *links,
                   int count)
 {
-    const char *urls[MAX_MARKS] = {0}, *marks[MAX_MARKS] = {0};
+    const char *urls[MAX_MARKS] = {0};
+    SiteMark marks[MAX_MARKS] = {0};
     for (int i = 0; i < count; i++)
         urls[i] = links[i]->url;
     Pool *texts = NULL;
@@ -100,8 +136,11 @@ static bool check(Session *session, const Extractor *site, const StoredLink *con
         mutex_unlock(&u.lock);
     }
     for (int i = 0; ok && i < count && !should_stop(NULL); i++) {
-        bool same = site->find_marks && (!marks[i] || (links[i]->mark &&
-                                                       strcmp(marks[i], links[i]->mark) == 0));
+        const char *mark = marks[i].mark;
+        bool same = site->find_marks &&
+                    (!mark || (links[i]->mark && strcmp(mark, links[i]->mark) == 0));
+        if (same && mark)
+            compare_publication(links[i], marks[i].publication);
         ok = same || look_up(session, site, links[i]);
     }
     pool_free(texts);

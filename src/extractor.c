@@ -137,6 +137,22 @@ void make_paragraph(char *text, size_t limit)
     strcpy(to, "...");
 }
 
+const char *publication_name(PublicationState state)
+{
+    switch (state) {
+    case PUBLICATION_ONGOING:
+        return "Ongoing";
+    case PUBLICATION_COMPLETED:
+        return "Completed";
+    case PUBLICATION_ON_HIATUS:
+        return "On hiatus";
+    case PUBLICATION_CANCELLED:
+        return "Cancelled";
+    default:
+        return "";
+    }
+}
+
 bool error_is_temporary(const char *error)
 {
     for (size_t i = 0; i < sizeof not_reached / sizeof *not_reached; i++)

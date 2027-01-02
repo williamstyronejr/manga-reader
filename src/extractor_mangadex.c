@@ -229,6 +229,28 @@ static const char *join_titles(Pool **texts, const SiteTitle *titles, int count)
     return joined;
 }
 
+// When chapters are counted for every volume, the last one needs both numbers.
+static Publication read_publication(const Json *attributes)
+{
+    static const struct {
+        const char *name;
+        PublicationState state;
+    } states[] = {{"ongoing", PUBLICATION_ONGOING},
+                  {"completed", PUBLICATION_COMPLETED},
+                  {"hiatus", PUBLICATION_ON_HIATUS},
+                  {"cancelled", PUBLICATION_CANCELLED}};
+    Publication found = {PUBLICATION_UNKNOWN, read_number(json_get(attributes, "lastChapter")), -1};
+    for (size_t i = 0; i < sizeof states / sizeof *states; i++)
+        if (strcmp(json_text(json_get(attributes, "status")), states[i].name) == 0)
+            found.state = states[i].state;
+    if (json_true(json_get(attributes, "chapterNumbersResetOnNewVolume"))) {
+        found.last_volume = read_number(json_get(attributes, "lastVolume"));
+        if (found.last_volume < 0)
+            found.last_chapter = -1;
+    }
+    return found;
+}
+
 static const char *read_manga(const Json *data, const char *id, const char *language,
                               FoundManga *found)
 {
@@ -255,6 +277,7 @@ static const char *read_manga(const Json *data, const char *id, const char *lang
         ((const char **)manga->tags)[manga->tag_count++] = name;
     }
     found->cover = cover_url(texts, data, id, 512);
+    found->manga.publication = read_publication(a);
     found->manga.mark = pool_text(texts, json_text(json_get(a, "latestUploadedChapter")));
     return found->title && found->manga.url && found->manga.mark ? NULL : out_of_memory;
 }
@@ -282,7 +305,7 @@ static const char *find_manga(Session *session, const char *link, const char *la
 // One request for all of them. The last chapter is in any language, so many that differ turn
 // out to have nothing new for the user.
 static const char *find_marks(Session *session, const char *const *links, int count,
-                              const char **marks, Pool **texts)
+                              SiteMark *marks, Pool **texts)
 {
     enum { ROOM = 200 + MAX_MARKS * (ID + 16) };
     char ids[MAX_MARKS][ID + 1], url[ROOM];
@@ -313,9 +336,10 @@ static const char *find_marks(Session *session, const char *const *links, int co
         char id[ID + 1];
         if (!read_id(json_text(json_get(item, "id")), id))
             continue;
-        const char *mark = pool_text(texts, json_text(json_get(json_get(item, "attributes"),
-                                                               "latestUploadedChapter")));
-        if (!mark)
+        const Json *a = json_get(item, "attributes");
+        SiteMark mark = {pool_text(texts, json_text(json_get(a, "latestUploadedChapter"))),
+                         read_publication(a)};
+        if (!mark.mark)
             error = out_of_memory;
         for (int i = 0; i < count && i < MAX_MARKS; i++)
             if (strcmp(ids[i], id) == 0)
@@ -372,14 +396,6 @@ static bool add_entry(FoundList *found, const Json *item, const char *words, con
         strcpy(about, text);
         make_paragraph(about, 1200);
     }
-    static const char *const statuses[][2] = {{"ongoing", "Ongoing"},
-                                              {"completed", "Completed"},
-                                              {"hiatus", "On hiatus"},
-                                              {"cancelled", "Cancelled"}};
-    const char *status = "";
-    for (int i = 0; i < 4; i++)
-        if (strcmp(json_text(json_get(a, "status")), statuses[i][0]) == 0)
-            status = statuses[i][1];
     SiteTitle *titles = NULL;
     int title_count = 0;
     bool complete = read_titles(texts, &titles, &title_count, a, title);
@@ -390,7 +406,7 @@ static bool add_entry(FoundList *found, const Json *item, const char *words, con
         .url = pool_print(texts, "https://mangadex.org/title/%s", id),
         .cover = cover_url(texts, item, id, 256),
         .authors = authors,
-        .status = status,
+        .status = publication_name(read_publication(a).state),
         .about = pool_text(texts, about ? about : ""),
         .year = (int)json_number(json_get(a, "year")),
     };
