@@ -50,6 +50,7 @@ static struct {
     const Offer **offers;  // main thread only; the chapters point into this
     int keep_first, keep_last; // pages; main thread only
     bool asked;            // main thread only; a website, about the chapter being read
+    int pages_serial;      // main thread only; see book_pages_serial
 
     Mutex lock; // guards everything below
     Condition work;
@@ -255,6 +256,7 @@ static void request(Job *job, bool reading)
 
 static void free_pages(void)
 {
+    b.pages_serial += b.view.page_count > 0;
     for (int i = 0; i < b.view.page_count; i++) {
         free_page(&b.view.pages[i]);
         free(b.view.pages[i].name);
@@ -735,6 +737,11 @@ Book *book_update(void)
     if (b.outdated && b.view.listed && b.view.reading < 0)
         combine();
     return &b.view;
+}
+
+int book_pages_serial(void)
+{
+    return b.pages_serial;
 }
 
 static void set_progress(Chapter *chapter, Progress progress)
