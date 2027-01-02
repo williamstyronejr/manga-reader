@@ -167,6 +167,7 @@ bool system_font(uint32_t letter, int attempt, SystemFont *font)
 static struct {
     Mutex lock;
     bool down;       // no answers at all
+    bool closed;     // for maintenance
     int busy;        // so many times: come back later
     int broken_page; // the server does not have this one; -1: it has them all
     bool more;       // one more chapter than before
@@ -291,7 +292,8 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
     (void)http, (void)limit;
     CHECK(strncmp(url, "https://", 8) == 0);
     mutex_lock(&web.lock);
-    bool down = web.down, more = web.more, slow = web.slow, completed = web.completed;
+    bool down = web.down, closed = web.closed, more = web.more, slow = web.slow;
+    bool completed = web.completed;
     int broken = web.broken_page;
     bool is_api = strncmp(url, api, sizeof api - 1) == 0;
     bool busy = is_api && web.busy > 0;
@@ -300,6 +302,8 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
     mutex_unlock(&web.lock);
     if (down)
         return (HttpAnswer){0};
+    if (closed)
+        return answer(503, "<!doctype html>", 15);
     if (busy) {
         HttpAnswer a = answer(429, "", 0);
         a.wait = 1;
@@ -1729,13 +1733,13 @@ static void test_search(const char *books)
     type("nothing at all");
     WAIT_FOR(search->state == SEARCH_DONE && search->count == 0)
 
-    // Without the site, Enter tries again.
-    WEB(web.down = true);
+    // While the site is down it says so, and Enter tries again.
+    WEB(web.closed = true);
     type("x");
     WAIT_FOR(search->state == SEARCH_FAILED)
-    CHECK(search->error);
+    CHECK(strstr(search->error, "is down") && error_is_temporary(search->error));
     settle();
-    WEB(web.down = false);
+    WEB(web.closed = false);
     press(KEY_ENTER);
     WAIT_FOR(search->state == SEARCH_DONE)
     app_event(&(Event){.type = EVENT_KEY, .key = KEY_BACKSPACE, .control = true});
