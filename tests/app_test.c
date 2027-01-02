@@ -16,6 +16,7 @@
 #include "../src/names.h"
 #include "../src/news.h"
 #include "../src/online.h"
+#include "../src/publications.h"
 #include "../src/picture.h"
 #include "../src/recent.h"
 #include "../src/remove.h"
@@ -169,6 +170,7 @@ static struct {
     int busy;        // so many times: come back later
     int broken_page; // the server does not have this one; -1: it has them all
     bool more;       // one more chapter than before
+    bool completed;  // the first manga is, with chapter 2.5
     bool slow;       // pages do not come until it is over
     int covers;      // so many of them come, the others wait; -1: they all come
     int pages, asked, reports, searches; // counted
@@ -217,6 +219,16 @@ static void print_chapter(char *text, size_t size, int id, const char *volume, c
              "{\"id\":\"x\",\"type\":\"scanlation_group\",\"attributes\":{\"name\":\"Two\"}}]}",
              used && text[used - 1] == '}' ? "," : "", id, volume, number, title, language,
              external, pages);
+}
+
+// Of the second manga, every volume starts with chapter 1.
+static const char *status_of(int id, bool completed)
+{
+    return id == 2 ? "\"status\":\"completed\",\"lastVolume\":\"2\",\"lastChapter\":\"1\","
+                     "\"chapterNumbersResetOnNewVolume\":true,"
+           : id == 1 && completed
+               ? "\"status\":\"completed\",\"lastVolume\":null,\"lastChapter\":\"2.5\","
+               : "\"status\":\"ongoing\",\"lastVolume\":\"\",\"lastChapter\":null,";
 }
 
 static HttpAnswer page_picture(int page)
@@ -279,7 +291,7 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
     (void)http, (void)limit;
     CHECK(strncmp(url, "https://", 8) == 0);
     mutex_lock(&web.lock);
-    bool down = web.down, more = web.more, slow = web.slow;
+    bool down = web.down, more = web.more, slow = web.slow, completed = web.completed;
     int broken = web.broken_page;
     bool is_api = strncmp(url, api, sizeof api - 1) == 0;
     bool busy = is_api && web.busy > 0;
@@ -346,8 +358,9 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
             ids += 11;
             if (ids[7] != '9') // that one is unknown
                 snprintf(text + used, sizeof text - used,
-                         "%s{\"id\":\"%.36s\",\"attributes\":{\"latestUploadedChapter\":\"%s\"}}",
-                         text[used - 1] == '}' ? "," : "", ids, more ? "later" : "first");
+                         "%s{\"id\":\"%.36s\",\"attributes\":{%s\"latestUploadedChapter\":\"%s\"}}",
+                         text[used - 1] == '}' ? "," : "", ids,
+                         status_of(ids[7] - '0', completed), more ? "later" : "first");
         }
         strcat(text, "],\"total\":1}");
         return answer_text(text);
@@ -367,12 +380,12 @@ HttpAnswer http_fetch(Http *http, const char *url, const char *json, size_t limi
             return answer(404, "{}", 2);
         snprintf(text, sizeof text,
                  "{\"data\":{\"id\":\"x\",\"attributes\":{\"title\":{\"ja-ro\":\"no\",\"en\":\"%s\"},"
-                 "\"altTitles\":[%s],\"latestUploadedChapter\":\"%s\","
-                 "\"chapterNumbersResetOnNewVolume\":%s,\"tags\":[{\"attributes\":{\"name\":"
+                 "\"altTitles\":[%s],%s\"latestUploadedChapter\":\"%s\","
+                 "\"tags\":[{\"attributes\":{\"name\":"
                  "{\"en\":\"Isekai\"}}},{\"attributes\":{\"name\":{\"en\":\"Action\"}}}]},"
                  "\"relationships\":[{\"type\":\"author\"},{\"type\":\"cover_art\",\"attributes\":"
                  "{\"fileName\":\"c.png\"}}]}}",
-                 titles[id - 1], others[id - 1], more ? "later" : "first", id == 2 ? "true" : "false");
+                 titles[id - 1], others[id - 1], status_of(id, completed), more ? "later" : "first");
         return answer_text(text);
     }
     char *list = calloc(1, 20000);
@@ -1127,8 +1140,8 @@ static void test_sources(void)
     };
     static const char *const tags_a[] = {"Romance", "Action", "Comedy"};
     static const char *const tags_b[] = {"action", "Drama"};
-    SiteManga a = {"Site A", "https://a.example/b2", tags_a, 3, first, 8, NULL, 0, NULL};
-    SiteManga other = {"Site B", "https://b.example/b2", tags_b, 2, second, 4, NULL, 0, NULL};
+    SiteManga a = {"Site A", "https://a.example/b2", tags_a, 3, first, 8, NULL, 0, NULL, {0}};
+    SiteManga other = {"Site B", "https://b.example/b2", tags_b, 2, second, 4, NULL, 0, NULL, {0}};
     store_sync("B 2", &a, false);
     store_sync("B 2", &other, false);
     press(KEY_F5);
@@ -1268,7 +1281,7 @@ static void test_sources(void)
         {"a/3.5", "Half way", "", "en", 3.5, -1},
     };
     store_downloaded("B 2", "Chapter 2", book->stored.offers[1].id);
-    store_sync("B 2", &(SiteManga){"Site A", "https://a.example/b2", tags_a, 1, later, 2, NULL, 0, NULL},
+    store_sync("B 2", &(SiteManga){"Site A", "https://a.example/b2", tags_a, 1, later, 2, NULL, 0, NULL, {0}},
                true);
     press(KEY_F5);
     settle();
@@ -1310,7 +1323,7 @@ static void test_sources(void)
 
     CHECK(ask("SELECT count(*) FROM pragma_foreign_key_check") == 0);
     CHECK(ask("SELECT count(*) FROM offer") == 12);
-    CHECK(ask("PRAGMA user_version") == 9);
+    CHECK(ask("PRAGMA user_version") == 10);
 }
 
 static void test_json(void)
@@ -2186,7 +2199,7 @@ static void test_remembering(const char *books)
     snprintf(folder, sizeof folder, "%s/New Adventure", books);
     snprintf(other, sizeof other, "%s/../away", books);
     CHECK(ask("SELECT count(*) FROM download") == 0); // all of those before are over
-    CHECK(ask("PRAGMA user_version") == 9);
+    CHECK(ask("PRAGMA user_version") == 10);
     char *full = fs_absolute(books);
     CHECK(full && exists(full, "New Adventure/cover.bmp")); // also in what is a full path
     free(full);
@@ -3150,11 +3163,11 @@ static void test_tags(const char *root)
         "Historical", "Magic", "Monsters", "Survival", "Adventure", "Award Winning",
         "Psychological", "Zombies", "Time Travel", "Reincarnation", "Post-Apocalyptic"};
     static const char *const few[] = {"action", "Drama"};
-    store_sync("One", &(SiteManga){"Site A", "https://a.example/t1", many, 21, chapter, 1, NULL, 0, NULL},
+    store_sync("One", &(SiteManga){"Site A", "https://a.example/t1", many, 21, chapter, 1, NULL, 0, NULL, {0}},
                false);
-    store_sync("One", &(SiteManga){"Site B", "https://b.example/t1", few, 2, chapter, 1, NULL, 0, NULL},
+    store_sync("One", &(SiteManga){"Site B", "https://b.example/t1", few, 2, chapter, 1, NULL, 0, NULL, {0}},
                false);
-    store_sync("Zed", &(SiteManga){"Site A", "https://a.example/t2", few, 2, chapter, 1, NULL, 0, NULL},
+    store_sync("Zed", &(SiteManga){"Site A", "https://a.example/t2", few, 2, chapter, 1, NULL, 0, NULL, {0}},
                false);
     tags_changed();
     WAIT_FOR(tags_arrived())
@@ -5029,7 +5042,7 @@ static void test_chosen_titles(const char *root)
 
     // Pages without a folder of their own are called like the manga.
     static const SiteTitle titles[] = {{"Wasp", "en"}, {"Bee", "en"}};
-    const SiteManga wasp = {"Site A", "https://a.example/w", NULL, 0, NULL, 0, titles, 2, NULL};
+    const SiteManga wasp = {"Site A", "https://a.example/w", NULL, 0, NULL, 0, titles, 2, NULL, {0}};
     store_sync("Bee", &wasp, true); // it is not known, so nothing happens
     open_manga("Bee");
     CHECK(book->stored.source_count == 0);
@@ -5057,7 +5070,7 @@ static void test_chosen_titles(const char *root)
     static const SiteChapter chapters[] = {{"b/1", "", "", "en", 1, -1}, {"b/7", "", "", "en", 7, -1}};
     static const SiteTitle others[] = {{"Titans", "en"}};
     store_sync("Attack on Titan",
-               &(SiteManga){"Site B", "https://b.example/t", NULL, 0, chapters, 2, others, 1, NULL}, false);
+               &(SiteManga){"Site B", "https://b.example/t", NULL, 0, chapters, 2, others, 1, NULL, {0}}, false);
     press(KEY_F5);
     WAIT_FOR(book->stored.source_count == 2)
     WAIT_FOR(!download_is_asking(LINK(4)))
@@ -5117,7 +5130,7 @@ static void test_chosen_titles(const char *root)
     pick(KEY_T, KEY_DOWN, 1);
     WAIT_FOR(strcmp(library_name("Attack on Titan"), "Titans") == 0)
     store_sync("Attack on Titan",
-               &(SiteManga){"Site C", "https://c.example/t", NULL, 0, NULL, 0, others, 1, NULL}, false);
+               &(SiteManga){"Site C", "https://c.example/t", NULL, 0, NULL, 0, others, 1, NULL, {0}}, false);
     press(KEY_F5);
     settle();
     CHECK(book->stored.source_count == 2 && book->stored.title_count == 1);
@@ -5331,6 +5344,101 @@ static void test_updates(const char *root)
     app_stop();
     CHECK(ask("SELECT count(*) FROM news") == 0);
     WEB(web.more = false);
+}
+
+// Whether that is known about it by now.
+static bool is_published(const char *manga, PublicationState state, bool all_here)
+{
+    draw();
+    const StoredPublication *found = publications_find(manga);
+    return found ? found->state == state && found->all_here == all_here
+                 : state == PUBLICATION_UNKNOWN;
+}
+
+static void test_publications(const char *root)
+{
+    char books[100];
+    snprintf(books, sizeof books, "%s/publications", root);
+    write_picture(inside(books, "One/Chapter 1"), "1.bmp", RED);
+    set_updates(false, false);
+    app_start(books);
+    settle();
+    CHECK(!publications_find("One"));
+    for (int i = 1; i <= 2; i++) {
+        const char *name = i == 1 ? "New Adventure" : "Volumes";
+        paste(i == 1 ? LINK(1) : LINK(2));
+        WAIT_FOR(book_update()->title && strcmp(book_update()->title, name) == 0 &&
+                 book_update()->chapter_count > 1)
+        press(KEY_BACK);
+        settle();
+    }
+    WAIT_FOR(is_published("New Adventure", PUBLICATION_ONGOING, false))
+    WAIT_FOR(is_published("Volumes", PUBLICATION_COMPLETED, false))
+    CHECK(is_published("One", PUBLICATION_UNKNOWN, false)); // no site has it
+
+    // It is completed later on, with no new chapter. That takes no request of its own.
+    WEB(web.completed = true; web.look_ups = 0);
+    press(KEY_F5);
+    WAIT_FOR(is_published("New Adventure", PUBLICATION_COMPLETED, false))
+    CHECK(counted(&web.look_ups) == 0);
+    // So it is for a manga that was added before the app kept this.
+    settle();
+    ask("UPDATE source SET state = 0, last_chapter = NULL, last_volume = NULL");
+    press(KEY_F5);
+    WAIT_FOR(ask("SELECT count(*) FROM source WHERE state = 2 AND last_chapter = 2.5"
+                 " AND last_volume IS NULL") == 1)
+    WAIT_FOR(ask("SELECT count(*) FROM source WHERE state = 2 AND last_chapter = 1"
+                 " AND last_volume = 2") == 1)
+    CHECK(counted(&web.look_ups) == 0);
+    settle();
+
+    // The last chapter is not enough, and neither is what there is between it and the first.
+    static const char *const parts[] = {"Chapter 2.5", "Chapter 1", "Chapter 2",
+                                        "Chapter 10a_ Odd"};
+    for (int i = 0; i < 4; i++) {
+        char chapter[60];
+        snprintf(chapter, sizeof chapter, "New Adventure/%s", parts[i]);
+        write_picture(inside(books, chapter), "1.bmp", GREEN);
+        press(KEY_F5);
+        settle();
+        WAIT_FOR(is_published("New Adventure", PUBLICATION_COMPLETED, i == 3))
+    }
+    // With volumes, both numbers count.
+    write_picture(inside(books, "Volumes/Vol. 1 Chapter 1"), "1.bmp", BLUE);
+    write_picture(inside(books, "Volumes/Vol. 1 Chapter 2"), "1.bmp", BLUE);
+    press(KEY_F5);
+    settle();
+    CHECK(is_published("Volumes", PUBLICATION_COMPLETED, false));
+    write_picture(inside(books, "Volumes/Vol. 2 Chapter 1"), "1.bmp", BLUE);
+    press(KEY_F5);
+    WAIT_FOR(is_published("Volumes", PUBLICATION_COMPLETED, true))
+
+    // In Spanish there is chapter 3 as well.
+    Settings settings = *settings_get();
+    snprintf(settings.language, sizeof settings.language, "es-419");
+    settings_set(settings);
+    WAIT_FOR(is_published("New Adventure", PUBLICATION_COMPLETED, false))
+    snprintf(settings.language, sizeof settings.language, "en");
+    settings_set(settings);
+    WAIT_FOR(is_published("New Adventure", PUBLICATION_COMPLETED, true))
+
+    // Deleting a chapter, and a restart.
+    settle();
+    app_remove("New Adventure", "Chapter 2");
+    WAIT_FOR(is_published("New Adventure", PUBLICATION_COMPLETED, false))
+    settle();
+    app_stop();
+    CHECK(!publications_find("New Adventure"));
+    app_start(books);
+    WAIT_FOR(is_published("New Adventure", PUBLICATION_COMPLETED, false))
+    WAIT_FOR(is_published("Volumes", PUBLICATION_COMPLETED, true))
+    // Without the source nobody knows.
+    open_manga("New Adventure");
+    app_remove_source(0);
+    WAIT_FOR(is_published("New Adventure", PUBLICATION_UNKNOWN, false))
+    settle();
+    app_stop();
+    WEB(web.completed = false);
 }
 
 static const char *cached(const char *name)
@@ -5874,6 +5982,7 @@ int main(void)
     test_titles(root);
     test_chosen_titles(root);
     test_updates(root);
+    test_publications(root);
     test_online(root);
     draw_list_free(&list);
     puts("ok");

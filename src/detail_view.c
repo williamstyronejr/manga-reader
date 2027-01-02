@@ -2,8 +2,10 @@
 #include "app.h"
 #include "book.h"
 #include "download.h"
+#include "extractor.h"
 #include "language.h"
 #include "library.h"
+#include "publications.h"
 #include "remove.h"
 #include "settings.h"
 #include "ui.h"
@@ -741,6 +743,8 @@ static void draw_menu(DrawList *list, const Book *book)
         book_set_source(chosen);
     else
         book_choose(v.menu_chapter, chosen ? chapter->offers[chosen - 1] : NULL);
+    if (v.menu != MENU_CHAPTER)
+        publications_load(); // what there is to have depends on these
     plat_request_redraw(); // what is above has already been drawn
 }
 
@@ -760,8 +764,12 @@ static void describe(const Book *book, char *text, size_t size)
         if (pages >= 0)
             pages += book->chapters[i].pages;
     }
-    int used = snprintf(text, size, book->chapter_count == 1 ? "%d chapter" : "%d chapters",
-                        book->chapter_count);
+    const StoredPublication *publication = publications_find(book->title);
+    const char *state = publication ? publication_name(publication->state) : "";
+    bool all = publication && publication->all_here && here == book->chapter_count && here > 1;
+    int used = snprintf(text, size, "%s%s%s%d chapter%s", state, state[0] ? "  \xC2\xB7  " : "",
+                        all ? "All " : "", book->chapter_count,
+                        book->chapter_count == 1 ? "" : "s");
     if (here < book->chapter_count)
         used += snprintf(text + used, size - (size_t)used, "  \xC2\xB7  %d downloaded", here);
     if (pages > 0)

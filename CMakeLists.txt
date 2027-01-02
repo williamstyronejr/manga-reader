@@ -122,6 +122,7 @@ set(app_sources
   src/online.c
   src/picture.c
   src/pool.c
+  src/publications.c
   src/reader_view.c
   src/remove.c
   src/render_cpu.c

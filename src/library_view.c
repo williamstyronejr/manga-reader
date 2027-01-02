@@ -3,6 +3,7 @@
 #include "language.h"
 #include "library.h"
 #include "news.h"
+#include "publications.h"
 #include "recent.h"
 #include "remove.h"
 #include "settings.h"
@@ -225,10 +226,14 @@ static void draw_card(DrawList *list, Manga *manga, int index, float x, float y,
         draw_news(list, news_count(manga->title), card);
 
     text_draw(list, manga_name(manga), x, y + h + 24 * s, 14 * s, theme.text, w);
-    char about[32] = "Deleting";
-    if (!going)
-        snprintf(about, sizeof about, manga->chapters == 1 ? "%d chapter" : "%d chapters",
-                 manga->chapters);
+    char about[48] = "Deleting";
+    const StoredPublication *publication = publications_find(manga->title);
+    bool completed = publication && publication->state == PUBLICATION_COMPLETED;
+    if (!going && completed && publication->all_here && manga->chapters > 1)
+        snprintf(about, sizeof about, "All %d chapters", manga->chapters);
+    else if (!going)
+        snprintf(about, sizeof about, manga->chapters == 1 ? "%d chapter%s" : "%d chapters%s",
+                 manga->chapters, completed ? " \xC2\xB7 Completed" : "");
     if (going || manga->known)
         text_draw(list, about, x, y + h + 42 * s, 12 * s, theme.text_dim, w);
 }

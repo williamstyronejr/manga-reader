@@ -69,6 +69,12 @@ typedef struct {
 
 enum { MAX_MARKS = 100 };
 
+// What can be found out about many manga at once.
+typedef struct {
+    const char *mark; // see SiteManga; NULL if the site does not know that manga
+    Publication publication;
+} SiteMark;
+
 typedef struct {
     const char *name; // for people, and in the database
     const char *host; // for people: where to copy links from
@@ -85,11 +91,11 @@ typedef struct {
     // NULL if the site has no search.
     const char *(*search)(Session *session, const SearchQuery *query, FoundList *found);
 
-    // Which of many manga have more chapters now, without asking for each: sets marks[i] to the
-    // `mark` that find_manga would give for links[i], or leaves it NULL if the site does not
+    // Which of many manga have more chapters now, without asking for each: sets marks[i] to
+    // what find_manga would give for links[i], or leaves it as it is if the site does not
     // know that manga. There are no more than MAX_MARKS. NULL if the site has no such thing.
     const char *(*find_marks)(Session *session, const char *const *links, int count,
-                              const char **marks, Pool **texts);
+                              SiteMark *marks, Pool **texts);
 
     // For sites that want to know, or NULL. Called some time later, when there is
     // nothing better to do. Returns false if the site does not take it.
@@ -136,6 +142,8 @@ const char *encode_words(Pool **pool, const char *words);
 // Makes one paragraph out of a longer text with simple Markdown, about `limit` bytes
 // at most. Changes the text.
 void make_paragraph(char *text, size_t limit);
+
+const char *publication_name(PublicationState state); // for people; "" if it is not known
 
 extern const char out_of_memory[];
 extern const char was_stopped[];

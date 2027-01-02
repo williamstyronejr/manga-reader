@@ -36,6 +36,23 @@ typedef struct {
     const char *name, *language;
 } SiteTitle;
 
+// How far a manga is where it comes from. That says nothing about the translations. The
+// numbers are in the database.
+typedef enum {
+    PUBLICATION_UNKNOWN = 0,
+    PUBLICATION_ONGOING = 1,
+    PUBLICATION_COMPLETED = 2,
+    PUBLICATION_ON_HIATUS = 3,
+    PUBLICATION_CANCELLED = 4,
+} PublicationState;
+
+typedef struct {
+    PublicationState state;
+    // The one that it ends with; only good once it is completed. -1: not known.
+    double last_chapter;
+    double last_volume; // -1, unless every volume starts with chapter 1 again
+} Publication;
+
 typedef struct {
     // Sorted with strcmp. Only chapters that were opened, downloaded or changed.
     StoredChapter *chapters;
@@ -102,6 +119,7 @@ typedef struct {
     const SiteTitle *titles; // all that it is known by, the main one first
     int title_count;
     const char *mark; // another text whenever there are more chapters; NULL: not known
+    Publication publication;
 } SiteManga;
 
 // Replaces what was known from this source. Do not call it after a failed or
@@ -112,6 +130,8 @@ void store_sync(const char *manga, const SiteManga *found, bool only_known);
 // and that the user neither has on disk nor has read, become news. Only those in the language
 // of the manga; `language` is for manga that have none of their own.
 void store_sync_news(const char *manga, const SiteManga *found, const char *language);
+// Just this about the source with that address, if there is one.
+void store_set_publication(const char *manga, const char *url, Publication publication);
 // Forgets a source with all that came from it, also the title to show if no other source
 // has that. Progress and what is on disk stay.
 void store_remove_source(const char *manga, int64_t source);
@@ -199,6 +219,7 @@ typedef struct {
 typedef struct {
     const char *manga, *site, *url;
     const char *mark; // see SiteManga; NULL if there was none the last time
+    Publication publication;
 } StoredLink;
 
 typedef enum {
@@ -228,6 +249,27 @@ typedef struct {
 void store_load_names(NameKind kind);
 bool store_take_names(NameKind kind, StoredNames *names); // free it with store_free_names
 void store_free_names(StoredNames *names);
+
+typedef struct {
+    const char *manga;
+    PublicationState state; // never unknown
+    // It is completed, and the user has it from beginning to end on disk, with all that the
+    // sources list in the language of the manga.
+    bool all_here;
+} StoredPublication;
+
+typedef struct {
+    StoredPublication *items; // sorted by manga with strcmp
+    int count;
+    Pool *texts;
+} StoredPublications;
+
+// As with store_load, there always is an answer, and only the latest question counts. It looks
+// at the disk, so everything else that is asked for in the meantime goes first. `language` is
+// for manga that have none of their own.
+void store_load_publications(const char *language);
+bool store_take_publications(StoredPublications *publications); // free it with the next one
+void store_free_publications(StoredPublications *publications);
 
 int64_t store_now(void); // ms since 1970
 
