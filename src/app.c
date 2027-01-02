@@ -889,8 +889,10 @@ void app_draw(DrawList *list)
     follow_updates();
     read_on();
     const Screen *drawn;
-    do { // again if a click has led to another screen
+    int pages;
+    do { // again if a click has led to another screen, or to another chapter
         drawn = screen;
+        pages = book_pages_serial();
         list->count = list->upcoming_count = 0;
         text_begin_frame();
         float dt = ui_begin();
@@ -916,7 +918,7 @@ void app_draw(DrawList *list)
                 plat_request_redraw();
         }
         ui_end();
-    } while (screen != drawn);
+    } while (screen != drawn || book_pages_serial() != pages);
     share_connection(); // now that it is known which pages are needed
     list->system_glass = theme.glass != PANEL_APPLE_GLASS ? SYSTEM_GLASS_NONE
                          : theme.apple_glass_clear        ? SYSTEM_GLASS_CLEAR

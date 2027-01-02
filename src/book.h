@@ -74,6 +74,9 @@ void book_stop(void);        // before the program ends
 // Takes in what the background threads have finished. The result is valid until
 // the next call to any of these functions.
 Book *book_update(void);
+// Another number whenever pages are gone that were there. What has been drawn with their
+// pictures must not be shown then, as it points to them.
+int book_pages_serial(void);
 
 // Remembers where the user is in the chapter being read, for good. See store.h.
 void book_save(Progress progress, int64_t session);

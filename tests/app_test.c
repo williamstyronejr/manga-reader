@@ -441,8 +441,22 @@ static void render(void)
         memcpy(pixels + y * WIDTH, window + (y + 1) * list.width - WIDTH, WIDTH * sizeof *pixels);
 }
 
+// Renderers look at the pictures after the app has drawn, so those must still be there.
+static void check_pages(const Book *book)
+{
+    for (int i = 0; i < list.count && book->reading >= 0; i++) {
+        const Image *image = list.quads[i].kind == QUAD_IMAGE ? list.quads[i].image : NULL;
+        bool found = !image;
+        for (int k = 0; k < book->page_count && !found; k++)
+            for (int part = 0; part < book->pages[k].part_count; part++)
+                found = found || image == &book->pages[k].parts[part];
+        CHECK(found);
+    }
+}
+
 static void draw(void)
 {
+    const Book *book = book_update(); // stays the same one; asking later may change it
     pass_time(16000000);
     redraw_at = 0;
     drawn++;
@@ -452,6 +466,7 @@ static void draw(void)
     list.count = 0;
     list.glyphs = NULL;
     app_draw(&list);
+    check_pages(book);
 }
 
 // Draws until nothing moves and everything on screen is loaded. Only the last
