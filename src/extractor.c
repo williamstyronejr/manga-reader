@@ -13,6 +13,7 @@ const char out_of_memory[] = "There is not enough memory";
 const char was_stopped[] = "Stopped";
 static const char too_many[] = "The site wants us to come back later";
 static const char has_problem[] = "The site has a problem";
+static const char is_down[] = "The site is down for now, maybe for maintenance";
 static const char *const not_reached[] = {
     [HTTP_FAILED] = "The site cannot be reached",
     [HTTP_NO_ADDRESS] = "The address of the site was not found",
@@ -158,7 +159,7 @@ bool error_is_temporary(const char *error)
     for (size_t i = 0; i < sizeof not_reached / sizeof *not_reached; i++)
         if (error == not_reached[i])
             return true;
-    return error == was_stopped || error == too_many || error == has_problem;
+    return error == was_stopped || error == too_many || error == has_problem || error == is_down;
 }
 
 void session_wait(Session *session, int milliseconds)
@@ -212,7 +213,9 @@ const char *session_json(Session *session, Pace *pace, const char *url, JsonAnsw
                 break;
             postpone(pace, got.wait ? got.wait + 1 : 5);
         } else if (got.status == 0 || got.status >= 500) {
-            error = got.status ? has_problem : not_reached[got.problem];
+            error = got.status == 503 ? is_down
+                    : got.status      ? has_problem
+                                      : not_reached[got.problem];
             postpone(pace, 1 << attempt);
         } else {
             return got.status == 404   ? "The site does not have this"
